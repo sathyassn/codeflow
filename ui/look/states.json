@@ -1,0 +1,188 @@
+{
+  "schema": "cf-states/1",
+  "note": "The one map from the values of a board/v1 export to the words on a screen. Every tool reads it here. No screen has a map of its own.",
+  "order": [
+    "done",
+    "merged",
+    "ready-to-merge",
+    "needs-review",
+    "in-progress",
+    "to-do",
+    "on-hold",
+    "done-merge-not-recorded",
+    "unknown",
+    "cancelled",
+    "received",
+    "reported",
+    "saved",
+    "applied",
+    "expired",
+    "deprecated"
+  ],
+  "states": {
+    "to-do": {
+      "label": "To do",
+      "help": "Agreed, not started",
+      "mark": "to-do",
+      "counted": true
+    },
+    "in-progress": {
+      "label": "In progress",
+      "help": "Started, not finished",
+      "mark": "in-progress",
+      "counted": true
+    },
+    "on-hold": {
+      "label": "On hold",
+      "help": "Blocked, or waiting for another task",
+      "mark": "on-hold",
+      "counted": true
+    },
+    "needs-review": {
+      "label": "Needs review",
+      "help": "Complete on a branch. No approval or full test is recorded",
+      "mark": "needs-review",
+      "counted": true
+    },
+    "ready-to-merge": {
+      "label": "Ready to merge",
+      "help": "Complete on a branch, with a recorded approval and a passed full test",
+      "mark": "ready-to-merge",
+      "counted": true
+    },
+    "done": {
+      "label": "Done",
+      "help": "The work is on main",
+      "mark": "done",
+      "counted": true
+    },
+    "merged": {
+      "label": "Merged",
+      "help": "The work is on main. The record is still open",
+      "mark": "merged",
+      "counted": true
+    },
+    "done-merge-not-recorded": {
+      "label": "Not proven",
+      "help": "The record says complete. No merge on main was found",
+      "mark": "unknown",
+      "counted": false
+    },
+    "cancelled": {
+      "label": "Cancelled",
+      "help": "The record says cancelled. Not counted",
+      "mark": "inactive",
+      "counted": false
+    },
+    "unknown": {
+      "label": "Unknown",
+      "help": "The export could not calculate the state",
+      "mark": "unknown",
+      "counted": false
+    },
+    "received": {
+      "label": "Received",
+      "help": "The request is stored. Nobody has started it",
+      "mark": "planned",
+      "counted": false
+    },
+    "reported": {
+      "label": "Reported",
+      "help": "A teammate or a person wrote this. Nothing proves it",
+      "mark": "waiting",
+      "counted": false
+    },
+    "saved": {
+      "label": "Saved",
+      "help": "The answer is stored. No session has taken it",
+      "mark": "planned",
+      "counted": false
+    },
+    "applied": {
+      "label": "Applied",
+      "help": "A session took the answer and went on with it",
+      "mark": "done",
+      "counted": false
+    },
+    "expired": {
+      "label": "Expired",
+      "help": "The time for the answer ran out before a session took it",
+      "mark": "inactive",
+      "counted": false
+    },
+    "deprecated": {
+      "label": "Deprecated",
+      "help": "The record says deprecated",
+      "mark": "inactive",
+      "counted": false
+    }
+  },
+  "fleet": {
+    "note": "The states of a document of Agent Fleet (agent-fleet-hub/v1): kind, then the stored value, then the key above. detail adds one sentence to a value that has no word of its own.",
+    "task": {
+      "to_do": "to-do",
+      "in_progress": "in-progress",
+      "on_hold": "on-hold",
+      "needs_review": "needs-review",
+      "ready_to_merge": "ready-to-merge",
+      "merged": "merged",
+      "done": "done",
+      "not_proven": "done-merge-not-recorded",
+      "cancelled": "cancelled",
+      "unknown": "unknown"
+    },
+    "entry": {
+      "queued": "to-do",
+      "triaged": "to-do",
+      "dispatched": "in-progress",
+      "blocked": "on-hold",
+      "completed": "reported",
+      "cancelled": "cancelled"
+    },
+    "request": {
+      "received": "received",
+      "in_progress": "in-progress",
+      "done": "done",
+      "cancelled": "cancelled"
+    },
+    "answer": {
+      "saved": "saved",
+      "reported": "reported",
+      "applied": "applied",
+      "session_ended": "saved",
+      "expired": "expired"
+    },
+    "capability": {
+      "planned": "to-do",
+      "building": "in-progress",
+      "shipped": "done",
+      "deprecated": "deprecated"
+    },
+    "detail": {
+      "entry": { "completed": "completed" },
+      "answer": { "reported": "delivered", "session_ended": "the session ended" }
+    }
+  },
+  "board": {
+    "done": "done",
+    "in_progress": "in-progress",
+    "needs_review": "needs-review",
+    "ready_to_merge": "ready-to-merge",
+    "on_hold": "on-hold",
+    "to_do": "to-do",
+    "unknown": "unknown"
+  },
+  "priority": {
+    "critical": { "label": "Critical", "rank": 4 },
+    "high": { "label": "High", "rank": 3 },
+    "normal": { "label": "Normal", "rank": 2 },
+    "low": { "label": "Low", "rank": 1 },
+    "none": { "label": "No priority", "rank": 0 },
+    "unknown": { "label": "Unknown", "rank": -1 }
+  },
+  "source": {
+    "verified": { "label": "Verified", "help": "Read from Git, a test result or a review record" },
+    "reported": { "label": "Reported", "help": "Written by an agent or a manager" },
+    "unknown": { "label": "Unknown", "help": "The source is missing or too old" }
+  }
+}
