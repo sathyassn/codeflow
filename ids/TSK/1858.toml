@@ -1,0 +1,11 @@
+id = "TSK-1858"
+uid = "c9a3b859-902c-47f1-b270-3084f14fead9"
+kind = "TSK"
+title = "Show saved docs/pages in docs-portal with sandboxed direct opens and source-mark check"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-28T21:43:17Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
