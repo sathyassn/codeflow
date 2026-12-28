@@ -1,6 +1,7 @@
 //! End-to-end tests for `codeflow report checks` (TSK-1845).
 #![cfg(unix)]
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -129,38 +130,15 @@ fn stdout_ok(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-#[test]
-fn known_counts_repeats_ordering_and_test_runs() {
-    let (repo, home) = init_repo();
-    write_refusals(
-        repo.path(),
-        &[
-            r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#,
-            // Outside window (before 2026-09-10).
-            r#"{"event":"refusal","timestamp":"2026-09-05T10:00:00Z","plane":"git-guard","level":"block","rules":["git.commit_to_protected"]}"#,
-            // Rule A: git.push_to_protected -> 3 stops (2 guard, 1 hook);
-            // 10:00, 10:05 (+1 repeat, 5m), 10:15 (+1 repeat, 10m exactly).
-            r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
-            r#"{"event":"refusal","timestamp":"2026-09-10T10:05:00Z","plane":"pre-push","level":"block","rules":["git.push_to_protected"]}"#,
-            r#"{"event":"refusal","timestamp":"2026-09-10T10:15:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
-            // Rule B: edit.protected_path -> 2 stops (both guard);
-            // 11:00, 11:10:01 (601s > 10m -> 0 repeats).
-            r#"{"event":"refusal","timestamp":"2026-09-10T11:00:00Z","plane":"edit-guard","level":"block","rules":["edit.protected_path"]}"#,
-            r#"{"event":"refusal","timestamp":"2026-09-10T11:10:01Z","plane":"edit-guard","level":"block","rules":["edit.protected_path"]}"#,
-            // Rule C: git.commit_format -> 1 stop (hook), 0 repeats.
-            r#"{"event":"refusal","timestamp":"2026-09-10T12:00:00Z","plane":"commit-msg","level":"block","rules":["git.commit_format"]}"#,
-            // Warn-level event: never counted.
-            r#"{"event":"refusal","timestamp":"2026-09-10T12:01:00Z","plane":"pre-push","level":"warn","rules":["git.push_to_protected"]}"#,
-            // Outside window (after 2026-09-10).
-            r#"{"event":"refusal","timestamp":"2026-09-11T00:00:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
-        ],
-    );
-
+/// The gate runs the counts test reads: a quick and an essential run in
+/// the checkout, a full run in both places (counted once), a full run only
+/// in the home, and one before the window.
+fn write_gate_runs(repo: &Path, home: &Path) {
     let in_window_secs = codeflow_core::coord::parse_time("2026-09-10T12:00:00Z").unwrap();
     let old_secs = codeflow_core::coord::parse_time("2026-09-01T12:00:00Z").unwrap();
 
-    let local_gate = repo.path().join("target/codeflow-gate");
-    let durable_gate = codeflow_core::board::export::gate_runs_dir(repo.path(), home.path());
+    let local_gate = repo.join("target/codeflow-gate");
+    let durable_gate = codeflow_core::board::export::gate_runs_dir(repo, home);
 
     // Quick run (passed, 1200ms) in target/codeflow-gate.
     write_run_json(
@@ -199,6 +177,36 @@ fn known_counts_repeats_ordering_and_test_runs() {
         r#"{"schema_version":2,"run_id":"run-old","started_at":"2026-09-01T12:00:00Z","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":99999}]}"#,
         old_secs,
     );
+}
+
+#[test]
+fn known_counts_repeats_ordering_and_test_runs() {
+    let (repo, home) = init_repo();
+    write_refusals(
+        repo.path(),
+        &[
+            r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#,
+            // Outside window (before 2026-09-10).
+            r#"{"event":"refusal","timestamp":"2026-09-05T10:00:00Z","plane":"git-guard","level":"block","rules":["git.commit_to_protected"]}"#,
+            // Rule A: git.push_to_protected -> 3 stops (2 guard, 1 hook);
+            // 10:00, 10:05 (+1 repeat, 5m), 10:15 (+1 repeat, 10m exactly).
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:05:00Z","plane":"pre-push","level":"block","rules":["git.push_to_protected"]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:15:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
+            // Rule B: edit.protected_path -> 2 stops (both guard);
+            // 11:00, 11:10:01 (601s > 10m -> 0 repeats).
+            r#"{"event":"refusal","timestamp":"2026-09-10T11:00:00Z","plane":"edit-guard","level":"block","rules":["edit.protected_path"]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T11:10:01Z","plane":"edit-guard","level":"block","rules":["edit.protected_path"]}"#,
+            // Rule C: git.commit_format -> 1 stop (hook), 0 repeats.
+            r#"{"event":"refusal","timestamp":"2026-09-10T12:00:00Z","plane":"commit-msg","level":"block","rules":["git.commit_format"]}"#,
+            // Warn-level event: never counted.
+            r#"{"event":"refusal","timestamp":"2026-09-10T12:01:00Z","plane":"pre-push","level":"warn","rules":["git.push_to_protected"]}"#,
+            // Outside window (after 2026-09-10).
+            r#"{"event":"refusal","timestamp":"2026-09-11T00:00:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
+        ],
+    );
+
+    write_gate_runs(repo.path(), home.path());
 
     let text = stdout_ok(&run_checks(
         repo.path(),
@@ -415,7 +423,7 @@ fn special_case_broken_line_is_said_in_words_without_leaking_content() {
         repo.path(),
         &[
             r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#,
-            r#"NOT JSON /secret/private/path.sh SUPER_SECRET_COMMAND_TEXT"#,
+            "NOT JSON /secret/private/path.sh SUPER_SECRET_COMMAND_TEXT",
             r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"git-guard","level":"block","rules":["git.push_to_protected"],"command":"git push --force /secret/repo","path":"/private/key.pem","message":"SECRET_LOG_MESSAGE"}"#,
             r#"{"event":"refusal","timestamp":"not-a-timestamp","plane":"git-guard","level":"block","rules":["git.push_to_protected"]}"#,
         ],
@@ -425,7 +433,7 @@ fn special_case_broken_line_is_said_in_words_without_leaking_content() {
     write_run_json(
         &local_gate,
         "broken-run",
-        r#"BROKEN_JSON_WITH_SECRET_RUN_TEXT /secret/run/path"#,
+        "BROKEN_JSON_WITH_SECRET_RUN_TEXT /secret/run/path",
         in_window_secs,
     );
 
@@ -538,10 +546,11 @@ fn large_log_of_10000_entries_reads_in_under_a_second() {
             1 => ("pre-push", "git.push_to_protected"),
             _ => ("edit-guard", "edit.protected_path"),
         };
-        buf.push_str(&format!(
+        writeln!(
+            buf,
             r#"{{"event":"refusal","timestamp":"{ts}","plane":"{plane}","level":"block","rules":["{rule}"]}}"#
-        ));
-        buf.push('\n');
+        )
+        .unwrap();
     }
     std::fs::write(dir.join("refusals.jsonl"), &buf).unwrap();
 
