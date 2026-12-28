@@ -2453,6 +2453,8 @@ fn conservative_read_roots(
     }
     let roots: Vec<String> = if let Some(copy) = copy.filter(|_| !unknown) {
         copy.sources
+    } else if let Some(roots) = (name == "opa").then(|| opa_test_roots(rest)).flatten() {
+        roots
     } else if let Some(program_args) = &program_args {
         program_args
             .iter()
@@ -2526,6 +2528,70 @@ fn remote_endpoint(path: &str) -> bool {
     path.split_once(':').is_some_and(|(host, tail)| {
         !(host.contains(['/', '\\']) || (host.len() == 1 && tail.starts_with(['/', '\\'])))
     })
+}
+
+/// The folders `opa test` reads, by its own options (OPA 1.x `opa test
+/// --help`): the operands after `test`. The value of a valued option, such
+/// as the test-name pattern of `-r`/`--run` or the `--timeout` duration, is
+/// no path, and nor is the word `test` (false match of 28 December 2026).
+/// `None` for another subcommand or an option this list does not know, so
+/// the caller keeps reading every word as a possible root.
+fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
+    const VALUED: &[&str] = &[
+        "-r",
+        "--run",
+        "--timeout",
+        "-t",
+        "--target",
+        "-f",
+        "--format",
+        "--threshold",
+        "--count",
+        "-p",
+        "--parallel",
+        "--ignore",
+        "--capabilities",
+        "-s",
+        "--schema",
+    ];
+    const FLAGS: &[&str] = &[
+        "-v",
+        "--verbose",
+        "-c",
+        "--coverage",
+        "-b",
+        "--bundle",
+        "-z",
+        "--exit-zero-on-skipped",
+        "--var-values",
+        "--benchmark",
+        "--fail",
+        "--v0-compatible",
+        "--v1-compatible",
+    ];
+    let (subcommand, words) = rest.split_first()?;
+    if subcommand != "test" {
+        return None;
+    }
+    let mut roots = Vec::new();
+    let mut words = words.iter();
+    let mut operands = false;
+    while let Some(word) = words.next() {
+        if operands || !word.starts_with('-') || word == "-" {
+            roots.push(word.clone());
+        } else if word == "--" {
+            operands = true;
+        } else if VALUED.contains(&word.as_str()) {
+            words.next()?;
+        } else if let Some((option, _)) = word.split_once('=') {
+            if !VALUED.contains(&option) && !FLAGS.contains(&option) {
+                return None;
+            }
+        } else if !FLAGS.contains(&word.as_str()) {
+            return None;
+        }
+    }
+    Some(roots)
 }
 
 fn archive_syntax(flags: &[String]) -> bool {

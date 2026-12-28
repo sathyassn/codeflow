@@ -312,6 +312,103 @@ fn a_test_pattern_below_a_contained_folder_passes() {
     report(&wrong);
 }
 
+#[test]
+fn echo_of_the_exit_status_passes_the_strict_text_rule() {
+    // Case 13: `$?` printed by echo or printf is a number and reads nothing.
+    // Every other variable, a redirection and any other program keep the
+    // strict text rule.
+    let r = repo();
+    let mut wrong = Vec::new();
+    for row in [
+        "echo exit=$?",
+        "echo \"exit=$?\"",
+        "echo \"exit=${?}\"",
+        "ls ui; echo exit=$?",
+        "python3 tool.py; echo exit=$?",
+        "printf 'exit=%s\\n' $?",
+    ] {
+        let found = exec_strict(&r.root, row);
+        if !found.is_empty() {
+            wrong.push(format!("should pass: {row}: {}", shown(&found)));
+        }
+    }
+    for row in [
+        "echo $HOME",
+        "echo exit=$? $HOME",
+        "echo exit=$? > status.txt",
+        "cat $?",
+        "echo ~+ $?",
+        "python3 tool.py $?",
+        "echo exit=$?; cat $PWD/x",
+    ] {
+        let found = exec_strict(&r.root, row);
+        if !blocked_by(&found, "security.text_guard")
+            && !found.iter().any(|f| f.level == PolicyLevel::Block)
+        {
+            wrong.push(format!("should refuse: {row}: {}", shown(&found)));
+        }
+    }
+    report(&wrong);
+}
+
+/// Case 12: the value of `-r`/`--run` of `opa test` is a test-name pattern
+/// and the word `test` its subcommand, not folders to search. The folders
+/// it is given stay judged, and an option the guard does not know keeps
+/// every word a possible root.
+#[test]
+fn opa_test_reads_only_its_folders() {
+    let r = repo();
+    for file in [
+        "test/id_rsa",
+        "test_(a|b|c)/id_rsa",
+        "policies/opa/a.rego",
+        "tests/policies/opa/a_test.rego",
+        "secrets/opa/id_rsa",
+    ] {
+        let path = r.root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+    }
+    let mut wrong = Vec::new();
+    expect_pass(
+        &r.root,
+        &[
+            "opa test --timeout 300s -v policies/opa tests/policies/opa -r \"test_(a|b|c)\"",
+            "opa test policies/opa --run=test_a -v",
+        ],
+        &mut wrong,
+    );
+    expect_refused(
+        &r.root,
+        "security.secret_reads",
+        &[
+            "opa test --timeout 300s -v secrets/opa -r \"test_(a|b|c)\"",
+            "opa test -r x policies/opa --unknown-option test",
+            "opa eval -v -r test",
+        ],
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// exec-guard's verdict as the hook gives it for a Bash call under the
+/// shipped strict text rule.
+fn exec_strict(cwd: &Path, command: &str) -> Vec<Violation> {
+    let levels = SecuritySection {
+        text_guard: crate::hooks::policy::TextGuard::Strict,
+        ..SecuritySection::default()
+    };
+    super::evaluate_call(
+        command,
+        true,
+        &levels,
+        PolicyLevel::Block,
+        cwd,
+        cwd,
+        &crate::hooks::sandbox_state::Outcome::Strict("the project policy keeps strict".into()),
+    )
+}
+
 /// Each row is refused by exec-guard or git-guard under some rule.
 fn expect_blocked(cwd: &Path, rows: &[&str], wrong: &mut Vec<String>) {
     for row in rows {

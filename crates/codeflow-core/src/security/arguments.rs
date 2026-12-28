@@ -267,7 +267,7 @@ fn evaluate_rule(
                 && outward::interpreter_bodies(line).is_empty()
                 && (super::strict_readonly::certifies(spelled)
                     || super::readonly_probes::certifies_text_guard(spelled));
-            if !readonly_certified {
+            if !readonly_certified && !prints_exit_status_only(spelled) {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
                     word.text
@@ -340,6 +340,35 @@ fn evaluate_rule(
         ));
     }
     reaches
+}
+
+/// Whether the only value the line fills in at run time is the exit status
+/// `$?` (or `${?}`), printed by `echo` or `printf` without a redirection:
+/// it is a number and reads nothing (false match of 28 December 2026,
+/// `make; echo exit=$?`). With the status taken out the line holds no other
+/// expansion, substitution or tilde, and every segment that uses it runs
+/// `echo` or `printf` as its first word with no `<` or `>`.
+fn prints_exit_status_only(line: &str) -> bool {
+    if !line.contains("$?") && !line.contains("${?}") {
+        return false;
+    }
+    if line
+        .replace("${?}", "0")
+        .replace("$?", "0")
+        .contains(['$', '`', '~'])
+    {
+        return false;
+    }
+    crate::hooks::git_guard::expand_commands(line)
+        .iter()
+        .filter(|segment| segment.contains("$?") || segment.contains("${?}"))
+        .all(|segment| {
+            let words = crate::hooks::git_guard::command_argv(segment);
+            words
+                .first()
+                .is_some_and(|program| matches!(program.as_str(), "echo" | "printf"))
+                && !segment.contains(['<', '>'])
+        })
 }
 
 /// What the quoted strings of a line reach where a shell or interpreter runs,
