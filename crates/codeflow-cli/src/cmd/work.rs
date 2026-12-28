@@ -399,12 +399,18 @@ fn skipped_lines(backlog: &Backlog) -> Vec<String> {
         .skipped
         .iter()
         .map(|record| {
-            format!(
+            let mut line = format!(
                 "Left out: {} on {}: {}; the rest is listed",
                 display_text(&record.path),
                 display_text(&record.at),
                 display_message(&record.reason)
-            )
+            );
+            if record.may_hide_target {
+                line.push_str(
+                    "; the target it names is not known, so the list may be incomplete for a target only this record names",
+                );
+            }
+            line
         })
         .collect()
 }
@@ -582,6 +588,7 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
             "path": record.path,
             "at": record.at,
             "reason": record.reason,
+            "may_hide_target": record.may_hide_target,
         })).collect::<Vec<_>>(),
         "ignored_marks": backlog.ignored_marks.iter().map(|ignored| {
             let mut value = ignored.mark.as_ref().map_or_else(|| json!({}), mark_json);
@@ -1112,13 +1119,25 @@ mod tests {
             path: "project-management/tasks/TSK-002.md".into(),
             at: "origin/main".into(),
             reason: "missing frontmatter".into(),
+            may_hide_target: false,
+        });
+        backlog.skipped.push(readiness::SkippedRecord {
+            path: "project-management/tasks/TSK-002.md".into(),
+            at: "working tree".into(),
+            reason: "missing frontmatter".into(),
+            may_hide_target: true,
         });
         assert_eq!(skipped_exit(&backlog), 1);
         assert_eq!(
             skipped_lines(&backlog),
-            ["Left out: project-management/tasks/TSK-002.md on origin/main: missing frontmatter; the rest is listed"]
+            [
+                "Left out: project-management/tasks/TSK-002.md on origin/main: missing frontmatter; the rest is listed",
+                "Left out: project-management/tasks/TSK-002.md on working tree: missing frontmatter; the rest is listed; the target it names is not known, so the list may be incomplete for a target only this record names",
+            ]
         );
         let json = next_json(&backlog);
+        assert_eq!(json["skipped"][1]["may_hide_target"], true);
+        assert_eq!(json["skipped"][0]["may_hide_target"], false);
         assert_eq!(
             json["skipped"][0]["path"],
             "project-management/tasks/TSK-002.md"

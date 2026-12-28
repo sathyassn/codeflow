@@ -230,6 +230,25 @@ pub struct SkippedRecord {
     pub at: String,
     /// Why it cannot be read.
     pub reason: String,
+    /// Set for a record in the working tree: the integration target it
+    /// names is not known, so when no other record names that target, its
+    /// tip is not read and the list may be incomplete for it.
+    pub may_hide_target: bool,
+}
+
+impl Backlog {
+    /// One line naming how many records were left out because they cannot
+    /// be read, for `status` and `orient`; `None` when none was.
+    #[must_use]
+    pub fn skipped_line(&self) -> Option<String> {
+        let count = self.skipped.len();
+        (count > 0).then(|| {
+            let noun = if count == 1 { "record" } else { "records" };
+            format!(
+                "left out: {count} {noun} that cannot be read; the list may be incomplete (`codeflow work next` names them)"
+            )
+        })
+    }
 }
 
 impl Backlog {
@@ -963,6 +982,7 @@ fn declared_targets(
                         WorkStartError::InvalidGraph(reason) => reason,
                         other => other.to_string(),
                     },
+                    may_hide_target: true,
                 }),
             }
         }
@@ -1047,6 +1067,7 @@ fn read_tips(
                     path,
                     at: shown(reference),
                     reason,
+                    may_hide_target: false,
                 }));
                 parsed.insert(tree.id(), Rc::clone(&records));
                 records
@@ -1771,73 +1792,92 @@ fn choose_and_carry_mark(
         })
     });
     let mut steps = 0usize;
-    let mut winner = None;
-    let mut older = Vec::new();
-    let mut uncarried = Vec::new();
+    // Every mark is walked, so the explanation credits only marks that a
+    // ready task really carries.
+    let mut walked_marks = Vec::new();
     for candidate in candidates {
-        if winner.is_some() {
-            older.push(candidate);
-            continue;
-        }
         let (carriers, outside, walked) =
             mark_walk(entries, needs, inputs, graph, circles, candidate.0);
         steps += walked;
-        if carriers.is_empty() {
-            let mut why =
-                "no ready task can carry it: neither the task nor a ready task it needs can start"
-                    .to_string();
-            for wait in &outside {
-                let _ = write!(why, "; {} waits: {}", wait.task_id, wait.reason);
-            }
-            uncarried.push(entries[candidate.0].task_id.clone());
-            ignored.push(IgnoredMark {
-                task_id: entries[candidate.0].task_id.clone(),
-                mark: Some(candidate.1),
-                why,
-            });
-        } else {
-            winner = Some((candidate, carriers, outside));
-        }
+        walked_marks.push((candidate, carriers, outside));
     }
     let sort = |ignored: &mut Vec<IgnoredMark>| {
         ignored.sort_by(|left, right| crate::ids::compare_ids(&left.task_id, &right.task_id));
     };
-    let Some(((w, mark), carriers, outside)) = winner else {
+    let uncarried_why = |outside: &[OutsideWait]| {
+        let mut why =
+            "no ready task can carry it: neither the task nor a ready task it needs can start"
+                .to_string();
+        for wait in outside {
+            let _ = write!(why, "; {} waits: {}", wait.task_id, wait.reason);
+        }
+        why
+    };
+    let Some(position) = walked_marks
+        .iter()
+        .position(|(_, carriers, _)| !carriers.is_empty())
+    else {
+        for ((u, other), _, outside) in walked_marks {
+            ignored.push(IgnoredMark {
+                task_id: entries[u].task_id.clone(),
+                mark: Some(other),
+                why: uncarried_why(&outside),
+            });
+        }
         sort(&mut ignored);
         return (None, ignored, steps);
     };
+    let ((w, mark), carriers, outside) = walked_marks.remove(position);
     let winner_id = entries[w].task_id.clone();
-    let tied = older
-        .iter()
-        .filter(|(_, other)| other.at == mark.at)
-        .map(|(u, _)| entries[*u].task_id.clone())
-        .collect::<Vec<_>>();
-    let mut decided = if tied.is_empty() {
-        "the newest mark that a ready task can carry".to_string()
-    } else {
-        format!(
-            "the same time as the mark on {}; {winner_id} comes later in the repository's id order",
-            tied.join(", ")
-        )
-    };
-    if !uncarried.is_empty() {
-        let _ = write!(
-            decided,
-            "; the newer mark on {} has no ready task to carry it",
-            uncarried.join(", ")
-        );
-    }
-    for (u, other) in older {
-        let why = if other.at == mark.at {
+    // Marks a ready task also carries at the same time: the id order decided.
+    let mut tied = Vec::new();
+    // Marks no ready task carries that would otherwise have won.
+    let (mut newer, mut same_time) = (Vec::new(), Vec::new());
+    for ((u, other), other_carriers, other_outside) in walked_marks {
+        let id = entries[u].task_id.clone();
+        let why = if other_carriers.is_empty() {
+            if other.at > mark.at {
+                newer.push(id.clone());
+            } else if other.at == mark.at && position > 0 {
+                same_time.push(id.clone());
+            }
+            uncarried_why(&other_outside)
+        } else if other.at == mark.at {
+            tied.push(id.clone());
             format!("the mark on {winner_id} has the same time and comes later in the repository's id order, so it wins")
         } else {
             format!("the later mark on {winner_id} ({}) wins", mark.at)
         };
         ignored.push(IgnoredMark {
-            task_id: entries[u].task_id.clone(),
+            task_id: id,
             mark: Some(other),
             why,
         });
+    }
+    // A same-time mark without a carrier is named only when its id comes
+    // later, so that it would have won with a carrier.
+    same_time.retain(|id| crate::ids::compare_ids(id, &winner_id) == std::cmp::Ordering::Greater);
+    let mut decided = if tied.is_empty() {
+        "the newest mark that a ready task can carry".to_string()
+    } else {
+        format!(
+            "the same time as the mark on {}, which a ready task also carries; {winner_id} comes later in the repository's id order",
+            tied.join(", ")
+        )
+    };
+    if !newer.is_empty() {
+        let _ = write!(
+            decided,
+            "; the newer mark on {} has no ready task to carry it",
+            newer.join(", ")
+        );
+    }
+    if !same_time.is_empty() {
+        let _ = write!(
+            decided,
+            "; the mark on {} has the same time but no ready task to carry it",
+            same_time.join(", ")
+        );
     }
     sort(&mut ignored);
     for x in carriers {
@@ -7033,9 +7073,16 @@ mod tests {
             "{:?}",
             view.skipped
         );
+        let hides: Vec<bool> = view.skipped.iter().map(|r| r.may_hide_target).collect();
+        assert_eq!(hides, [false, true]);
         // The views for orient and status leave it out the same way.
         let shown = backlog_to_show(root).unwrap();
         assert_eq!(shown.skipped.len(), 2);
+        assert_eq!(
+            shown.skipped_line().unwrap(),
+            "left out: 2 records that cannot be read; the list may be incomplete (`codeflow work next` names them)"
+        );
+        assert_eq!(backlog_to_show(root).map(|b| b.skipped.len()).unwrap(), 2);
         assert_eq!(ready_order(&shown), ["TSK-001"]);
     }
 
@@ -7237,6 +7284,7 @@ mod tests {
             "{}",
             first.decided
         );
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
         let ids: Vec<&str> = ignored.iter().map(|mark| mark.task_id.as_str()).collect();
         assert_eq!(ids, ["TSK-099-999", "TSK-999"]);
         assert!(
@@ -7244,6 +7292,75 @@ mod tests {
                 .why
                 .contains("comes later in the repository's id order")),
             "{ignored:?}"
+        );
+    }
+
+    /// Outside read, last look point 2: the explanation credits only a mark
+    /// a ready task carries, and calls a mark without a carrier "newer" only
+    /// when its time is later.
+    #[test]
+    fn the_explanation_credits_only_carried_marks_and_says_same_time_when_equal() {
+        let at = "2026-12-27T10:00:00Z";
+        let (mut entries, mut needs, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, state) in [
+            ("TSK-001", State::Ready),
+            ("TSK-002", State::Waiting),
+            ("TSK-003", State::Ready),
+        ] {
+            let (mut entry, need, input) = marked_ready(id, at);
+            entry.state = state;
+            entries.push(entry);
+            needs.push(need);
+            inputs.push(input);
+        }
+        let graph = NeedGraph::new(&entries, &needs);
+        let circles = std::collections::HashSet::new();
+        let (first, ignored, _) =
+            choose_and_carry_mark(&mut entries, &needs, &inputs, &graph, &circles);
+        let first = first.unwrap();
+        // TSK-003 has the latest id and a carrier; TSK-002 has none.
+        assert_eq!(first.task_id, "TSK-003");
+        assert!(
+            first
+                .decided
+                .contains("the mark on TSK-001, which a ready task also carries"),
+            "{}",
+            first.decided
+        );
+        assert!(!first.decided.contains("TSK-002"), "{}", first.decided);
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
+        let why = |id: &str| {
+            ignored
+                .iter()
+                .find(|m| m.task_id == id)
+                .unwrap()
+                .why
+                .clone()
+        };
+        assert!(why("TSK-002").contains("no ready task can carry it"));
+        assert!(why("TSK-001").contains("same time"));
+
+        // A same-time mark with a later id and no carrier is named as such,
+        // never as newer.
+        let (mut entries, mut needs, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, state) in [("TSK-001", State::Ready), ("TSK-002", State::Waiting)] {
+            let (mut entry, need, input) = marked_ready(id, at);
+            entry.state = state;
+            entries.push(entry);
+            needs.push(need);
+            inputs.push(input);
+        }
+        let graph = NeedGraph::new(&entries, &needs);
+        let (first, _, _) = choose_and_carry_mark(&mut entries, &needs, &inputs, &graph, &circles);
+        let first = first.unwrap();
+        assert_eq!(first.task_id, "TSK-001");
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
+        assert!(
+            first
+                .decided
+                .contains("the mark on TSK-002 has the same time but no ready task to carry it"),
+            "{}",
+            first.decided
         );
     }
 }

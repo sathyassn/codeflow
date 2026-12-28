@@ -68,6 +68,14 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         let _ = writeln!(out, "{line}");
     }
 
+    if let Some(line) = backlog
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(crate::workgraph::readiness::Backlog::skipped_line)
+    {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(line) = tasks_line(&backlog) {
         let _ = writeln!(out, "{line}");
     }
