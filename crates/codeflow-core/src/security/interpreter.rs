@@ -60,15 +60,16 @@ pub(crate) fn evaluate_ruled(
     } else {
         command.to_owned()
     };
-    let mut codes = outward::interpreter_bodies(&visible);
-    codes.extend(
-        outward::interpreter_calls_with_home(command, cwd, home)
-            .into_iter()
-            .flat_map(|call| call.code),
-    );
+    let languages = code_languages(command, &visible, cwd, home);
+    let mut codes: Vec<String> = languages.keys().cloned().collect();
     codes.sort();
-    codes.dedup();
     for code in codes {
+        let fields = languages
+            .get(&code)
+            .copied()
+            .flatten()
+            .map(|language| field_accesses(&code, language))
+            .unwrap_or_default();
         if code == "__unresolved_shell_code" && levels.secret_reads.is_active() {
             violations.push(Violation::new(
                 "security.secret_reads",
@@ -89,7 +90,7 @@ pub(crate) fn evaluate_ruled(
             }
         }
         for word in outward::literal_words(&code) {
-            if levels.secret_reads.is_active() {
+            if levels.secret_reads.is_active() && !fields.contains(&word) {
                 // An error is a check that could not finish: it refuses and
                 // names its cause, never reads as "not a secret".
                 let message = match secret_path_result(&word, cwd, home, None) {
@@ -142,9 +143,181 @@ pub(crate) fn evaluate_ruled(
         }
     }
     if levels.secret_reads.is_active() {
-        violations.extend(code_reads_where_calls_run(command, cwd, home, levels));
+        violations.extend(code_reads_where_calls_run(
+            command, cwd, home, levels, &languages,
+        ));
     }
     violations
+}
+
+/// Every interpreter code body on the line, each with the language whose
+/// program text it is alone (see [`outward::interpreter_bodies_with_language`]),
+/// or `None` where any reading of it is something else.
+fn code_languages(
+    command: &str,
+    visible: &str,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> std::collections::HashMap<String, Option<&'static str>> {
+    let mut languages: std::collections::HashMap<String, Option<&'static str>> =
+        std::collections::HashMap::new();
+    for (code, language) in outward::interpreter_bodies_with_language(visible) {
+        languages
+            .entry(code)
+            .and_modify(|known| {
+                if *known != language {
+                    *known = None;
+                }
+            })
+            .or_insert(language);
+    }
+    for call in outward::interpreter_calls_with_home(command, cwd, home) {
+        for code in call.code {
+            languages.entry(code).or_insert(None);
+        }
+    }
+    languages
+}
+
+/// The dotted names `code`, program text of `language` (`python`, `node`
+/// or `ruby`), uses as field accesses (`theme.key`): an identifier and one
+/// or more `.identifier`, outside every string literal and comment, not
+/// beside a quote, and not the first argument of a call whose name opens,
+/// reads, loads or runs something (`open(server.key)`). Such a name is an
+/// expression, never a file name, so the secret-name check skips it. A name
+/// in a string, a path with a slash or a leading dot, and any word the
+/// reader cannot place outside a string keep the check (false match of 28
+/// December 2026).
+fn field_accesses(code: &str, language: &str) -> std::collections::HashSet<String> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut fields = std::collections::HashSet::new();
+    let mut at = 0;
+    // The character that ends the string being read, if any.
+    let mut closing: Option<char> = None;
+    while at < chars.len() {
+        let c = chars[at];
+        if let Some(close) = closing {
+            if c == '\\' {
+                at += 2;
+                continue;
+            }
+            if c == close {
+                closing = None;
+            }
+            at += 1;
+            continue;
+        }
+        let next = chars.get(at + 1).copied();
+        let line_comment = match language {
+            "node" => c == '/' && next == Some('/'),
+            _ => c == '#',
+        };
+        if line_comment {
+            while at < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+            continue;
+        }
+        if language == "node" && c == '/' && next == Some('*') {
+            at += 2;
+            while at < chars.len() && !(chars[at] == '*' && chars.get(at + 1) == Some(&'/')) {
+                at += 1;
+            }
+            at += 2;
+            continue;
+        }
+        if matches!(c, '\'' | '"' | '`') {
+            closing = Some(c);
+            at += 1;
+            continue;
+        }
+        // Ruby's percent literals: `%q(...)`, `%w[...]`, `%(...)`.
+        if language == "ruby" && c == '%' {
+            let mut open = at + 1;
+            if chars
+                .get(open)
+                .is_some_and(|kind| "qQwWiIrsx".contains(*kind))
+            {
+                open += 1;
+            }
+            let close = match chars.get(open).copied() {
+                Some('(') => Some(')'),
+                Some('[') => Some(']'),
+                Some('{') => Some('}'),
+                Some('<') => Some('>'),
+                Some(delim @ ('|' | '!' | '/')) => Some(delim),
+                _ => None,
+            };
+            if let Some(close) = close {
+                closing = Some(close);
+                at = open + 1;
+                continue;
+            }
+        }
+        if !outward::path_char(c) {
+            at += 1;
+            continue;
+        }
+        // A whole word as `outward::literal_words` splits it.
+        let start = at;
+        while at < chars.len() && outward::path_char(chars[at]) {
+            at += 1;
+        }
+        let word: String = chars[start..at].iter().collect();
+        let beside_quote = |c: Option<&char>| c.is_some_and(|c| matches!(c, '\'' | '"' | '`'));
+        if dotted_name(&word)
+            && !beside_quote(start.checked_sub(1).and_then(|before| chars.get(before)))
+            && !beside_quote(chars.get(at))
+            && !opening_call_argument(&chars[..start])
+        {
+            fields.insert(word);
+        }
+    }
+    fields
+}
+
+/// Whether `word` is an identifier followed by one or more `.identifier`.
+fn dotted_name(word: &str) -> bool {
+    let identifier = |part: &str| {
+        part.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    };
+    let mut parts = word.split('.');
+    parts.next().is_some_and(identifier) && {
+        let rest: Vec<&str> = parts.collect();
+        !rest.is_empty() && rest.into_iter().all(identifier)
+    }
+}
+
+/// Whether the text `before` a word ends in the opening parenthesis of a
+/// call whose name opens, reads, loads or runs something, so the word is
+/// that call's first argument.
+fn opening_call_argument(before: &[char]) -> bool {
+    let mut end = before.len();
+    while end > 0 && before[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    if end == 0 || before[end - 1] != '(' {
+        return false;
+    }
+    let mut start = end - 1;
+    while start > 0
+        && (before[start - 1].is_alphanumeric() || matches!(before[start - 1], '_' | '$' | '.'))
+    {
+        start -= 1;
+    }
+    let callee: String = before[start..end - 1].iter().collect();
+    let name = callee.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    [
+        "open", "read", "load", "file", "path", "exec", "spawn", "system", "run", "require",
+        "import", "source", "eval",
+    ]
+    .iter()
+    .any(|verb| name.contains(verb))
 }
 
 /// Code runs in the directory its call runs in: one a launcher moves to
@@ -157,6 +330,7 @@ fn code_reads_where_calls_run(
     cwd: &Path,
     home: Option<&Path>,
     levels: &SecuritySection,
+    languages: &std::collections::HashMap<String, Option<&'static str>>,
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
     for call in outward::interpreter_calls_with_home(command, cwd, home) {
@@ -201,7 +375,16 @@ fn code_reads_where_calls_run(
             continue;
         };
         for code in &call.code {
+            let fields = languages
+                .get(code)
+                .copied()
+                .flatten()
+                .map(|language| field_accesses(code, language))
+                .unwrap_or_default();
             for word in outward::literal_words(code) {
+                if fields.contains(&word) {
+                    continue;
+                }
                 let message = match secret_path_result(&word, &dir, home, None) {
                     Ok(false) => continue,
                     Ok(true) => format!(

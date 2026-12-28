@@ -9701,6 +9701,42 @@ fn sed_run_commands(args: &[String]) -> Vec<String> {
     out
 }
 
+/// The `sed` arguments that hold script text in either grammar, with the
+/// shell commands that text runs ([`sed_run_commands`]). Script text is
+/// data to `sed` apart from those commands, so a reader that looks for
+/// command lines in an argument reads the commands instead of the text.
+/// `None` when either grammar cannot read the script, so the caller keeps
+/// reading every argument as before (false match of 28 December 2026: a
+/// replacement text naming `node scripts/look.mjs` read as a command line).
+pub(crate) fn sed_inline_scripts(args: &[String]) -> Option<(Vec<bool>, Vec<String>)> {
+    let mut script = vec![false; args.len()];
+    for spec in SED_GRAMMARS {
+        let texts: Vec<&str> = sed_script_pieces(args, spec)
+            .into_iter()
+            .filter_map(|piece| match piece {
+                SedPiece::Text(text) => Some(text),
+                SedPiece::File(_) => None,
+            })
+            .collect();
+        if crate::security::sed_script::read_script(&texts.join("\n"))
+            .unmodelled
+            .is_some()
+        {
+            return None;
+        }
+        // A text is the whole argument or the value attached to an option
+        // in it (`-eTEXT`, `--expression=TEXT`).
+        for (flag, arg) in script.iter_mut().zip(args) {
+            let start = arg.as_ptr() as usize;
+            *flag |= texts.iter().any(|text| {
+                let at = text.as_ptr() as usize;
+                at >= start && at + text.len() == start + arg.len()
+            });
+        }
+    }
+    Some((script, sed_run_commands(args)))
+}
+
 /// Words as shell text that reads back as the same words. Double quotes
 /// keep a `$` or a backtick live, so a later check still sees an expansion
 /// the words may hold.
