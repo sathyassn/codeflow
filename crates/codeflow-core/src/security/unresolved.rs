@@ -1600,11 +1600,30 @@ pub(crate) fn gitconfig_target(text: &str) -> Option<String> {
 /// file in a string or a comment is no setting (false match of 28 December
 /// 2026). `None` when no program was blanked, or when one sets the variable,
 /// so the whole line is read as before.
+///
+/// The blank is placed by position (repair round of 28 December 2026): the
+/// program text must stand exactly once in `text`, enclosed by the quotes
+/// of its operand or as heredoc lines, and reading the blanked line again
+/// must find every other program unchanged and this one gone. Otherwise
+/// the same text elsewhere on the line could be blanked in its place, so
+/// the line is read as before.
 fn without_data_only_code(text: &str) -> Option<String> {
-    let mut blanked = text.to_string();
-    let mut changed = false;
+    // A body the parser records twice is one program; two readings with
+    // different languages are no program of one language.
+    let mut bodies: Vec<(String, Option<&'static str>)> = Vec::new();
     for (code, language) in super::outward::interpreter_bodies_with_language(text) {
+        match bodies.iter_mut().find(|(known, _)| *known == code) {
+            Some((_, known)) if *known != language => *known = None,
+            Some(_) => {}
+            None => bodies.push((code, language)),
+        }
+    }
+    let mut blanked = text.to_string();
+    let mut kept: Vec<String> = Vec::new();
+    let mut changed = false;
+    for (code, language) in bodies {
         if !code.contains("GIT_CONFIG") {
+            kept.push(code);
             continue;
         }
         let language = language?;
@@ -1612,10 +1631,39 @@ fn without_data_only_code(text: &str) -> Option<String> {
             return None;
         }
         let at = blanked.find(code.as_str())?;
+        let again = at + 1;
+        if blanked
+            .get(again..)
+            .is_some_and(|tail| tail.contains(code.as_str()))
+            || text.matches(code.as_str()).count() != 1
+        {
+            return None;
+        }
+        let before = blanked[..at].chars().next_back();
+        let after = blanked[at + code.len()..].chars().next();
+        let enclosed = match before {
+            Some(quote @ ('\'' | '"')) => after == Some(quote),
+            Some('\n') => code.ends_with('\n') || matches!(after, None | Some('\n')),
+            _ => false,
+        };
+        if !enclosed {
+            return None;
+        }
         blanked.replace_range(at..at + code.len(), &" ".repeat(code.len()));
         changed = true;
     }
-    changed.then_some(blanked)
+    if !changed {
+        return None;
+    }
+    let mut left: Vec<String> = super::outward::interpreter_bodies_with_language(&blanked)
+        .into_iter()
+        .map(|(code, _)| code)
+        .filter(|code| !code.trim().is_empty())
+        .collect();
+    left.sort();
+    left.dedup();
+    kept.sort();
+    (left == kept).then_some(blanked)
 }
 
 /// Whether `text` uses a `GIT_CONFIG*` variable as an environment assignment,

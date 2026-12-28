@@ -267,7 +267,10 @@ fn evaluate_rule(
                 && outward::interpreter_bodies(line).is_empty()
                 && (super::strict_readonly::certifies(spelled)
                     || super::readonly_probes::certifies_text_guard(spelled));
-            if !readonly_certified && !prints_exit_status_only(spelled) {
+            // The exception needs the run-time value itself to be the exit
+            // status: a `$?` only in quoted text never fills in a value.
+            let is_exit_status = word.text.contains("$?") || word.text.contains("${?}");
+            if !readonly_certified && !(is_exit_status && prints_exit_status_only(spelled)) {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
                     word.text
