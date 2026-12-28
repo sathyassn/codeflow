@@ -100,7 +100,7 @@ fn run_ceremony(prs: Option<&str>, since: Option<&str>, until: Option<&str>) -> 
     };
     match ceremony::build(&root, &prefixes, window, &ceremony::Gh) {
         Ok(report) => {
-            print_report(&report.block());
+            print_styled!(report.styled_block(codeflow_core::terminal::stdout_style()));
             0
         }
         Err(error) => {
