@@ -269,6 +269,35 @@ fn validate_policy(root: &Path, warnings: Option<&mut Vec<Finding>>) -> bool {
     }
 }
 
+/// The record files to validate: the named file when it is a work record,
+/// else every record under `base`. `None` when that fails, already printed.
+fn record_files(
+    base: &Path,
+    is_file: bool,
+    shown: &dyn std::fmt::Display,
+) -> Option<Vec<std::path::PathBuf>> {
+    if is_file {
+        // An explicitly named file must be validatable — silently skipping it
+        // and reporting "0 record(s) clean" would be a false green.
+        let name = base.file_name().unwrap_or_default().as_encoded_bytes();
+        if !name.starts_with(b"TSK-") && !name.starts_with(b"EPC-") && !name.starts_with(b"SPC-") {
+            eprintln!(
+                "validate: {shown} is not a work record (expected an EPC-*/SPC-*/TSK-* filename) — nothing validated"
+            );
+            return None;
+        }
+        return Some(vec![base.to_path_buf()]);
+    }
+    match collect_record_files(base) {
+        Ok(files) => Some(files),
+        Err(error) => {
+            let error = crate::cmd::shown(&error);
+            eprintln!("validate: cannot read records under {shown}: {error}");
+            None
+        }
+    }
+}
+
 /// Frontmatter validation over a file or tree. Returns `true` when clean.
 fn validate_records(
     root: &Path,
@@ -298,26 +327,8 @@ fn validate_records(
         }
     };
 
-    let files = if metadata.is_file() {
-        // An explicitly named file must be validatable — silently skipping it
-        // and reporting "0 record(s) clean" would be a false green.
-        let name = base.file_name().unwrap_or_default().as_encoded_bytes();
-        if !name.starts_with(b"TSK-") && !name.starts_with(b"EPC-") && !name.starts_with(b"SPC-") {
-            eprintln!(
-                "validate: {shown} is not a work record (expected an EPC-*/SPC-*/TSK-* filename) — nothing validated"
-            );
-            return false;
-        }
-        vec![base.clone()]
-    } else {
-        match collect_record_files(&base) {
-            Ok(files) => files,
-            Err(error) => {
-                let error = crate::cmd::shown(&error);
-                eprintln!("validate: cannot read records under {shown}: {error}");
-                return false;
-            }
-        }
+    let Some(files) = record_files(&base, metadata.is_file(), &shown) else {
+        return false;
     };
 
     if files.is_empty() {

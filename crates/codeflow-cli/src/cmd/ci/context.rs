@@ -52,45 +52,16 @@ pub(super) fn resolve(
         base_candidates = vec![base.clone()];
         range_source = "explicit --base flag".into();
     } else if fallback {
-        if let Some((target, source)) = explicit_target
-            .as_ref()
-            .map(|(name, source)| (name, *source))
-            .or_else(|| {
-                declared
-                    .as_ref()
-                    .map(|name| (name, "branch declared target"))
-            })
-        {
-            let tip = local_base(
-                root,
-                target,
-                source,
-                &branch,
-                &head,
-                explicit_target.is_some(),
-            )?;
-            // A declared target that the default branch has long passed
-            // would compare the head with every commit since the target
-            // forked; the default branch is the base instead (Platform,
-            // 2026-12-28: one commit judged against 3,671).
-            let tip = match tip {
-                Some(tip)
-                    if explicit_target.is_none()
-                        && far_behind(root, &tip, &head, &base_candidates)? =>
-                {
-                    warn_far_behind(root, target, &branch, &head, &base_candidates);
-                    None
-                }
-                tip => tip,
-            };
-            if let Some(tip) = tip {
-                base_candidates = vec![tip];
-                range_source = format!(
-                    "{source} '{}' for branch '{}'",
-                    codeflow_core::git::display_text(target),
-                    codeflow_core::git::display_text(&branch)
-                );
-            }
+        if let Some((tip, source)) = target_tip(
+            root,
+            explicit_target.as_ref(),
+            declared.as_ref(),
+            &branch,
+            &head,
+            &base_candidates,
+        )? {
+            base_candidates = vec![tip];
+            range_source = source;
         }
     }
     let named_base = args.base.as_deref().and_then(named_branch);
@@ -285,6 +256,54 @@ fn eligible_declared(
 /// The tip of a target that bounds a bare run's range. A declared target
 /// resolves only through its remote-tracking ref: a local branch of that
 /// name is never the base, and one that differs is named.
+/// On the protected-branch fallback: the tip of the explicit or declared
+/// target and the range source that names it, or `None` to keep the
+/// detected base.
+fn target_tip(
+    root: &Path,
+    explicit_target: Option<&(String, &'static str)>,
+    declared: Option<&String>,
+    branch: &str,
+    head: &str,
+    base_candidates: &[String],
+) -> Result<Option<(String, String)>, String> {
+    let Some((target, source)) = explicit_target
+        .map(|(name, source)| (name, *source))
+        .or_else(|| declared.map(|name| (name, "branch declared target")))
+    else {
+        return Ok(None);
+    };
+    let tip = local_base(
+        root,
+        target,
+        source,
+        branch,
+        head,
+        explicit_target.is_some(),
+    )?;
+    // A declared target that the default branch has long passed
+    // would compare the head with every commit since the target
+    // forked; the default branch is the base instead (Platform,
+    // 2026-12-28: one commit judged against 3,671).
+    let tip = match tip {
+        Some(tip)
+            if explicit_target.is_none() && far_behind(root, &tip, head, base_candidates)? =>
+        {
+            warn_far_behind(root, target, branch, head, base_candidates);
+            None
+        }
+        tip => tip,
+    };
+    Ok(tip.map(|tip| {
+        let source = format!(
+            "{source} '{}' for branch '{}'",
+            codeflow_core::git::display_text(target),
+            codeflow_core::git::display_text(branch)
+        );
+        (tip, source)
+    }))
+}
+
 fn local_base(
     root: &Path,
     target: &str,

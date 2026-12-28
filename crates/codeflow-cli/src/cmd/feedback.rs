@@ -327,6 +327,41 @@ fn new(root: &Path, topic: &str, source: &str, summary: &str) -> i32 {
     0
 }
 
+/// `feedback list --write`: the index, written only from items that pass
+/// the lint. Returns the exit code.
+fn write_feedback_index(root: &Path, tracked: bool, items: &[Item], topics: &[String]) -> i32 {
+    if !tracked {
+        eprintln!(
+            "error: {} does not exist; record an item with `codeflow feedback new` first",
+            feedback::FEEDBACK_DIR
+        );
+        return 1;
+    }
+    // The index is rendered from item frontmatter, so it is written
+    // only from items that pass the lint: a canonical id that matches
+    // its file and a listed topic, nothing that could inject Markdown.
+    let errors = feedback::lint(root).errors;
+    if !errors.is_empty() {
+        errors.iter().for_each(print_lint_error);
+        eprintln!(
+            "error: {} not written; fix the items `codeflow validate --docs` names first",
+            feedback::INDEX_PATH
+        );
+        return 1;
+    }
+    let index = feedback::render_index(items, topics);
+    match feedback::write_index(root, &index) {
+        Ok(()) => {
+            println!("wrote {}", feedback::INDEX_PATH);
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error}", error = shown(&error));
+            1
+        }
+    }
+}
+
 fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -> i32 {
     let topics = match feedback::topics(root) {
         Ok(topics) => topics,
@@ -357,36 +392,7 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
         return 1;
     }
     if write {
-        if !tracked {
-            eprintln!(
-                "error: {} does not exist; record an item with `codeflow feedback new` first",
-                feedback::FEEDBACK_DIR
-            );
-            return 1;
-        }
-        // The index is rendered from item frontmatter, so it is written
-        // only from items that pass the lint: a canonical id that matches
-        // its file and a listed topic, nothing that could inject Markdown.
-        let errors = feedback::lint(root).errors;
-        if !errors.is_empty() {
-            errors.iter().for_each(print_lint_error);
-            eprintln!(
-                "error: {} not written; fix the items `codeflow validate --docs` names first",
-                feedback::INDEX_PATH
-            );
-            return 1;
-        }
-        let index = feedback::render_index(&loaded.items, &topics);
-        return match feedback::write_index(root, &index) {
-            Ok(()) => {
-                println!("wrote {}", feedback::INDEX_PATH);
-                0
-            }
-            Err(error) => {
-                eprintln!("error: {error}", error = shown(&error));
-                1
-            }
-        };
+        return write_feedback_index(root, tracked, &loaded.items, &topics);
     }
     let selected: Vec<Item> = loaded
         .items
