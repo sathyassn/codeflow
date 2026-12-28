@@ -123,16 +123,23 @@ pub fn run(args: &GitHookArgs) -> i32 {
         Err(error) => return policy_unreadable(&error),
     };
     let token = super::integrate_token_present();
+    let human = super::human_override_present();
 
     let (plane, result) = match args.stage {
         StageName::PreCommit => (
             "pre-commit",
-            git_hook::pre_commit(&root, &policy.git, token, super::human_override_present()),
+            with_landing(
+                &root,
+                git_hook::pre_commit(&root, &policy.git, token, human),
+            ),
         ),
         StageName::CommitMsg => ("commit-msg", commit_msg(&root, &policy, &args.args)),
         StageName::PreMergeCommit => (
             "pre-merge-commit",
-            git_hook::pre_merge_commit(&root, &policy.git, token, super::human_override_present()),
+            with_landing(
+                &root,
+                git_hook::pre_merge_commit(&root, &policy.git, token, human),
+            ),
         ),
         StageName::ReferenceTransaction | StageName::Capabilities => {
             unreachable!("handled above")
@@ -150,13 +157,7 @@ pub fn run(args: &GitHookArgs) -> i32 {
                 }
             };
             let refs = git_hook::parse_push_refs(&stdin);
-            let mut result = git_hook::pre_push(
-                &root,
-                &policy.git,
-                &refs,
-                token,
-                super::human_override_present(),
-            );
+            let mut result = git_hook::pre_push(&root, &policy.git, &refs, token, human);
             if let Ok(report) = result.as_mut() {
                 let remote = args.args.first().map(String::as_str);
                 let url = args.args.get(1).map(String::as_str);
@@ -171,6 +172,29 @@ pub fn run(args: &GitHookArgs) -> i32 {
         Ok(report) => super::render_stage(plane, &root, &report, 1),
         Err(error) => refuse_hook(plane, &error),
     }
+}
+
+/// A stage that goes ahead names the records its merge lands (TSK-XXXX):
+/// `pre-merge-commit`, and `pre-commit` when `git commit` concludes a
+/// merge. It prints lines only; it writes and stages nothing.
+fn with_landing<E>(
+    root: &Path,
+    mut result: Result<git_hook::StageReport, E>,
+) -> Result<git_hook::StageReport, E> {
+    if let Ok(report) = result.as_mut() {
+        if !blocks(report) {
+            super::work_settle::on_merge(root, report);
+        }
+    }
+    result
+}
+
+/// Whether a stage report refuses the operation.
+fn blocks(report: &git_hook::StageReport) -> bool {
+    report
+        .violations
+        .iter()
+        .any(|v| v.level == codeflow_core::hooks::PolicyLevel::Block)
 }
 
 /// `ids sync` in pre-push (SPC-013 R-15): publish pending reservations

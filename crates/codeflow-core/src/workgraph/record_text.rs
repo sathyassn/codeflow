@@ -575,6 +575,12 @@ fn section(body: &str, heading: &str) -> Option<Vec<ScannedLine>> {
     Some(scanned.split_off(start + 1))
 }
 
+/// The visible text lines of the level-two section `heading`, outside
+/// fences and comments, for a reader outside this module (TSK-XXXX).
+pub(crate) fn section_lines(body: &str, heading: &str) -> Option<Vec<String>> {
+    section_text(body, heading)
+}
+
 /// The visible text lines of a section, outside fences and comments.
 fn section_text(body: &str, heading: &str) -> Option<Vec<String>> {
     section(body, heading).map(|lines| {

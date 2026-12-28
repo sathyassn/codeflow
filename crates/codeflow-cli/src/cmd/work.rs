@@ -62,6 +62,25 @@ pub enum WorkCommand {
     /// commits or commits on no branch, read from git; work that cannot be
     /// recovered is named. Reads only.
     Status,
+    /// Show, and with `--write` write, the state each record's work calls for:
+    /// on the default branch a task closes when its record has one filled
+    /// acceptance block, no open line, and its reviewed work still on that
+    /// branch (status, day, commit); a complete task with an `Open: AC-n:
+    /// <why>` line opens again; and an epic closes when its tasks are closed
+    /// and `epic status` accepts the close. Every other task with work that
+    /// names it gets one line. Reads the checkout unless `--on` names another
+    /// ref. Exits 0, or 3 when the answer is not known (a shallow clone).
+    Settle {
+        /// Read this ref instead of the checkout; cannot be written.
+        #[arg(long, value_name = "REF", conflicts_with = "write")]
+        on: Option<String>,
+        /// Print the same facts as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Write the states into the checkout's records.
+        #[arg(long)]
+        write: bool,
+    },
     /// Release an unlanded task claim branch after verifying recorded claim
     /// provenance and zero commits past its claim base, saving a verified
     /// recovery bundle if any linked worktree on it is dirty, and deleting the
@@ -87,6 +106,9 @@ pub fn run(args: &WorkArgs) -> i32 {
             on,
         } => start(task_id, target.as_deref(), on),
         WorkCommand::Status => status(),
+        WorkCommand::Settle { on, json, write } => {
+            super::work_settle::settle(on.as_deref(), *json, *write)
+        }
         WorkCommand::Release { task_id, remote } => release(task_id, *remote),
     }
 }

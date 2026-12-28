@@ -317,6 +317,26 @@ impl Tree {
         })
     }
 
+    /// [`Tree::write`] that runs `check` once the new bytes are on disk and
+    /// directly before the rename puts them in place. An error from `check`
+    /// removes the new file and leaves the old one as it was, so a caller
+    /// can compare the file it read with the file it replaces at the last
+    /// moment.
+    ///
+    /// # Errors
+    ///
+    /// As [`Tree::write`], and whatever `check` returns.
+    pub(crate) fn write_checked(
+        &self,
+        relative: &str,
+        bytes: &[u8],
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.explained(relative, || {
+            self.write_with_hook(relative, bytes, None, check)
+        })
+    }
+
     fn write_with_hook(
         &self,
         relative: &str,

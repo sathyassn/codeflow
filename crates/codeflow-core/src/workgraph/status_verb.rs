@@ -811,11 +811,25 @@ pub fn replace_if_unchanged(
 ) -> Result<(), VerbError> {
     let path = repo_root.join(relative);
     let tree = crate::contained::Tree::open(repo_root).map_err(io(&path))?;
-    let current = tree.read(relative, u64::MAX).map_err(io(&path))?;
-    if Sha256::digest(&current).as_slice() != expected {
-        return Err(VerbError::Concurrent(path));
+    // The file is compared once the new bytes are on disk, directly before
+    // the rename (TSK-XXXX): an edit made while they were written is seen.
+    let changed = std::cell::Cell::new(false);
+    let written = tree.write_checked(relative, content.as_bytes(), || {
+        let current = tree.read(relative, u64::MAX)?;
+        if Sha256::digest(&current).as_slice() == expected {
+            Ok(())
+        } else {
+            changed.set(true);
+            Err(std::io::Error::other(
+                "the record changed since it was read",
+            ))
+        }
+    });
+    match written {
+        Ok(()) => Ok(()),
+        Err(_) if changed.get() => Err(VerbError::Concurrent(path)),
+        Err(error) => Err(io(&path)(error)),
     }
-    tree.write(relative, content.as_bytes()).map_err(io(&path))
 }
 
 fn required<'a>(value: Option<&'a String>, flag: &str, why: &str) -> Result<&'a str, String> {
