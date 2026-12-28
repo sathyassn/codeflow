@@ -15,7 +15,7 @@
   },
   "changelog": {
     "archive": "CHANGELOG-ARCHIVE.md",
-    "archive_sha256": "3a44e76247c9c9459a81c8cf31296fae06173e85f53624c811ed80aa910ad4a3",
+    "archive_sha256": "131192991d9b2e7fa13a800cd4bf2dfe4fb2034eba6827ba51220aeb0fa056a7",
     "repository": "https://github.com/sathyassn/codeflow"
   },
   "legacy_pending_group": {

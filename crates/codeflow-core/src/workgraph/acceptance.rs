@@ -465,6 +465,9 @@ mod imports;
 mod landed_review;
 mod planning_move;
 mod receiving_merges;
+mod squash_landing;
+#[cfg(test)]
+mod squash_landing_tests;
 pub(crate) use imports::clear_cache as clear_import_cache;
 pub use imports::{
     imported_record_paths, imported_records, HomeAnchor, ImportedRecord, PLANNING_LANDING_PATHS,
@@ -1484,7 +1487,14 @@ fn binding_source(
         anchor,
         receiving,
     ) {
-        Landed::NoMerge => Err(direct),
+        // A host that squashes the request leaves no merge: the squashed
+        // landing judge binds it or names why not (TSK-XXXX).
+        Landed::NoMerge => {
+            match squash_landing::squash_landing(repo, task, landing, reviewed, receiving) {
+                Some(bound) => bound,
+                None => Err(direct),
+            }
+        }
         Landed::Span { merge, head } => {
             if let Some(problem) =
                 reviewed_span_problem(repo, task, Landing::Commit(head), reviewed, Stacking::Never)
@@ -2362,6 +2372,18 @@ pub(super) fn later_change(
     later_change_judged(repo, path, completed, reviewed, head, false).map(LaterChange::short)
 }
 
+/// Whether a changed path is a planning record under `project-management/`
+/// (templates excluded), whose change after a review leaves the reviewed
+/// work as it was (TSK-XXXX). A name that is not plain text is never one.
+fn is_other_record(changed: &crate::git::GitName) -> bool {
+    changed.rule_text().is_ok_and(|text| {
+        !text.contains('\\')
+            && text.starts_with("project-management/")
+            && !text.starts_with("project-management/templates/")
+            && is_planning_path(text)
+    })
+}
+
 /// What [`later_change_judged`] found beyond the record's status and
 /// Closeout.
 enum LaterChange {
@@ -2430,9 +2452,11 @@ fn later_change_judged(
     let Ok(diff) = repo.diff_tree_to_tree(Some(&before), Some(&after), None) else {
         return Some(LaterChange::Other("the diff cannot be read".to_string()));
     };
+    // Another planning record changed after the review does not touch the
+    // reviewed work (TSK-XXXX); this record is judged below.
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
-        .filter(|changed| changed.bytes() != path.as_bytes())
+        .filter(|changed| changed.bytes() != path.as_bytes() && !is_other_record(changed))
         .filter(|changed| {
             !allow_other_closeouts
                 || !changed

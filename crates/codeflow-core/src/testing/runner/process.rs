@@ -5,12 +5,16 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Names the record update at the start of a target in its error text.
+#[cfg(any(unix, test))]
 const START_STEP: &str = "record update at the start of the target";
 /// Names the record update after the target ended in its error text.
+#[cfg(any(unix, test))]
 const END_STEP: &str = "record update at the end of the target";
 
 /// The deadline of the record update after a target ended: its own limit,
-/// counted from the moment the update starts (TSK-1812).
+/// counted from the moment the update starts (TSK-1812). Only Unix keeps
+/// the lock records this update writes.
+#[cfg(any(unix, test))]
 fn records_deadline(now: Instant, limit: Duration) -> Instant {
     now.checked_add(limit).unwrap_or(now)
 }

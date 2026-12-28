@@ -324,7 +324,7 @@ erratum below, never an edit of the section.
 ### Security
 
 <!-- codeflow:release-impact patch -->
-- The pinned Node versions are raised to 24.24.0 and 26.15.1.
+- **The pinned Node versions are raised.** They are now 24.24.0 and 26.15.1.
 
 ## [4.2.0]
 

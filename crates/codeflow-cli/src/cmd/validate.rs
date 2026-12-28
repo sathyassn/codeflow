@@ -69,6 +69,11 @@ pub fn run(args: &ValidateArgs) -> i32 {
         }
     }
 
+    if args.path.is_none() && args.portal.is_none() {
+        // Notes only: a wrong state never fails validate (TSK-XXXX).
+        super::work_settle::validate_step(&root);
+    }
+
     if args.docs {
         warnings.sort_by(Finding::by_text);
         warnings.dedup();

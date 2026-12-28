@@ -269,6 +269,10 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--no-fetch` | Judge from what this clone holds, with no network and no write: no fetch, claim, lock, cache, file or ref. Reports how old the copies of the target and main are. Refuses `--on`, whose review check needs the network. |
 | | `--json` | Print one `work-start/v1` JSON document on stdout in every case, a refusal included, answering delivery, place and proof with yes, no or unknown. Exit 0 ready, 1 refused, 2 error, 3 unknown. |
 | `codeflow work status` | | List, per task, each worktree with uncommitted changes, unpushed commits or commits on no branch, read from git; work that cannot be recovered is named. Reads only |
+| `codeflow work settle` | | Show, and with `--write` write, the state each record's work calls for: on the default branch a task closes when its record has one filled acceptance block, no open line, and its reviewed work still on that branch (status, day, commit); a complete task with an `Open: AC-n: <why>` line opens again; and an epic closes when its tasks are closed and `epic status` accepts the close. Every other task with work that names it gets one line. Reads the checkout unless `--on` names another ref. Exits 0, or 3 when the answer is not known (a shallow clone) |
+| | `--on <REF>` | Read this ref instead of the checkout; cannot be written. |
+| | `--json` | Print the same facts as JSON. |
+| | `--write` | Write the states into the checkout's records. |
 | `codeflow work release <TASK_ID>` | | Release an unlanded task claim branch after verifying recorded claim provenance and zero commits past its claim base, saving a verified recovery bundle if any linked worktree on it is dirty, and deleting the local branch (and with `--remote`, querying origin live and deleting the origin branch). A file saved in the moment between its last look and the reset of a dirty worktree is still overwritten |
 | | `<TASK_ID>` | Stable task id. |
 | | `--remote` | Query origin live and also delete the matching claim branch on origin. |

@@ -187,6 +187,8 @@ pub(super) struct Deadline {
     pub cleanup_grace: Duration,
     /// The target's `cleanup_records_seconds`: the record update after the
     /// target ended has this long, counted from the update's own start.
+    /// Only Unix makes that update.
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub cleanup_records: Duration,
     /// The target's `cleanup_incomplete` is `block`: a slow record update
     /// fails a target whose test passed.
