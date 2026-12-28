@@ -3540,63 +3540,6 @@ fn collect_non_shell_exec_calls(
     (calls, promoted_to_process_wide)
 }
 
-/// The null device as a shell value, exactly: `/dev/null`, bare or in one
-/// pair of quotes.
-fn is_null_device_spelling(value: &str) -> bool {
-    matches!(value, "/dev/null" | "'/dev/null'" | "\"/dev/null\"")
-}
-
-/// Whether every override names `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM`
-/// and sets it to the null device exactly, as a test sets them to keep the
-/// user's and the machine's Git settings out of its run (false match of 28
-/// December 2026). Every raw `VAR=value` word of those names is checked as
-/// written, so a quoted variable or a substitution never reads as the null
-/// device. Any other variable or value is not this case.
-pub(super) fn is_null_device_shell_overrides(body: &str, overrides: &[(String, String)]) -> bool {
-    let null_vars = |var: &str| matches!(var, "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM");
-    if overrides.is_empty()
-        || !overrides
-            .iter()
-            .all(|(var, value)| null_vars(var) && is_null_device_spelling(value))
-    {
-        return false;
-    }
-    let expanded = expand_shell_commands(body);
-    for segment in &expanded.segments {
-        for word in split_raw_shell_words(segment) {
-            if let Some((lhs, rhs)) = word.split_once('=') {
-                if null_vars(lhs.trim_end_matches('+')) && !is_null_device_spelling(rhs) {
-                    return false;
-                }
-            }
-        }
-    }
-    true
-}
-
-/// [`is_null_device_shell_overrides`] for a non-shell script: each value is
-/// the string `/dev/null` or `os.devnull`, nothing else.
-pub(super) fn is_null_device_non_shell_overrides(overrides: &[EnvOverride]) -> bool {
-    !overrides.is_empty()
-        && overrides.iter().all(|ov| {
-            matches!(ov.var.as_str(), "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM")
-                && match &ov.raw_shell_value {
-                    Some(raw) => is_null_device_spelling(raw.trim_ascii()),
-                    None => match unwrap_value_wrappers(&ov.value_tokens) {
-                        [NsToken::Str {
-                            value,
-                            is_fstring: false,
-                            is_backtick: false,
-                        }] => value == "/dev/null",
-                        [NsToken::Ident(module), NsToken::Punct('.'), NsToken::Ident(name)] => {
-                            module == "os" && name == "devnull"
-                        }
-                        _ => false,
-                    },
-                }
-        })
-}
-
 /// Whether all `GIT_CONFIG*` overrides in a non-shell script are isolated
 /// `GIT_CONFIG_GLOBAL` overrides inside a genuine test file where every
 /// override value has proven null/temp provenance and every override is bound
@@ -3608,9 +3551,7 @@ pub(super) fn is_isolated_non_shell_test(
     overrides: &[EnvOverride],
 ) -> bool {
     if overrides.is_empty()
-        || !overrides
-            .iter()
-            .all(|ov| matches!(ov.var.as_str(), "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM"))
+        || !overrides.iter().all(|ov| ov.var == "GIT_CONFIG_GLOBAL")
         || !is_test_file_path(path)
         || !has_non_shell_test_structure(lang, tokens)
     {
@@ -4542,9 +4483,7 @@ pub(super) fn is_isolated_shell_test(
     overrides: &[(String, String)],
 ) -> bool {
     if overrides.is_empty()
-        || !overrides
-            .iter()
-            .all(|(var, _)| matches!(var.as_str(), "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM"))
+        || !overrides.iter().all(|(var, _)| var == "GIT_CONFIG_GLOBAL")
         || !is_test_file_path(path)
         || !has_shell_test_structure(body)
     {
@@ -4579,7 +4518,7 @@ pub(super) fn is_isolated_shell_test(
             for w in &raw_words {
                 if let Some((lhs, rhs)) = w.split_once('=') {
                     let var = lhs.trim_end_matches('+');
-                    if matches!(var, "GIT_CONFIG_GLOBAL" | "GIT_CONFIG_SYSTEM") {
+                    if var == "GIT_CONFIG_GLOBAL" {
                         if !is_safe_shell_config_value(rhs, &temp_vars) {
                             return false;
                         }
