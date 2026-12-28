@@ -2653,6 +2653,26 @@ fn admitted_transport_output_through_text_filters_passes() {
         ]),
         &mut wrong,
     );
+    // Repair round: a file operand of a filter after the pipe is still
+    // judged as a read; the filter reads that file, not only the output.
+    for row in [
+        "git push origin task/agent-work 2>&1 | tail -3 id_rsa",
+        "git push origin task/agent-work 2>&1 | grep x ~/.ssh/id_rsa",
+        "git push origin task/agent-work 2>&1 | wc -l .netrc",
+        "git fetch origin 2>&1 | head -5 ~/.aws/credentials",
+        "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
+    ] {
+        let found = verdict(&f.root, row);
+        if !found
+            .iter()
+            .any(|v| v.rule == "security.secret_reads" && v.level == PolicyLevel::Block)
+        {
+            wrong.push(format!(
+                "should refuse under security.secret_reads: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
     report(&wrong);
 }
 

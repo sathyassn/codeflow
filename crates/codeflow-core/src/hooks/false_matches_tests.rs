@@ -150,9 +150,20 @@ fn sed_replacement_text_is_not_a_command_line() {
     expect_pass(
         &r.root,
         &[
-            r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
             r#"sed -i.bak 's|vite build|node scripts/look.mjs --all|' ui/package.json"#,
+        ],
+        &mut wrong,
+    );
+    // The two grammars class an argument differently: GNU `sed` reads `''`
+    // as the script and the replacement text as a file, BSD `sed` reads
+    // `''` as the backup suffix and the text as the script. The text is
+    // then read as before (repair round, 28 December 2026).
+    expect_blocked(
+        &r.root,
+        &[
+            r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
+            r"sed 's#x#node scripts/look.mjs#' -e p ui/package.json",
         ],
         &mut wrong,
     );
@@ -210,6 +221,14 @@ fn a_field_access_in_program_text_is_not_a_secret_file() {
             // Other secret paths in program text.
             "python3 -c 'print(open(\"/home/u/.ssh/id_rsa\").read())'",
             "python3 -c 'import os; print(os.path.expanduser(\"~/.netrc\"))'",
+            // Repair round: judged by position. A real field access does not
+            // take the finding away from the same name quoted, in an open
+            // call or in a comment elsewhere in the program.
+            "python3 -c 'k = theme.key; open(\"theme.key\")'",
+            "python3 -c 'k = theme.key; print(open(theme.key).read())'",
+            "node -e 'const k = theme.key; require(\"fs\").readFileSync(\"theme.key\")'",
+            "ruby -e 'k = theme.key; puts File.read(\"theme.key\")'",
+            "python3 - <<'EOF'\nk = theme.key\ns = open('theme.key').read()\nEOF",
         ],
         &mut wrong,
     );
@@ -250,6 +269,16 @@ fn message_text_options_are_text() {
             "orcax orchestration send --body 'python3 tool.py .git/hooks/pre-commit'",
             "gh pr checkout 5 --body 'python3 tool.py .git/hooks/pre-commit'",
             "gh api repos/o/r --body 'python3 tool.py .claude/settings.json'",
+            // Repair round: the options are read with their number of
+            // values. `--from` takes `--body` as its value, so the next
+            // word is no text value.
+            "orca orchestration send --from --body 'python3 tool.py .git/hooks/pre-commit'",
+            "gh pr create --reviewer --body 'python3 tool.py .git/hooks/pre-commit'",
+            // An unknown option before the text option ends the exception.
+            "orca orchestration send --unknown x --body 'python3 tool.py .git/hooks/pre-commit'",
+            "gh pr comment 5 --unknown --body 'python3 tool.py .git/hooks/pre-commit'",
+            // A positional `orca` does not take ends it too.
+            "orca orchestration send extra --body 'python3 tool.py .git/hooks/pre-commit'",
         ],
         &mut wrong,
     );
@@ -309,6 +338,20 @@ fn a_test_pattern_below_a_contained_folder_passes() {
     ];
     let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
     expect_refused(&r.root, "security.shell_startup", &refused, &mut wrong);
+    // Repair round: a folder below the pattern that the fallback cannot
+    // read may hold anything, so the pattern is refused.
+    use std::os::unix::fs::PermissionsExt;
+    many_entries(&r.root.join("locked"));
+    let locked = r.root.join("locked/part7");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = format!("node --test \"{root}/locked/**/*.test.mts\"");
+    expect_refused(
+        &r.root,
+        "security.shell_startup",
+        &[unreadable.as_str()],
+        &mut wrong,
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     report(&wrong);
 }
 
@@ -340,6 +383,11 @@ fn echo_of_the_exit_status_passes_the_strict_text_rule() {
         "echo ~+ $?",
         "python3 tool.py $?",
         "echo exit=$?; cat $PWD/x",
+        // Repair round: a `$?` that is only quoted or escaped text is no
+        // exit status; the run-time value must be the status itself.
+        "echo \\$? `pwd`",
+        "echo '$?' ${PWD}",
+        "echo \"\\$?\" $(pwd)",
     ] {
         let found = exec_strict(&r.root, row);
         if !blocked_by(&found, "security.text_guard")
@@ -385,6 +433,12 @@ fn opa_test_reads_only_its_folders() {
             "opa test --timeout 300s -v secrets/opa -r \"test_(a|b|c)\"",
             "opa test -r x policies/opa --unknown-option test",
             "opa eval -v -r test",
+            // Repair round: the value of an option that reads a file stays
+            // a root.
+            "opa test -v policies/opa -s secrets/opa -r x",
+            "opa test -v policies/opa --schema=secrets/opa",
+            "opa test -v policies/opa --capabilities secrets/opa/id_rsa",
+            "opa test policies/opa -d secrets/opa",
         ],
         &mut wrong,
     );
@@ -473,6 +527,12 @@ fn git_config_names_in_program_data_are_no_setting() {
             "GIT_CONFIG_GLOBAL=/tmp/x python3 -c 'print(1)'",
             "perl -e 'print \"GIT_CONFIG_GLOBAL=/tmp/x\"'",
             "python3 -c 'open(\"s.txt\", \"w\").write(\"GIT_CONFIG_GLOBAL=/tmp/x\")'; export GIT_CONFIG_GLOBAL=/tmp/x",
+            // Repair round: the blank goes where the program stands. The
+            // same text as a real setting elsewhere on the line is no
+            // program to blank.
+            "env 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"' git status; python3 -c 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"'",
+            "python3 -c \"x = \\\"GIT_CONFIG_GLOBAL=/tmp/x\\\"\"; env 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"' git status",
+            "GIT_CONFIG_GLOBAL=/tmp/x git status; python3 -c 'GIT_CONFIG_GLOBAL=/tmp/x git status'",
         ],
         &mut wrong,
     );
