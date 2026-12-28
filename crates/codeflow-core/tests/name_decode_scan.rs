@@ -843,6 +843,30 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
+    // Each attribute name is only compared with the ASCII names the system sets; a replaced byte never makes a name equal one of them, so an attribute whose name is not UTF-8 is still listed and the clean refuses.
+    (
+        "codeflow-core/src/workgraph/work_release.rs",
+        "extended_attribute_names",
+        "from_utf8_lossy",
+        1,
+        "ascii-marker",
+    ),
+    // The mode and object id fields of git ls-files -s are octal and hex digits Git prints; the path after the tab stays bytes.
+    (
+        "codeflow-core/src/workgraph/work_release.rs",
+        "raw_bytes_not_restored",
+        "from_utf8_lossy",
+        2,
+        "format-contract",
+    ),
+    // git write-tree prints one hex tree id; two such ids are compared, and no byte of a name is in them.
+    (
+        "codeflow-core/src/workgraph/work_release.rs",
+        "tree_id",
+        "from_utf8_lossy",
+        1,
+        "format-contract",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -7265,6 +7289,132 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // The trailing line feed of git write-tree's single hex id; the id is only compared with another one read the same way.
+    (
+        "crates/codeflow-core/src/workgraph/work_release.rs",
+        "tree_id",
+        "trim",
+        1,
+        "format-contract",
+    ),
+    // A reviewed value that is not an object id gives the lookup no reviewed commit, so it can only find less; the task then stays open or unmerged, never closed.
+    (
+        "crates/codeflow-core/src/workgraph/closed.rs",
+        "TaskClosures::assess",
+        "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
+    // An approval whose commit is not an object id matches no head, so the review falls back to the record's own review, which must name the reviewed commit.
+    (
+        "crates/codeflow-core/src/workgraph/closed.rs",
+        "TaskClosures::review",
+        "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
+    // A reviewer name is free text shown as who reviewed; trimming only drops padding, and a name that is only white space gives no review.
+    (
+        "crates/codeflow-core/src/workgraph/closed.rs",
+        "TaskClosures::review",
+        "trim",
+        2,
+        "prose",
+    ),
+    // not_verified reads as none only when its words begin with none:; white space before that is padding, and any other text still names each criterion id it holds.
+    (
+        "crates/codeflow-core/src/workgraph/closure_criteria.rs",
+        "closure_criteria",
+        "trim",
+        1,
+        "prose",
+    ),
+    // Shows a front matter key in the refusal; the change is refused either way.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "checked_change",
+        "trim_end",
+        1,
+        "display",
+    ),
+    // The --by and --reason a person typed for a first mark; only padding is dropped, and a value with a line break is refused.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "one_line",
+        "trim",
+        1,
+        "prose",
+    ),
+    // by and reason are free text and at must still be the fixed UTC form after padding is dropped; the same trim runs when the mark is written and when checked_change reads it back.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "parse_first",
+        "trim",
+        1,
+        "prose",
+    ),
+    // Shows an unknown key of the mark in the refusal.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "parse_first",
+        "trim_end",
+        1,
+        "display",
+    ),
+    // The closing fence of front matter: the line ending, then spaces and tabs, are dropped before the line is compared with ---, as the record reader splits it.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "split_record",
+        "trim_end_matches",
+        1,
+        "grammar:yaml-front-matter",
+    ),
+    // Decides which lines belong to the field being taken out; checked_change then reads the record back and refuses unless only the mark changed, so a wrong cut is never written.
+    (
+        "crates/codeflow-core/src/workgraph/first_mark.rs",
+        "without_field",
+        "trim",
+        2,
+        "grammar:yaml-front-matter",
+    ),
+    // The Closeout section shown on the board as written; only line breaks, spaces and tabs at either end are dropped.
+    (
+        "crates/codeflow-core/src/workgraph/record_text.rs",
+        "closeout_text",
+        "trim_matches",
+        1,
+        "display",
+    ),
+    // The journey's reason must not be only white space, and the follow-up must still be a valid task id once padding is dropped.
+    (
+        "crates/codeflow-core/src/workgraph/record_text.rs",
+        "has_journey_follow_up",
+        "trim",
+        3,
+        "grammar:acceptance-journey",
+    ),
+    // A row of the reviews table read as a Markdown table cell: padding dropped, the commit must still match as a whole hex token and the verdict as approve or approved.
+    (
+        "crates/codeflow-core/src/workgraph/record_text.rs",
+        "reviewer_naming_commit",
+        "lines",
+        1,
+        "grammar:markdown-table",
+    ),
+    (
+        "crates/codeflow-core/src/workgraph/record_text.rs",
+        "reviewer_naming_commit",
+        "trim",
+        1,
+        "grammar:markdown-table",
+    ),
+    (
+        "crates/codeflow-core/src/workgraph/record_text.rs",
+        "reviewer_naming_commit",
+        "trim_start",
+        1,
+        "grammar:markdown-table",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
@@ -8177,6 +8327,17 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/board/export.rs", "gate_runs", "ErrorKind::NotFound", 2, "Reads through contained::Tree, which follows no link: NotFound of the runs folder means no full run was recorded here, and of one run.json a folder whose run has not written its record; every other error is named as an unread run, which leaves the test unknown, never absent."),
     ("crates/codeflow-core/src/board/goal.rs", "check", "ErrorKind::NotFound", 1, "NotFound only words the refusal that there is no goal record; goal check fails either way, and no other error reads as a missing record."),
     ("crates/codeflow-core/src/git/ignored.rs", "occupied_inside", "is_dir", 1, "Type check on symlink_metadata_optional, which is None only for a proven absent place; a link or anything but a real folder on the way is in the way, and a place that cannot be read is in the way too."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "folders_on_the_way", "ErrorKind::NotFound", 1, "The walk goes down from the worktree and stops at the first missing folder; every folder above it was a real folder, not a link, so not found there is a proven absence, and every other error names the folder as in the way."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "folders_on_the_way", "is_dir", 1, "Type check on symlink_metadata together with a link check: only a real folder lets the walk go on, and a file or link names the place as in the way."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "move_aside", "ErrorKind::NotFound", 1, "Every folder on the way was just checked to be a real folder, so NotFound on the rename means the file was removed since the check and there is nothing to keep; every other error moves the files back and refuses the reset."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "move_aside", "is_dir", 1, "Type check on symlink_metadata of each folder on the way; an error, a link or anything but a real folder refuses the reset and moves the files back."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "place_in_the_way", "ErrorKind::NotFound", 1, "Runs after folders_on_the_way found every folder above to be real, so not found at the leaf is a proven absence; every other error names the place as in the way."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "place_in_the_way", "is_dir", 1, "Type check on symlink_metadata with a link check: only an empty real folder is free, and a folder that cannot be listed counts as not empty, so it is in the way."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "raw_state", "ErrorKind::NotFound", 1, "The path comes from git status of this worktree: NotFound means Git's file is gone, and a link that stands where a folder was is an untracked entry of its own, which raw_state saves as a link; every other error refuses."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "raw_state", "is_file", 1, "Type check on symlink_metadata already obtained, after links were saved as links; a folder, FIFO or socket holds no bytes for the recovery bundle, so only a regular file is read."),
+    ("crates/codeflow-core/src/workgraph/work_release.rs", "still_as_saved", "is_file", 1, "False only names the copy as saved again after the check; every copy stays in the folder of moved files either way, so a failed read loses nothing."),
+    ("crates/codeflow-core/src/workgraph/layout.rs", "linked_record_entries", "ErrorKind::NotFound", 1, "The epic folder is a real folder (DirEntry::file_type, which follows no link), so NotFound of its nested record or tasks folder means there is none to name as a link; every other error is returned."),
+    ("crates/codeflow-core/src/workgraph/layout.rs", "linked_record_entries", "is_dir", 1, "Type check on DirEntry::file_type, which follows no link and whose error is returned; a link is named as a linked entry, and only a real epic folder is walked into."),
 ];
 
 #[test]
