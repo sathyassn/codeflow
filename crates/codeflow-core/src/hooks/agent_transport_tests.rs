@@ -2605,10 +2605,7 @@ fn admitted_transport_output_through_text_filters_passes() {
     // The configuration alone is admitted.
     expect_pass(
         &f.root,
-        &rows(&[
-            "git push origin task/agent-work",
-            "git fetch origin",
-        ]),
+        &rows(&["git push origin task/agent-work", "git fetch origin"]),
         &mut wrong,
     );
     expect_pass(
