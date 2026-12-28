@@ -171,9 +171,10 @@ setup script, scripts that read status words, and your own audit date checks.
 - **End review sends a verdict you chose without a note, and ends the session
   only once the service has it.** If sending fails while the session is still
   open, the session and your draft stay and the page says so. The question
-  before the end names what is sent, a verdict can be taken back, "Approve with
-  notes" without a note is refused as at Submit review, and after a reload on a
-  newer document you choose the verdict again.
+  before the end names what is sent, a verdict can be taken back, and "Approve
+  with notes" without a note is refused as at Submit review. After a reload on
+  a newer document, the page says at once that your earlier verdict was cleared
+  and is not sent, and you choose it again.
 
 <!-- codeflow:release-impact patch -->
 - **Notes on the review page no longer lose their text when you start another

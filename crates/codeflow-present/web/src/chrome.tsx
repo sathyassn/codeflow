@@ -184,6 +184,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // A verdict belongs to the revision it was chosen on: after a newer one,
   // or from a draft that names none, it is chosen again.
   const [verdict, setVerdict] = useState<ReviewVerdict | "">((draft?.revision === config.revision && draft.verdict) || "");
+  // A verdict cleared that way is named until another one is chosen.
+  const [verdictCleared, setVerdictCleared] = useState(Boolean(draft?.verdict) && draft?.revision !== config.revision);
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
@@ -469,6 +471,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
     if (notice) setRestoreNotice(notice);
+    // The notes panel may be closed: the toast names the cleared verdict at once.
+    if (verdictCleared) showToast(VERDICT_CLEARED, { sticky: true });
   }, []);
   useEffect(() => observeSections(documentRoot, setActiveSection), [documentRoot, config.revision]);
   // A form refused with session_closed reports it on the document root.
@@ -1485,9 +1489,11 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         return;
       }
     }
+    const sent = [queued && `${queued} draft ${queued === 1 ? "note" : "notes"}`, `verdict, ${verdictWords(verdict)},`, instruction.trim() && "summary"]
+      .filter(Boolean).map((item, i) => (i ? `your ${item}` : item));
     const question = unsent
-      ? `End this review? Your ${queued ? `${queued} draft ${queued === 1 ? "note" : "notes"} and your ` : ""}verdict, ${verdictWords(verdict)}, ${queued ? "are" : "is"} sent first, then this window closes.`
-      : "End this review? This window closes and the session ends.";
+      ? `End this review? Your ${sent.length > 1 ? `${sent.slice(0, -1).join(", ")} and ${sent.at(-1)}` : sent[0]} ${sent.length > 1 ? "are" : "is"} sent first, then this window closes.`
+      : `End this review?${verdictCleared ? ` ${VERDICT_CLEARED}` : ""} This window closes and the session ends.`;
     if (!window.confirm(question)) return;
     if (unsent && !await submitReview()) return;
     hold(true);
@@ -2154,7 +2160,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
               value={verdict}
               aria-invalid={verdictError ? "true" : undefined}
               aria-describedby={verdictError ? "cf-verdict-error" : undefined}
-              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictError(null); setInstructionError(null); }}
+              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictError(null); setInstructionError(null); }}
             >
               <option value="">Choose a verdict</option>
               <option value="approve">Approve</option>
@@ -2498,12 +2504,14 @@ function clearDraft(sessionId: string): void {
   }
 }
 
+const VERDICT_CLEARED = "The document has changed, so the verdict you chose before was cleared and is not sent.";
+
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
   // A draft that names no revision counts as older.
   const older = draft.revision !== revision;
   const from = older && Number.isSafeInteger(draft.revision) ? ` from revision ${draft.revision}` : "";
-  const again = older && draft.verdict ? " The document has changed, so choose the verdict again." : "";
+  const again = older && draft.verdict ? ` ${VERDICT_CLEARED} Choose it again.` : "";
   if (!draft.notes.length) return `Restored your unsent review${from}.${again}`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
   return older
