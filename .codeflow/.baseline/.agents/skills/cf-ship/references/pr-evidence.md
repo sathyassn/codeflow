@@ -121,8 +121,12 @@ alone cannot establish behavior, risk, or completeness. For a code change,
 commands, paste their real summaries, and state their scope. A builder
 pastes its targeted tests and its `codeflow test --mode quick` run,
 targeted meaning the checks that read what changed, each with revision and
-command. A push runs no test, so it is never this evidence. The full gate runs nightly and before the merge into `main`, never for
-each candidate: the pull request into `main` cites it. Cite a gate run by its run id
+command. A push runs no test, so it is never this evidence. Evidence counts only for the exact version it ran on; a
+changed head needs new evidence. Keep three runs apart: the nightly full
+run, the checks a pull request needs green on its exact head before it
+merges, and the test a release needs on its exact commit. A pull request
+that changes only records runs the short checks. A full gate a project
+runs before a merge into `main` is cited in that pull request. Cite a gate run by its run id
 and revision from its durable home (the CodeFlow home's `gate-runs`
 directory, outside any worktree), so the citation still resolves after the
 worktree and its `target/` are removed. Report measured coverage TOTALs,

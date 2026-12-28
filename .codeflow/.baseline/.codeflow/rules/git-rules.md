@@ -140,9 +140,14 @@ is refused; a human at their own terminal is warned. See `worktrees.md`.
 
 ## Bodies of work
 
-A candidate lands on each member's targeted tests, quick gate and review;
-the full gate runs nightly and before the merge into `main`, never for
-each candidate, under the project's adopted gate policy. Reopen whole-unit
+The candidate, the combined version itself, is checked before the line
+moves: `codeflow integrate` runs every target on it, and a pull request
+into the line runs the project's hosted pull-request checks on it (in the
+shipped CI the short tests, the secret scan, the security review and the
+policy checks). Each member's own tests and review do not replace that check. No
+full test is owed for each candidate beyond what those checks run
+(`workflow-discipline.md` "Tests and time"). The
+project's adopted gate policy sets the rest. Reopen whole-unit
 review after hand-resolving a product hunk. Advance the line to the
 candidate's tree. Reviewed work that becomes ready later joins the next candidate.
 

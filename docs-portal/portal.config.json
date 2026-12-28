@@ -77,7 +77,6 @@
     { "declaration": "docs-portal/figures/delegation/concept.json", "route": "use/delegation", "panel": "concept" },
     { "declaration": "docs-portal/figures/delegation/architecture.json", "route": "use/delegation", "panel": "architecture" },
     { "declaration": "docs-portal/figures/delegation/technical.json", "route": "use/delegation", "panel": "technical" },
-    { "declaration": "docs-portal/figures/delegation/howto-herdr.json", "route": "use/delegation", "panel": "technical", "anchor": "host-a-peer-in-herdr" },
     { "declaration": "docs-portal/figures/delegation/howto-once.json", "route": "use/delegation", "panel": "technical", "anchor": "consult-or-delegate-once" },
     { "declaration": "docs-portal/figures/troubleshooting/concept.json", "route": "maintain/troubleshooting", "panel": "concept" },
     { "declaration": "docs-portal/figures/troubleshooting/architecture.json", "route": "maintain/troubleshooting", "panel": "architecture" },

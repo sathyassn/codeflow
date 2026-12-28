@@ -152,7 +152,7 @@ integrated judgment -> ship
         |
         v
 task status complete as the PR's last commit, capabilities/ADRs synced,
-batch candidate on its members' checks, merge, prove landing, clean resources
+batch candidate checked as a whole, merge, prove landing, clean resources
 ```
 
 `cf-model-orchestrator` owns independent discovery, reconciliation, design and

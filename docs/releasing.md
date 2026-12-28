@@ -250,8 +250,9 @@ to `main` reuse its pull request's run. Rulings 3 and 4 are unchanged:
    runs no full suite and reuses no earlier run.
 3. Before a task lands on its line: its targeted tests, the quick gate
    (`codeflow test --mode quick`) and a cross-family review. Before the
-   epic's pull request into `main`: one local full gate on the line tip,
-   with its result in the pull request body. No full gate runs per task
+   epic's pull request into `main`: one local full gate on the exact line
+   tip that goes into `main`, with its result in the pull request body; a
+   changed tip needs a new run. No full gate runs per task
    landing.
 4. Each failed test is decided by the guide, "When a check fails or an issue
    turns up" in `.codeflow/rules/workflow-discipline.md` (operator,

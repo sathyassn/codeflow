@@ -47,8 +47,8 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
      summary lines in a fenced block, never a full log. A task PR pastes its
      targeted tests; once ready, a code PR also cites its
      `codeflow test --mode quick` run for the head tree, and a draft owes
-     none. The full gate runs nightly and before the merge into `main`; a
-     pull request into `main` cites it by run id and revision.
+     none. Evidence counts only for the exact head it ran on; a
+     full gate this pull request owes is cited by run id and revision.
      Coverage when the range is code: the measured TOTAL from the project's
      command; name revision, command, metric, and scope; CI PASS alone is
      insufficient; unmeasured is a stated gap. New tests: count and suites.

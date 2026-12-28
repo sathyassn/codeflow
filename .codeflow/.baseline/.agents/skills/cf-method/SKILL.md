@@ -192,14 +192,17 @@ waive the clarity, safety, review or protected-branch conditions.
    unit review and carries it as `codeflow ci` binds it; a hand-resolved
    product hunk is that task's own work and returns it to a whole-unit
    review at its new head; a path two tasks both changed is looked at on the
-   candidate, and that look is not a unit review), and the candidate lands on each member's targeted tests, quick gate and review;
-   the full gate runs nightly and before the merge into `main`, never for each candidate.
+   candidate, and that look is not a unit review), and checks the candidate, the combined version itself:
+   in **Local** mode `codeflow integrate` runs every target on it, and in
+   **PR** mode the pull request into the line runs the project's hosted
+   checks on it. Each member's own tests and review do not replace that check,
+   and no full test is owed for each candidate beyond it.
    It lands through one of two
    sanctioned modes: **Local**, `codeflow integrate <candidate> --into
    integration/<…>` on a candidate cut from the current line tip (one per line at a time; the command still runs the non-selective full
    gate and keeps the tested tip); or **PR** into the
    integration branch, merged by the primary once the PR's
-   required checks pass. Local mode rebases by default; `--merge`
+   required checks pass on the candidate's exact head. Local mode rebases by default; `--merge`
    runs from a linked worktree and gates a no-fast-forward merge commit that
    keeps the reviewed head and advances only the local line. Local mode executes
    every target and refuses failures, skips and incomplete gates. A repository

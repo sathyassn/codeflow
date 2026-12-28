@@ -10,8 +10,8 @@
 ## Concept
 
 **Work reaches `main` through one process: plan once, one pull request per
-task, one holistic review, landing in batches, and one pull request into `main`
-that the operator merges, with the full gate nightly and before that merge.**
+task, one holistic review, landing in checked batches, and one pull request into
+`main` that the operator merges.**
 
 Every piece of work attaches to a task before substantive work starts, an
 existing one or a new one.
@@ -38,7 +38,8 @@ two things without lowering any quality floor:
 It also removed the cap on review rounds. Its note of 2026-12-23 sets one
 review, one repair and one check of the repair for this stage.
 
-A standalone pull request into `main` runs the full gate before its merge. Where
+A standalone pull request into `main` needs its own checks green on its
+exact head before its merge. Where
 durable tracking is inactive (the standard and minimal tiers), the same flow
 runs with the harness's tracked unit in place of the task record.
 
@@ -62,9 +63,9 @@ From request to `main`, the work passes through the actors in this order:
   reviewer   one review of the whole change; a material finding is
       |      fixed in the same PR
       v
-  primary    batch candidate on each member's checks and review
-      |      the integration line moves
-      |      a red check: diagnose first, drop a member only on evidence
+  primary    batch candidate, checked as the combined version
+      |      green: the integration line moves
+      |      red: diagnose first, drop a member only on evidence
       v
   primary    proves the delivery and opens its PR into main
       |
@@ -94,12 +95,14 @@ The builder and reviewer steps repeat for each task, and the primary lands each 
   still hold the merge.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
-  - The candidate lands on each member's targeted tests, quick gate and review;
-    the full gate runs nightly and before the merge into `main`, never for each candidate.
+  - It checks the candidate, the combined version itself: `codeflow integrate`
+    runs every target on it, and a pull request into the line runs its hosted
+    checks. The members' own checks do not replace that, and no full test is
+    owed for a batch beyond it.
   - A clean merge does not reopen unit review; a
     hand-resolved product hunk returns its task to a whole-unit review at its
     new head.
-  - The integration line then moves. A red check is diagnosed first, and a
+  - Green moves the integration line. Red is diagnosed first, and a
     member leaves the batch only when evidence attributes the failure to it.
   - For the final delivery, the primary proves the epic on the
     integration line, closes it and raises the one pull request into `main`.
@@ -182,8 +185,8 @@ or CI runs.**
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
 | Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
 | Landing | Each completion is bound to its reviewed commit. A merge from the first-parent line of the target tip the run is judged against (CI's base, never a local branch), whose recorded result equals the conflict-free automatic merge of its parents, keeps the binding, so the builder can take a moved target without a new review; any other later change unbinds it. Predecessors are complete at the merge base | `codeflow ci`, `codeflow task status complete` |
-| Batch landing | Each member's targeted tests, quick gate and review; no full gate runs for a batch. A red gate is diagnosed before any member is dropped | The primary |
-| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test | `codeflow epic status`, `codeflow ci` |
+| Batch landing | The candidate, the combined version itself, is checked before the line moves: `codeflow integrate` runs every target on it, and a pull request into the line runs its hosted checks. The members' targeted tests, quick gates and reviews do not replace that check, and no full test is owed for a batch beyond it. A red gate is diagnosed before any member is dropped | The primary |
+| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test. The run counts only for that exact tip; a changed tip needs a new run. The nightly full run and the test a release owes are separate ([releasing](releasing.md)), and a pull request that changes only records runs the short checks | `codeflow epic status`, `codeflow ci` |
 | Release impact | Required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere optional and checked when present | `codeflow ci` |
 
 Nothing polls by default: the builder's pull request carries its cited
