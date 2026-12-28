@@ -2364,12 +2364,17 @@ test("direct browser lifecycle interruption closes resources and releases its le
       readFile(path.join(root, ".portal/workflow.lock")),
       readFile(path.join(root, ".browser-ready")),
     ]).then(() => true, () => false));
-    child.kill("SIGTERM");
-    setTimeout(() => child.kill("SIGINT"), 25);
-    const outcome = await new Promise((resolve, reject) => {
+    const exited = new Promise((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code, signal) => resolve({ code, signal }));
     });
+    child.kill("SIGTERM");
+    // The second signal waits for the child's own mark that the first one
+    // arrived: sent by the clock, both can be pending at once on a busy
+    // machine, and the system then delivers the lower number, SIGINT, first.
+    await waitUntil(() => readFile(path.join(root, ".browser-cleanup-order"), "utf8").then((text) => text.includes("cleanup-start"), () => false));
+    child.kill("SIGINT");
+    const outcome = await exited;
     assert.deepEqual(outcome, { code: null, signal: "SIGTERM" });
     assert.equal(await readFile(path.join(root, ".browser-cleanup-count"), "utf8"), "1\n");
     assert.equal(await readFile(path.join(root, ".browser-cleanup-order"), "utf8"), "cleanup-start\ncleanup-end\n");
