@@ -373,6 +373,14 @@ fn run_configured(
         }
     }
     let run_id = uuid::Uuid::new_v4().to_string();
+    // When this run started, UTC, recorded in its own run.json: a reader
+    // takes the day of a run from here, never from a file time that a copy
+    // changes (TSK-1845).
+    let started_at = crate::hooks::rfc3339_from_unix(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs()),
+    );
     // Every evidence write walks from this anchor and never follows a link
     // or junction, the build-output folder itself included (TSK-1044).
     let (anchor, target_relative) = delivery::target_anchor(project_dir)?;
@@ -533,7 +541,7 @@ fn run_configured(
     let scheduled: Vec<String> = targets.iter().map(|t| t.name.clone()).collect();
     let outcomes = target_outcomes(&results, &scheduled, &selection, &ci_skipped, &declarations);
     let artifact = serde_json::json!({
-        "schema_version": 2, "run_id": run_id, "revision": revision,
+        "schema_version": 2, "run_id": run_id, "started_at": started_at, "revision": revision,
         "outcomes": outcomes,
         "git_tree": super::evidence::git_tree(project_dir), "target_evidence": target_evidence,
         "tree": tree, "config_digest": config_digest, "mode": effective_mode,
@@ -1233,6 +1241,34 @@ mod tests {
             }
             GateOutcome::NoTargets { reason } => panic!("expected run, got NoTargets: {reason}"),
         }
+    }
+
+    /// TSK-1845 fault 4: the run record holds the UTC time the run started,
+    /// which a copy of the file does not change.
+    #[test]
+    fn the_run_record_holds_when_the_run_started() {
+        let now = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        write_config(dir.path(), &format!("[{}]", echo_target("ok", "exit 0")));
+        let before = now();
+        run_gate(dir.path(), "quick").unwrap();
+        let after = now();
+        let records: Vec<serde_json::Value> =
+            std::fs::read_dir(super::delivery::target_dir(dir.path()).join("codeflow-gate"))
+                .unwrap()
+                .filter_map(|entry| std::fs::read(entry.ok()?.path().join("run.json")).ok())
+                .map(|bytes| serde_json::from_slice(&bytes).unwrap())
+                .collect();
+        assert_eq!(records.len(), 1);
+        let started = records[0]["started_at"].as_str().expect("started_at");
+        let secs = crate::ledger::refusal::parse_rfc3339_secs(started).expect("RFC 3339");
+        assert!(started.ends_with('Z'), "{started}");
+        assert!(before <= secs && secs <= after, "{started}");
     }
 
     #[test]

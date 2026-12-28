@@ -137,7 +137,10 @@ fn run_checks(since: Option<&str>, until: Option<&str>, json: bool) -> i32 {
     let report = checks::build(&root, window);
     if json {
         match serde_json::to_string_pretty(&report) {
-            Ok(text) => println!("{text}"),
+            // JSON keeps each value exact: a hidden character in a rule or
+            // plane is written as a JSON `\u` escape, never the printer's
+            // `\x` form, which is no JSON (`display_json`, TSK-1845).
+            Ok(text) => println_block!(codeflow_core::git::TextBlock::json(&text)),
             Err(error) => {
                 eprintln!(
                     "codeflow report checks: {error}",

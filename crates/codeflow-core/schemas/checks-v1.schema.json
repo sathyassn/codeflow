@@ -140,7 +140,7 @@
         "mode": { "type": "string", "minLength": 1 },
         "runs": { "type": "integer", "minimum": 1 },
         "failures": { "type": "integer", "minimum": 0 },
-        "duration_ms": { "type": "integer", "minimum": 0 }
+        "duration_ms": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" }
       }
     },
     "byModeOrNotKnown": {
@@ -158,6 +158,7 @@
         "duration_ms",
         "by_mode",
         "unreadable_records",
+        "day_not_known",
         "notes"
       ],
       "properties": {
@@ -166,6 +167,11 @@
         "duration_ms": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" },
         "by_mode": { "$ref": "#/$defs/byModeOrNotKnown" },
         "unreadable_records": { "type": "integer", "minimum": 0 },
+        "day_not_known": {
+          "description": "Readable run records left out because they hold no valid started_at, so their day is not known.",
+          "type": "integer",
+          "minimum": 0
+        },
         "notes": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }

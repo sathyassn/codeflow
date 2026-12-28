@@ -31,6 +31,9 @@ pub const DEFAULT_DAYS: u64 = 14;
 pub const REPEAT_WINDOW_SECS: u64 = 600;
 /// Fixed prose for metrics that are unjudged or have no record.
 pub const NOT_KNOWN: &str = "not known";
+/// The rule row a stop counts under when its event names no rule, or its
+/// rules are damaged (TSK-1845).
+pub const RULE_NOT_NAMED: &str = "rule not named";
 
 const RUN_FOLDER_LIMIT: usize = 100_000;
 
@@ -80,8 +83,10 @@ impl ChecksWindow {
     /// Returns a message when a date is malformed or `until` precedes `since`.
     pub fn dates(since: &str, until: Option<&str>) -> Result<Self, String> {
         super::check_date(since)?;
+        calendar_day(since)?;
         if let Some(until) = until {
             super::check_date(until)?;
+            calendar_day(until)?;
             if until < since {
                 return Err(format!("--until {until} is before --since {since}"));
             }
@@ -92,13 +97,17 @@ impl ChecksWindow {
         })
     }
 
-    fn resolve(&self, now_secs: u64) -> ResolvedWindow {
+    /// The window's bounds at `now_secs`. A [`Self::Dates`] window made by
+    /// [`Self::dates`] always reads; one built by hand with a day that does
+    /// not read covers nothing, never all time.
+    fn resolve(self, now_secs: u64) -> ResolvedWindow {
         match self {
             Self::LastDays(days) => {
                 let start_secs = now_secs.saturating_sub(days.saturating_mul(86_400));
                 let since = rfc3339_from_unix(start_secs);
                 let heading = format!("last {days} days (from {since})");
                 ResolvedWindow {
+                    now_secs,
                     start_rfc3339: since.clone(),
                     end_rfc3339: None,
                     start_secs,
@@ -114,13 +123,18 @@ impl ChecksWindow {
             Self::Dates { since, until } => {
                 let start_rfc3339 = format!("{since}T00:00:00Z");
                 let end_rfc3339 = until.as_ref().map(|day| format!("{day}T23:59:59Z"));
-                let start_secs = refusal::parse_rfc3339_secs(&start_rfc3339).unwrap_or(0);
-                let end_secs = end_rfc3339.as_deref().and_then(refusal::parse_rfc3339_secs);
+                // A day that does not read gives an empty window (start
+                // after every time, end before it), never 1970 or no end.
+                let start_secs = refusal::parse_rfc3339_secs(&start_rfc3339).unwrap_or(u64::MAX);
+                let end_secs = end_rfc3339
+                    .as_deref()
+                    .map(|end| refusal::parse_rfc3339_secs(end).unwrap_or(0));
                 let heading = match until {
                     Some(end) => format!("from {since} to {end}"),
                     None => format!("from {since}"),
                 };
                 ResolvedWindow {
+                    now_secs,
                     start_rfc3339: start_rfc3339.clone(),
                     end_rfc3339: end_rfc3339.clone(),
                     start_secs,
@@ -137,7 +151,23 @@ impl ChecksWindow {
     }
 }
 
+/// Refuse a `YYYY-MM-DD` day that is no calendar day or lies outside the
+/// years this report reads (1970 to 9999), naming it, so a wrong start never
+/// becomes 1970 and a wrong end never removes the limit (TSK-1845).
+fn calendar_day(day: &str) -> Result<(), String> {
+    if refusal::parse_rfc3339_secs(&format!("{day}T00:00:00Z")).is_some() {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{day}` is not a calendar date between 1970-01-01 and 9999-12-31"
+        ))
+    }
+}
+
 struct ResolvedWindow {
+    /// The report clock time; a run that says it started later is not
+    /// believed.
+    now_secs: u64,
     start_rfc3339: String,
     end_rfc3339: Option<String>,
     start_secs: u64,
@@ -174,7 +204,9 @@ pub struct WindowInfo {
 pub enum RefusalStatus {
     /// Recording covered the full window.
     Counted,
-    /// Recording began inside the window; earlier stops are not known.
+    /// Recording began inside the window, or the log holds refusals but no
+    /// marker of when recording began; earlier stops are not known and the
+    /// counts are a floor.
     Partial,
     /// No valid entries exist in the refusals log.
     Empty,
@@ -247,7 +279,8 @@ pub struct RuleRow {
 pub struct RefusalsSummary {
     /// Coverage state of the refusals ledger.
     pub status: RefusalStatus,
-    /// Earliest valid timestamp recorded in the refusals ledger, or `"not known"`.
+    /// When recording began (the earliest marker), or `"not known"` when the
+    /// ledger holds no marker.
     pub recording_since: KnownOrNot<String>,
     /// Total stopped operations in the window (matches `report ceremony`), or `"not known"`.
     pub total_stops: KnownOrNot<usize>,
@@ -272,8 +305,9 @@ pub struct ModeRuns {
     pub runs: usize,
     /// Recorded failed runs in the window.
     pub failures: usize,
-    /// Sum of recorded target durations in milliseconds.
-    pub duration_ms: u64,
+    /// Sum of recorded target durations in milliseconds, or `"not known"`
+    /// when a run of this mode holds none.
+    pub duration_ms: KnownOrNot<u64>,
 }
 
 /// Recorded test runs section of `checks/v1`.
@@ -283,12 +317,16 @@ pub struct TestRunsSummary {
     pub runs: KnownOrNot<usize>,
     /// Total recorded failed runs in the window, or `"not known"` when no record exists.
     pub failures: KnownOrNot<usize>,
-    /// Total recorded target duration in milliseconds, or `"not known"` when no record exists.
+    /// Total recorded target duration in milliseconds, or `"not known"` when
+    /// no record exists or a counted run holds no target durations.
     pub duration_ms: KnownOrNot<u64>,
     /// Breakdown by gate mode, or `"not known"` when no record exists.
     pub by_mode: KnownOrNot<Vec<ModeRuns>>,
     /// Count of unreadable or corrupt `run.json` files skipped.
     pub unreadable_records: usize,
+    /// Readable runs left out because they hold no valid start time
+    /// (`started_at`), so their day is not known.
+    pub day_not_known: usize,
     /// Human-readable notes (no paths or file contents).
     pub notes: Vec<String>,
 }
@@ -384,6 +422,22 @@ fn broken_lines_note(count: usize) -> String {
     }
 }
 
+fn day_not_known_note(count: usize) -> String {
+    if count == 1 {
+        "1 recorded test run holds no start time, so its day is not known and it is not counted".to_string()
+    } else {
+        format!("{count} recorded test runs hold no start time, so their day is not known and they are not counted")
+    }
+}
+
+fn without_duration_note(count: usize) -> String {
+    if count == 1 {
+        "1 test run in this window holds no target durations, so the total time is not known".to_string()
+    } else {
+        format!("{count} test runs in this window hold no target durations, so the total time is not known")
+    }
+}
+
 fn unreadable_runs_note(count: usize) -> String {
     if count == 1 {
         "1 unreadable test run record was skipped".to_string()
@@ -410,7 +464,13 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         return unreadable_refusals();
     };
 
-    let Some(since) = log.since else {
+    // Only the marker dates the start of recording (`recording_started`;
+    // `Log::since` is the earliest event of any kind and never a sign of
+    // coverage). Without a marker, refusals that are present count as a
+    // floor: the start is not known, so the window is never claimed in
+    // full (TSK-1845).
+    let marker = log.recording_started;
+    if marker.is_none() && log.refusals.is_empty() {
         let mut notes =
             vec!["no entries in the refusals log (this clone has recorded none)".to_string()];
         if log.broken_lines > 0 {
@@ -426,13 +486,14 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
             notes,
             rules: KnownOrNot::NotKnown,
         };
-    };
+    }
 
-    if window
-        .end_rfc3339
-        .as_deref()
-        .is_some_and(|end| timestamp_lt(end, &since))
-    {
+    if let Some(since) = marker.as_deref().filter(|since| {
+        window
+            .end_rfc3339
+            .as_deref()
+            .is_some_and(|end| timestamp_lt(end, since))
+    }) {
         let mut notes = vec![format!(
             "recording began at {since}, after this window; stops in this window are not known"
         )];
@@ -441,7 +502,7 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         }
         return RefusalsSummary {
             status: RefusalStatus::AfterWindow,
-            recording_since: KnownOrNot::Known(since),
+            recording_since: KnownOrNot::Known(since.to_string()),
             total_stops: KnownOrNot::NotKnown,
             by_where: KnownOrNot::NotKnown,
             by_plane: KnownOrNot::NotKnown,
@@ -451,14 +512,21 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         };
     }
 
-    let partial = timestamp_lt(&window.start_rfc3339, &since);
+    let partial = marker
+        .as_deref()
+        .is_none_or(|since| timestamp_lt(&window.start_rfc3339, since));
     let (total_stops, by_where, by_plane, rules) = tally_refusals(&log.refusals, window);
 
     let mut notes = Vec::new();
-    if partial {
-        notes.push(format!(
+    match marker.as_deref() {
+        None => notes.push(
+            "the refusals log holds no marker of when recording began, so that start is not known; these counts are a floor"
+                .to_string(),
+        ),
+        Some(since) if partial => notes.push(format!(
             "recording began at {since}, inside the window; earlier stops are not known"
-        ));
+        )),
+        Some(_) => {}
     }
     if log.broken_lines > 0 {
         notes.push(broken_lines_note(log.broken_lines));
@@ -473,7 +541,7 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         } else {
             RefusalStatus::Counted
         },
-        recording_since: KnownOrNot::Known(since),
+        recording_since: marker.map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
         total_stops: KnownOrNot::Known(total_stops),
         by_where: KnownOrNot::Known(by_where),
         by_plane: KnownOrNot::Known(by_plane),
@@ -495,7 +563,6 @@ fn tally_refusals(refusals: &[refusal::Recorded], window: &ResolvedWindow) -> Re
     let mut by_where: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_plane: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_rule: BTreeMap<String, RuleAcc> = BTreeMap::new();
-    let fallback = [String::from("(unspecified)")];
 
     for recorded in refusals {
         if !refusal::in_window(
@@ -516,12 +583,10 @@ fn tally_refusals(refusals: &[refusal::Recorded], window: &ResolvedWindow) -> Re
         *by_plane.entry(plane_key.clone()).or_insert(0) += 1;
         let at_secs = refusal::parse_rfc3339_secs(&recorded.timestamp);
 
-        let rules_iter: &[String] = if recorded.rules.is_empty() {
-            &fallback
-        } else {
-            &recorded.rules
-        };
-        for rule in rules_iter {
+        let not_named = recorded
+            .rule_not_named
+            .then(|| RULE_NOT_NAMED.to_string());
+        for rule in recorded.rules.iter().chain(not_named.as_ref()) {
             let acc = by_rule.entry(rule.clone()).or_default();
             acc.stops += 1;
             match kind {
@@ -600,6 +665,11 @@ struct RawGateRun {
     mode: Option<String>,
     #[serde(default)]
     passed: Option<bool>,
+    /// When the run started, as the gate recorded it (TSK-1845). Read as
+    /// any value: one that is missing, not RFC 3339 or in the future leaves
+    /// the run's day not known.
+    #[serde(default)]
+    started_at: Option<serde_json::Value>,
     #[serde(default)]
     outcomes: Option<Vec<RawTargetDuration>>,
     #[serde(default)]
@@ -608,15 +678,50 @@ struct RawGateRun {
 
 #[derive(Deserialize)]
 struct RawTargetDuration {
+    /// Read as any value: a target without a whole number of milliseconds
+    /// leaves its run's time not known, never 0.
     #[serde(default)]
-    duration_ms: u64,
+    duration_ms: Option<serde_json::Value>,
 }
 
-#[derive(Default)]
+impl RawGateRun {
+    /// The run's total target time: `None` when no target list holds an
+    /// entry, or an entry has no duration in whole milliseconds.
+    fn duration_ms(&self) -> Option<u64> {
+        let targets = [self.outcomes.as_deref(), self.results.as_deref()]
+            .into_iter()
+            .flatten()
+            .find(|list| !list.is_empty())?;
+        targets.iter().try_fold(0u64, |sum, target| {
+            let ms = target.duration_ms.as_ref()?.as_u64()?;
+            Some(sum.saturating_add(ms))
+        })
+    }
+
+    /// When the run started, in epoch seconds, if it says so and that time
+    /// is not after `now_secs`.
+    fn started_secs(&self, now_secs: u64) -> Option<u64> {
+        let text = self.started_at.as_ref()?.as_str()?;
+        refusal::parse_rfc3339_secs(text).filter(|secs| *secs <= now_secs)
+    }
+}
+
+/// Runs of one mode; `duration_ms` is `None` once a run without a known
+/// time is counted.
 struct ModeAcc {
     runs: usize,
     failures: usize,
-    duration_ms: u64,
+    duration_ms: Option<u64>,
+}
+
+impl Default for ModeAcc {
+    fn default() -> Self {
+        Self {
+            runs: 0,
+            failures: 0,
+            duration_ms: Some(0),
+        }
+    }
 }
 
 struct RunsAcc {
@@ -624,17 +729,13 @@ struct RunsAcc {
     runs: usize,
     failures: usize,
     duration_ms: u64,
+    /// Runs in the window whose target time is not known.
+    without_duration: usize,
+    /// Readable runs whose day is not known: no valid `started_at`.
+    day_not_known: usize,
     by_mode: BTreeMap<String, ModeAcc>,
     unreadable_records: usize,
     notes: Vec<String>,
-}
-
-fn written_at_secs(metadata: &std::fs::Metadata) -> Option<u64> {
-    metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|elapsed| elapsed.as_secs())
 }
 
 fn normalize_mode(raw: Option<&str>) -> &'static str {
@@ -703,15 +804,6 @@ fn record_run_folder(
         acc.unreadable_records += 1;
         return;
     };
-    let written = match opened.metadata() {
-        Ok(meta) => written_at_secs(&meta),
-        Err(_error) => None,
-    };
-    if let Some(secs) = written {
-        if secs < window.start_secs || window.end_secs.is_some_and(|end| secs > end) {
-            return;
-        }
-    }
     let Ok(bytes) = crate::nofollow::read_at_most(&mut opened, crate::board::FILE_LIMIT) else {
         acc.unreadable_records += 1;
         return;
@@ -720,36 +812,46 @@ fn record_run_folder(
         acc.unreadable_records += 1;
         return;
     };
-    let (Some(passed), Some(_)) = (raw.passed, written) else {
+    let Some(passed) = raw.passed else {
         acc.unreadable_records += 1;
         return;
     };
     let run_id = raw
         .run_id
+        .clone()
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| folder.to_string());
     if !acc.seen_ids.insert(run_id) {
         return;
     }
-    let run_ms: u64 = raw
-        .outcomes
-        .as_deref()
-        .or(raw.results.as_deref())
-        .unwrap_or(&[])
-        .iter()
-        .fold(0u64, |sum, target| sum.saturating_add(target.duration_ms));
+    // The day of a run is the time the run recorded, never the file's
+    // time, which a copy changes (TSK-1845).
+    let Some(started) = raw.started_secs(window.now_secs) else {
+        acc.day_not_known += 1;
+        return;
+    };
+    if started < window.start_secs || window.end_secs.is_some_and(|end| started > end) {
+        return;
+    }
+    let run_ms = raw.duration_ms();
     let mode = normalize_mode(raw.mode.as_deref());
     acc.runs += 1;
     if !passed {
         acc.failures += 1;
     }
-    acc.duration_ms = acc.duration_ms.saturating_add(run_ms);
+    match run_ms {
+        Some(ms) => acc.duration_ms = acc.duration_ms.saturating_add(ms),
+        None => acc.without_duration += 1,
+    }
     let entry = acc.by_mode.entry(mode.to_string()).or_default();
     entry.runs += 1;
     if !passed {
         entry.failures += 1;
     }
-    entry.duration_ms = entry.duration_ms.saturating_add(run_ms);
+    entry.duration_ms = entry
+        .duration_ms
+        .zip(run_ms)
+        .map(|(sum, ms)| sum.saturating_add(ms));
 }
 
 fn collect_test_runs(
@@ -762,6 +864,8 @@ fn collect_test_runs(
         runs: 0,
         failures: 0,
         duration_ms: 0,
+        without_duration: 0,
+        day_not_known: 0,
         by_mode: BTreeMap::new(),
         unreadable_records: 0,
         notes: Vec::new(),
@@ -783,7 +887,7 @@ fn collect_test_runs(
                 mode: mode.to_string(),
                 runs: stats.runs,
                 failures: stats.failures,
-                duration_ms: stats.duration_ms,
+                duration_ms: stats.duration_ms.map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
             });
         }
     }
@@ -791,8 +895,14 @@ fn collect_test_runs(
     if acc.unreadable_records > 0 {
         acc.notes.push(unreadable_runs_note(acc.unreadable_records));
     }
+    if acc.day_not_known > 0 {
+        acc.notes.push(day_not_known_note(acc.day_not_known));
+    }
+    if acc.without_duration > 0 {
+        acc.notes.push(without_duration_note(acc.without_duration));
+    }
     if acc.runs == 0 {
-        if acc.unreadable_records == 0 {
+        if acc.unreadable_records == 0 && acc.day_not_known == 0 {
             acc.notes
                 .push("no recorded gate test runs found in this window".to_string());
         }
@@ -802,6 +912,7 @@ fn collect_test_runs(
             duration_ms: KnownOrNot::NotKnown,
             by_mode: KnownOrNot::NotKnown,
             unreadable_records: acc.unreadable_records,
+            day_not_known: acc.day_not_known,
             notes: acc.notes,
         };
     }
@@ -809,9 +920,14 @@ fn collect_test_runs(
     TestRunsSummary {
         runs: KnownOrNot::Known(acc.runs),
         failures: KnownOrNot::Known(acc.failures),
-        duration_ms: KnownOrNot::Known(acc.duration_ms),
+        duration_ms: if acc.without_duration == 0 {
+            KnownOrNot::Known(acc.duration_ms)
+        } else {
+            KnownOrNot::NotKnown
+        },
         by_mode: KnownOrNot::Known(by_mode),
         unreadable_records: acc.unreadable_records,
+        day_not_known: acc.day_not_known,
         notes: acc.notes,
     }
 }
@@ -938,15 +1054,14 @@ impl ChecksReport {
             &self.test_runs.failures,
             &self.test_runs.duration_ms,
         ) {
-            (
-                KnownOrNot::Known(runs),
-                KnownOrNot::Known(failures),
-                KnownOrNot::Known(duration_ms),
-            ) => {
+            (KnownOrNot::Known(runs), KnownOrNot::Known(failures), duration_ms) => {
+                let time = match duration_ms {
+                    KnownOrNot::Known(ms) => format_duration_ms(*ms),
+                    KnownOrNot::NotKnown => NOT_KNOWN.to_string(),
+                };
                 writeln!(
                     f,
-                    "  Recorded runs in window: {runs} (failed {failures}, total target time {})",
-                    format_duration_ms(*duration_ms)
+                    "  Recorded runs in window: {runs} (failed {failures}, total target time {time})"
                 )?;
             }
             _ => {
@@ -958,13 +1073,11 @@ impl ChecksReport {
                 let modes: Vec<String> = by_mode
                     .iter()
                     .map(|m| {
-                        format!(
-                            "{} {} (failed {}, {})",
-                            m.mode,
-                            m.runs,
-                            m.failures,
-                            format_duration_ms(m.duration_ms)
-                        )
+                        let time = match m.duration_ms {
+                            KnownOrNot::Known(ms) => format_duration_ms(ms),
+                            KnownOrNot::NotKnown => format!("time {NOT_KNOWN}"),
+                        };
+                        format!("{} {} (failed {}, {time})", m.mode, m.runs, m.failures)
                     })
                     .collect();
                 writeln!(f, "  By mode: {}", modes.join(", "))?;
