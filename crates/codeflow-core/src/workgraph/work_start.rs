@@ -4182,11 +4182,67 @@ pub(crate) fn records_from_tree_matching(
     tree: &git2::Tree<'_>,
     include: impl Fn(&str, RecordKind) -> bool,
 ) -> Result<BTreeMap<String, Record>, WorkStartError> {
+    walk_records(repo, tree, include, None)
+}
+
+/// A record a reader left out: its path, and why it could not be read.
+pub(crate) type LeftOut = (String, String);
+
+/// The records of `tree` that can be read, and every record left out with
+/// its path and reason (TSK-1838): a cut-off or unreadable record, or two
+/// records with one id, which are both left out. Only a list that shows
+/// work reads this way; a judgment that writes reads with
+/// [`records_from_tree`], which refuses the whole tree. Inside a
+/// [`records_once`] scope a tree with nothing left out is kept as
+/// [`kept_tree_records`] keeps it.
+pub(crate) fn kept_tree_records_skipping(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+) -> Result<(std::rc::Rc<BTreeMap<String, Record>>, Vec<LeftOut>), WorkStartError> {
+    let keep = in_records_once();
+    if keep {
+        let found = PARSED_RECORDS.with(|parsed| {
+            parsed
+                .borrow()
+                .get(repo.commondir())
+                .and_then(|kept| kept.trees.get(&tree.id()).cloned())
+        });
+        if let Some(records) = found {
+            return Ok((records, Vec::new()));
+        }
+    }
+    let mut left_out = Vec::new();
+    let records = std::rc::Rc::new(walk_records(repo, tree, |_, _| true, Some(&mut left_out))?);
+    if keep && left_out.is_empty() {
+        PARSED_RECORDS.with(|parsed| {
+            parsed
+                .borrow_mut()
+                .entry(repo.commondir().to_path_buf())
+                .or_default()
+                .trees
+                .insert(tree.id(), std::rc::Rc::clone(&records));
+        });
+    }
+    Ok((records, left_out))
+}
+
+/// Walk the record paths of `tree`. Without `left_out`, the first record
+/// that cannot be read refuses the whole tree; with it, that record is left
+/// out and named, and the walk goes on.
+#[allow(clippy::too_many_lines)]
+fn walk_records(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+    include: impl Fn(&str, RecordKind) -> bool,
+    mut left_out: Option<&mut Vec<LeftOut>>,
+) -> Result<BTreeMap<String, Record>, WorkStartError> {
     #[cfg(test)]
     TREE_PARSES.with(|parses| parses.set(parses.get() + 1));
     #[cfg(test)]
     TREE_READS.with(|reads| *reads.borrow_mut().entry(tree.id()).or_default() += 1);
     let mut records = BTreeMap::new();
+    let mut paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut doubled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut failure = None;
     let odb = repo
         .odb()
@@ -4244,24 +4300,46 @@ pub(crate) fn records_from_tree_matching(
                 .map_err(|_| format!("{path}: record is not UTF-8"))?;
             Ok(record_in_blob(repo, entry.id(), kind, text))
         })();
-        let record = match record {
-            Ok(record) => record,
-            Err(error) => {
-                failure = Some(error);
-                return crate::git::Walk::Stop;
-            }
-        };
-        match record {
-            Ok(record) => {
-                if records.insert(record.id.clone(), record).is_some() {
-                    failure = Some(format!("{path}: duplicate work id"));
-                    crate::git::Walk::Stop
+        let reason = match record {
+            Ok(Ok(record)) => {
+                let id = record.id.clone();
+                if doubled.contains(&id) {
+                    Err(format!("another record also holds {id}"))
+                } else if records.insert(id.clone(), record).is_some() {
+                    if left_out.is_none() {
+                        failure = Some(format!("{path}: duplicate work id"));
+                        return crate::git::Walk::Stop;
+                    }
+                    // Neither record of a doubled id is read: which one
+                    // counts is not known.
+                    records.remove(&id);
+                    doubled.insert(id.clone());
+                    if let Some(left_out) = left_out.as_deref_mut() {
+                        left_out.push((
+                            paths.remove(&id).unwrap_or_default(),
+                            format!("another record also holds {id}"),
+                        ));
+                    }
+                    Err(format!("another record also holds {id}"))
                 } else {
-                    crate::git::Walk::Continue
+                    paths.insert(id, path.to_string());
+                    Ok(())
                 }
             }
-            Err(error) => {
-                failure = Some(format!("{path}: {error}"));
+            Ok(Err(reason)) => Err(reason),
+            Err(error) => Err(error
+                .strip_prefix(&format!("{path}: "))
+                .unwrap_or(&error)
+                .to_string()),
+        };
+        match (reason, left_out.as_deref_mut()) {
+            (Ok(()), _) => crate::git::Walk::Continue,
+            (Err(reason), Some(left_out)) => {
+                left_out.push((path.to_string(), reason));
+                crate::git::Walk::Continue
+            }
+            (Err(reason), None) => {
+                failure = Some(format!("{path}: {reason}"));
                 crate::git::Walk::Stop
             }
         }

@@ -851,8 +851,15 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
             }
             if super::first_mark::is_closed(from) {
                 // A mark ended with its task; reopening does not revive it.
-                content =
+                // The stripped text is read back and compared field by field
+                // first: a mark this line edit cannot take out, or any other
+                // field it would touch, refuses the reopen (TSK-1838).
+                let stripped =
                     super::first_mark::without_field(&content, super::first_mark::FIRST_FIELD)?;
+                if stripped != content || super::first_mark::holds_mark(&content) {
+                    super::first_mark::checked_change(&record.id, &content, &stripped, None)?;
+                }
+                content = stripped;
             }
             if from == "complete" {
                 let reason = required(change.reason.as_ref(), "--reason", "reopening")?;
@@ -896,9 +903,7 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
 /// The note that reopening a closed task takes its ended `first` mark away
 /// (TSK-1838), when the record holds one.
 fn ended_mark_warning(record: &RecordView, target: &str) -> Option<crate::remedy::Finding> {
-    let holds_mark =
-        super::first_mark::without_field(&record.content, super::first_mark::FIRST_FIELD)
-            .is_ok_and(|without| without != record.content);
+    let holds_mark = super::first_mark::holds_mark(&record.content);
     (record.kind == RecordKind::Task
         && target == "todo"
         && super::first_mark::is_closed(&record.status)
@@ -1205,6 +1210,17 @@ mod tests {
             assert!(ended_mark_warning(&record(status, ""), "todo").is_none());
         }
         assert!(ended_mark_warning(&record("todo", mark), "blocked").is_none());
+
+        // Outside read point 6: a mark the line edit cannot take out, here an
+        // explicit `? first` key, or one whose anchor another field uses,
+        // refuses the reopen; nothing is proposed, so nothing is written.
+        let explicit = "? first\n: {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n";
+        let error = propose(&record("complete", explicit), &change).unwrap_err();
+        assert!(error.contains("still in the record"), "{error}");
+        let anchored =
+            "first: &m {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\nnote: *m\n";
+        let error = propose(&record("cancelled", anchored), &change).unwrap_err();
+        assert!(error.contains("would not read back"), "{error}");
     }
 
     #[test]

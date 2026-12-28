@@ -3325,14 +3325,15 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
         "{listing}"
     );
     assert!(
-        listing.contains("\n         first: TSK-003 marked by ana: outage in checkout"),
+        listing.contains(
+            "\n         first: TSK-003, by ana (named by the caller): outage in checkout"
+        ),
         "{listing}"
     );
     assert!(
-        listing.lines().any(
-            |line| line.starts_with("First: TSK-003 marked by ana at 20")
-                && line.contains(": outage in checkout (TSK-003 is ")
-        ),
+        listing.lines().any(|line| line
+            .starts_with("First: TSK-003, by ana (named by the caller), at 20")
+            && line.contains(": outage in checkout (TSK-003 is ")),
         "{listing}"
     );
 
@@ -3359,6 +3360,11 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     assert_eq!(json["first"]["task"], "TSK-003");
     assert_eq!(json["first"]["reason"], "outage in checkout");
     assert_eq!(json["ignored_marks"], serde_json::json!([]));
+    assert_eq!(json["skipped"], serde_json::json!([]));
+    assert_eq!(
+        json["first"]["decided"],
+        "the newest mark that a ready task can carry"
+    );
 
     let cleared = cli(root, &["work", "first", "TSK-003", "--clear"], None);
     succeeds(&cleared);

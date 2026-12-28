@@ -433,11 +433,17 @@ only the sections the transition needs:
 - Closeout lines `- cancelled:` and `- scope:` for a cancelled record
 - a fenced `yaml` acceptance block on completion
 - on reopening a closed task, the removal of its ended `first` mark, which the
-  verb reports
+  verb reports; the new text is read back and every other field compared
+  first, and a mark the line edit cannot take out (an explicit `? first` key,
+  an anchor another field uses) refuses the reopen with why
 
 The status verbs and `codeflow work first` check the record's hash, then
 replace the file. Known limit: a save by an editor between that check and the
-replacement can be lost.
+replacement can be lost. The window exists for every record CodeFlow writes
+and is not repaired by TSK-1838.
+
+`codeflow work first --by <name>` writes the name the caller gives. CodeFlow
+does not check who that is, and `work next` shows it as "named by the caller".
 
 A complete task can be fixed in one PR:
 

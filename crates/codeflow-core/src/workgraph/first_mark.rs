@@ -174,18 +174,12 @@ pub(crate) fn set_at(
         FIRST_FIELD,
         &mark,
     )?;
-    let parsed = super::work_start::parse_record(&proposed, RecordKind::Task)?;
-    if parsed.first
-        != Some(Ok(FirstMark {
-            by: by.to_string(),
-            reason: reason.to_string(),
-            at: at.to_string(),
-        }))
-    {
-        return Err(format!(
-            "{task_id}: the mark does not read back from the record"
-        ));
-    }
+    let mark = FirstMark {
+        by: by.to_string(),
+        reason: reason.to_string(),
+        at: at.to_string(),
+    };
+    checked_change(task_id, &content, &proposed, Some(&mark))?;
     write(repo_root, &relative, &content, &proposed)
 }
 
@@ -202,11 +196,124 @@ pub fn clear(repo_root: &Path, task_id: &str) -> Result<PathBuf, String> {
         .get(task_id)
         .filter(|record| record.kind == RecordKind::Task)
         .ok_or_else(|| format!("{task_id}: no such task record"))?;
-    let proposed = without_field(&record.content, FIRST_FIELD)?;
-    if proposed == record.content {
+    let before = front_matter(&record.content)
+        .map_err(|why| format!("{task_id}: {why}; nothing was written"))?;
+    if before
+        .get(serde_yaml::Value::String(FIRST_FIELD.to_string()))
+        .is_none_or(serde_yaml::Value::is_null)
+    {
         return Err(format!("{task_id}: the task has no first mark"));
     }
+    let proposed = without_field(&record.content, FIRST_FIELD)?;
+    checked_change(task_id, &record.content, &proposed, None)?;
     write(repo_root, &record.path, &record.content, &proposed)
+}
+
+/// Whether the record's front matter holds a `first` mark that is not null,
+/// as the normal reader reads it, however the key is written.
+#[must_use]
+pub fn holds_mark(content: &str) -> bool {
+    front_matter(content).is_ok_and(|mapping| {
+        mapping
+            .get(serde_yaml::Value::String(FIRST_FIELD.to_string()))
+            .is_some_and(|value| !value.is_null())
+    })
+}
+
+/// The front matter of a task record as the normal reader reads it, with
+/// YAML aliases resolved and merge keys applied.
+fn front_matter(content: &str) -> Result<serde_yaml::Mapping, String> {
+    let (yaml, _) = split_record(content).ok_or("the record has no closed front matter")?;
+    let mut value = serde_yaml::from_str::<serde_yaml::Value>(yaml)
+        .map_err(|error| format!("the front matter is not valid YAML: {error}"))?;
+    value
+        .apply_merge()
+        .map_err(|error| format!("the front matter is not valid YAML: {error}"))?;
+    match value {
+        serde_yaml::Value::Mapping(mapping) => Ok(mapping),
+        serde_yaml::Value::Null => Ok(serde_yaml::Mapping::new()),
+        _ => Err("the front matter is not a mapping".to_string()),
+    }
+}
+
+/// The front matter text and the body after it.
+fn split_record(content: &str) -> Option<(&str, &str)> {
+    let rest = content
+        .strip_prefix("---\r\n")
+        .or_else(|| content.strip_prefix("---\n"))?;
+    let mut offset = 0;
+    for line in rest.split_inclusive('\n') {
+        if line
+            .trim_end_matches(['\r', '\n'])
+            .trim_end_matches([' ', '\t'])
+            == "---"
+        {
+            return Some((&rest[..offset], &rest[offset..]));
+        }
+        offset += line.len();
+    }
+    None
+}
+
+/// Check a change of a task record's `first` mark before it is written
+/// (TSK-1838): `after` must read with the normal record reader, hold
+/// `first` exactly as `mark` says (no mark at all for `None`), and keep
+/// every other front-matter field and the body as `before` has them, as
+/// values, after aliases are resolved. A mark written as an explicit YAML
+/// key (`? first`) or through an alias that the line edit cannot take out
+/// fails here, so nothing is written.
+///
+/// # Errors
+///
+/// Why the change is refused; the record is left as it is.
+pub(crate) fn checked_change(
+    task_id: &str,
+    before: &str,
+    after: &str,
+    mark: Option<&FirstMark>,
+) -> Result<(), String> {
+    let refuse = |why: String| Err(format!("{task_id}: {why}; nothing was written"));
+    if let Err(why) = super::work_start::parse_record(after, RecordKind::Task) {
+        return refuse(format!("the changed record would not read back ({why})"));
+    }
+    let old = match front_matter(before) {
+        Ok(mapping) => mapping,
+        Err(why) => return refuse(why),
+    };
+    let new = match front_matter(after) {
+        Ok(mapping) => mapping,
+        Err(why) => return refuse(format!("the changed record would not read back ({why})")),
+    };
+    let first = serde_yaml::Value::String(FIRST_FIELD.to_string());
+    match (mark, parse_first(new.get(&first))) {
+        (None, Ok(None)) => {}
+        (None, _) => {
+            return refuse(
+                "the mark is still in the record after the change; it is written in a form this command cannot take out, such as an explicit `? first` key or an alias, so take it out by hand"
+                    .to_string(),
+            )
+        }
+        (Some(mark), Ok(Some(read))) if read == *mark => {}
+        (Some(_), _) => return refuse("the mark does not read back from the record".to_string()),
+    }
+    let keys = old
+        .keys()
+        .chain(new.keys())
+        .filter(|key| **key != first)
+        .collect::<Vec<_>>();
+    for key in keys {
+        if old.get(key) != new.get(key) {
+            let name = serde_yaml::to_string(key).unwrap_or_default();
+            return refuse(format!(
+                "the change would also alter the field {}; edit the record by hand",
+                name.trim_end()
+            ));
+        }
+    }
+    if split_record(before).map(|(_, body)| body) != split_record(after).map(|(_, body)| body) {
+        return refuse("the change would also alter the record body".to_string());
+    }
+    Ok(())
 }
 
 fn one_line<'a>(value: &'a str, flag: &str) -> Result<&'a str, String> {
@@ -405,5 +512,71 @@ mod tests {
             without_field(record, "first").unwrap(),
             "---\nid: TSK-001\nstatus: todo\n---\n\nfirst: body\n"
         );
+    }
+
+    fn task_record(fields: &str) -> String {
+        format!(
+            "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\n{fields}created: 2026-09-27\n---\n\n# TSK-001\n"
+        )
+    }
+
+    /// Outside read point 6 (AC-5, AC-6): each change is read back with the
+    /// normal reader and compared field by field; a mark the line edit cannot
+    /// take out (an explicit `? first` key), a change that breaks an alias,
+    /// or a change to any other field is refused and nothing is written.
+    #[test]
+    fn a_mark_change_is_read_back_and_compared_before_anything_is_written() {
+        let at = "2026-12-27T10:00:00Z";
+        let mark = FirstMark {
+            by: "ana".into(),
+            reason: "outage".into(),
+            at: at.into(),
+        };
+        let inline = format!("first: {{by: ana, reason: outage, at: \"{at}\"}}\n");
+        let marked = task_record(&inline);
+        let plain = task_record("");
+
+        // A clean clear and a clean set pass.
+        let cleared = without_field(&marked, FIRST_FIELD).unwrap();
+        assert_eq!(cleared, plain);
+        assert_eq!(checked_change("TSK-001", &marked, &cleared, None), Ok(()));
+        assert_eq!(
+            checked_change("TSK-001", &plain, &marked, Some(&mark)),
+            Ok(())
+        );
+        assert!(holds_mark(&marked) && !holds_mark(&plain));
+
+        // An explicit key stays after the line edit: refused.
+        let explicit = task_record(&format!(
+            "? first\n: {{by: ana, reason: outage, at: \"{at}\"}}\n"
+        ));
+        assert!(holds_mark(&explicit));
+        let kept = without_field(&explicit, FIRST_FIELD).unwrap();
+        let error = checked_change("TSK-001", &explicit, &kept, None).unwrap_err();
+        assert!(error.contains("still in the record"), "{error}");
+        assert!(error.contains("nothing was written"), "{error}");
+
+        // An anchor on the mark that another field uses: taking the mark
+        // out breaks the alias, so the record would not read back.
+        let anchored = task_record(&format!(
+            "first: &mark {{by: ana, reason: outage, at: \"{at}\"}}\nnote: *mark\n"
+        ));
+        let broken = without_field(&anchored, FIRST_FIELD).unwrap();
+        let error = checked_change("TSK-001", &anchored, &broken, None).unwrap_err();
+        assert!(error.contains("would not read back"), "{error}");
+
+        // Any other field that differs is refused, and so is a wrong mark.
+        let retitled = cleared.replace("title: \"work\"", "title: \"other\"");
+        let error = checked_change("TSK-001", &marked, &retitled, None).unwrap_err();
+        assert!(error.contains("field title"), "{error}");
+        let other = FirstMark {
+            by: "bo".into(),
+            ..mark.clone()
+        };
+        let error = checked_change("TSK-001", &plain, &marked, Some(&other)).unwrap_err();
+        assert!(error.contains("does not read back"), "{error}");
+        let body = format!("{cleared}\nmore\n");
+        let error = checked_change("TSK-001", &marked, &body, None).unwrap_err();
+        assert!(error.contains("body"), "{error}");
     }
 }
