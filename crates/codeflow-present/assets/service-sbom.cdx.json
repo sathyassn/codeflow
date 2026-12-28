@@ -5,28 +5,6 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-3CUTSMJD.js.br",
-      "name": "service/app-3CUTSMJD.js.br",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "68211a9f020da7ed2878b4e73ddae77f6f600be6e6d5865d769f611a72ac09fb"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "bom-ref": "service/app-3CUTSMJD.js.gz",
-      "name": "service/app-3CUTSMJD.js.gz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "b5944845cc42c721540b08cf3ed8d8f89cecad802f0d2af300966df7e0d69603"
-        }
-      ]
-    },
-    {
-      "type": "file",
       "bom-ref": "service/app-6HDL7UBL.css.br",
       "name": "service/app-6HDL7UBL.css.br",
       "hashes": [
@@ -44,6 +22,28 @@
         {
           "alg": "SHA-256",
           "content": "8470bd58ce77692e305637ee058d9018f52d511f3fee563c9a0eec3b15b16271"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "service/app-BLDRJE4U.js.br",
+      "name": "service/app-BLDRJE4U.js.br",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4b55a9ebbe216c040db5797517e65fcb892ee12a3c8b2463666c0bf82b1bd907"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "service/app-BLDRJE4U.js.gz",
+      "name": "service/app-BLDRJE4U.js.gz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "01928b3cc2941eeca6a71c0a5981ed28ce54afa0b75c4bcf6687cb62f53b7e8a"
         }
       ]
     },

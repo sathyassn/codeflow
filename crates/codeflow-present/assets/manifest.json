@@ -14,7 +14,7 @@
   },
   "service": {
     "entrypoints": {
-      "present.app": "/app/assets/app-3CUTSMJD.js",
+      "present.app": "/app/assets/app-BLDRJE4U.js",
       "present.style": "/app/assets/app-6HDL7UBL.css"
     },
     "inline": {
@@ -25,86 +25,6 @@
       }
     },
     "assets": [
-      {
-        "request_path": "/app/assets/app-3CUTSMJD.js",
-        "stored_path": "service/app-3CUTSMJD.js.br",
-        "media_type": "text/javascript; charset=utf-8",
-        "content_encoding": "br",
-        "raw_bytes": 129536,
-        "encoded_bytes": 38356,
-        "sha256": "68211a9f020da7ed2878b4e73ddae77f6f600be6e6d5865d769f611a72ac09fb",
-        "etag": "\"sha256-aCEanwINp+0oeLTnPdrnf29gC+bm1YZddp9hGnKsCfs=\"",
-        "imports": [
-          {
-            "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
-            "kind": "import-statement"
-          },
-          {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
-            "kind": "import-statement"
-          },
-          {
-            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-fonts-LHZ6URKT.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-syntax-64CEMTPY.js",
-            "kind": "dynamic-import"
-          }
-        ]
-      },
-      {
-        "request_path": "/app/assets/app-3CUTSMJD.js",
-        "stored_path": "service/app-3CUTSMJD.js.gz",
-        "media_type": "text/javascript; charset=utf-8",
-        "content_encoding": "gzip",
-        "raw_bytes": 129536,
-        "encoded_bytes": 43090,
-        "sha256": "b5944845cc42c721540b08cf3ed8d8f89cecad802f0d2af300966df7e0d69603",
-        "etag": "\"sha256-tZRIRcxCxyFUCwjPPtjY+JzsrYAvDSrzAJZt9+DWlgM=\"",
-        "imports": [
-          {
-            "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
-            "kind": "import-statement"
-          },
-          {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
-            "kind": "import-statement"
-          },
-          {
-            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-fonts-LHZ6URKT.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
-            "kind": "dynamic-import"
-          },
-          {
-            "request_path": "/app/assets/chunk-syntax-64CEMTPY.js",
-            "kind": "dynamic-import"
-          }
-        ]
-      },
       {
         "request_path": "/app/assets/app-6HDL7UBL.css",
         "stored_path": "service/app-6HDL7UBL.css.br",
@@ -134,6 +54,86 @@
           {
             "request_path": "/app/assets/svg%3E",
             "kind": "url-token"
+          }
+        ]
+      },
+      {
+        "request_path": "/app/assets/app-BLDRJE4U.js",
+        "stored_path": "service/app-BLDRJE4U.js.br",
+        "media_type": "text/javascript; charset=utf-8",
+        "content_encoding": "br",
+        "raw_bytes": 129618,
+        "encoded_bytes": 38352,
+        "sha256": "4b55a9ebbe216c040db5797517e65fcb892ee12a3c8b2463666c0bf82b1bd907",
+        "etag": "\"sha256-S1Wp674hbAQNtXl1F+Zfy4ku4So8iyRjZmwL+Csb2Qc=\"",
+        "imports": [
+          {
+            "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
+            "kind": "import-statement"
+          },
+          {
+            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "kind": "import-statement"
+          },
+          {
+            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-fonts-LHZ6URKT.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-syntax-64CEMTPY.js",
+            "kind": "dynamic-import"
+          }
+        ]
+      },
+      {
+        "request_path": "/app/assets/app-BLDRJE4U.js",
+        "stored_path": "service/app-BLDRJE4U.js.gz",
+        "media_type": "text/javascript; charset=utf-8",
+        "content_encoding": "gzip",
+        "raw_bytes": 129618,
+        "encoded_bytes": 43133,
+        "sha256": "01928b3cc2941eeca6a71c0a5981ed28ce54afa0b75c4bcf6687cb62f53b7e8a",
+        "etag": "\"sha256-AZKLPMKUHuympxwKWYHtKM5Ur6C3XEvPZofLYvU7foo=\"",
+        "imports": [
+          {
+            "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
+            "kind": "import-statement"
+          },
+          {
+            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "kind": "import-statement"
+          },
+          {
+            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-figure-DTYGMMC5.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-fonts-LHZ6URKT.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
+            "kind": "dynamic-import"
+          },
+          {
+            "request_path": "/app/assets/chunk-syntax-64CEMTPY.js",
+            "kind": "dynamic-import"
           }
         ]
       },
@@ -719,9 +719,9 @@
     "metrics": {
       "asset_count": 18,
       "representation_count": 36,
-      "raw_corpus_bytes": 1105876,
-      "brotli_corpus_bytes": 288996,
-      "gzip_corpus_bytes": 316186,
+      "raw_corpus_bytes": 1105958,
+      "brotli_corpus_bytes": 288992,
+      "gzip_corpus_bytes": 316229,
       "largest_gzip_chunk_bytes": 129480,
       "largest_raw_chunk_bytes": 181112,
       "largest_brotli_chunk_bytes": 129209
@@ -746,5 +746,5 @@
     "largest_gzip_chunk_bytes": 150000,
     "export_gzip_bytes": 295000
   },
-  "corpus_sha256": "9592e04ab9dc88099ed7017f4ded4d4e385ef5091eef6099ab26409c9cfddf7a"
+  "corpus_sha256": "8bdb6e9da5ae3ce8b6735a7728314a5f65283a57bbf9ae8fdd177acdc438eeae"
 }

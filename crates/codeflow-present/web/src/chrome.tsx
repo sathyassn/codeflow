@@ -1602,6 +1602,13 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
   }
 
+  // The cleared verdict is named until a verdict is chosen or it is dismissed.
+  const clearedNotice = (className: string) => (
+    <div class={className} role="status" data-testid="verdict-cleared">
+      <span>{VERDICT_CLEARED}</span>
+      <button type="button" aria-label="Dismiss cleared verdict notice" onClick={() => setVerdictNotice(false)}>Dismiss</button>
+    </div>
+  );
   const dismissSent = <button type="button" aria-label="Dismiss sent confirmation" onClick={() => setSentReview(null)}>Dismiss</button>;
 
   return (
@@ -2000,6 +2007,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       <div class="cf-dock-body" data-testid="notes-body" ref={bodyRef}>
       {restoreNotice ? <div class="cf-restore" role="status" data-testid="restore-notice"><span>{restoreNotice}</span>
         <button type="button" onClick={() => setRestoreNotice(null)}>Dismiss</button></div> : null}
+      {verdictNotice && railVisible && !(sheetLayout() && !sheetExpanded) ? clearedNotice("cf-review-sent in-rail") : null}
       {sentReview && railVisible && !(sheetLayout() && !sheetExpanded) ? (
         <div class="cf-review-sent in-rail" role="status" data-testid="review-sent">
           <span>{sentReview} It is listed under Earlier feedback below.</span>
@@ -2215,13 +2223,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         </div>
       ) : null}
 
-      {/* A message drawn over it on a short screen: the notice waits for it. */}
-      {verdictNotice && !toast ? (
-        <div class="cf-review-sent" role="status" data-testid="verdict-cleared">
-          <span>{VERDICT_CLEARED}</span>
-          <button type="button" aria-label="Dismiss cleared verdict notice" onClick={() => setVerdictNotice(false)}>Dismiss</button>
-        </div>
-      ) : null}
+      {/* With the notes closed it floats below the top bar, away from a
+          message at the foot of the window; open, the panel holds it. */}
+      {verdictNotice && !(railVisible && !(sheetLayout() && !sheetExpanded)) ? clearedNotice("cf-review-sent") : null}
 
       {toast ? (
         <div class="cf-toast on" role="status" data-testid="toast">

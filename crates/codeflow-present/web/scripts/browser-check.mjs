@@ -203,8 +203,6 @@ try {
     } finally { await closeOwned(name, other); }
   }
   await checkStaticExportModes(browser, origin);
-  if (fixtureFaults.length) throw new Error(`The fixture server failed to answer: ${fixtureFaults.join("; ")}`);
-  process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
 } catch (error) {
   checkOutcome.failed = true;
   checkOutcome.error = error;
@@ -216,7 +214,11 @@ await cleanUpAfter(checkOutcome, async () => {
   await closeOwned("chromium", browser);
   await rm(browserHome, { recursive: true, force: true });
   await new Promise((resolve) => server.close(resolve));
+  // Read only once the pages and the server are closed, so a fault while
+  // answering a late request still fails the check.
+  if (fixtureFaults.length) throw new Error(`The fixture server failed to answer: ${fixtureFaults.join("; ")}`);
 });
+process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
 
 async function checkSavedAppearance(browser, origin, engine) {
   for (const [key, saved, skin, face] of [

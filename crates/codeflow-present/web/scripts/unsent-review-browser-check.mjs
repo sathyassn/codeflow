@@ -224,18 +224,39 @@ export async function checkUnsentReview(browser, origin) {
     assert.equal(await page.locator("#cf-feedback-panel[data-open='true']").count(), 0, "the notice needed Comment open");
     await notice.getByRole("button", { name: "Dismiss cleared verdict notice" }).click();
     await notice.waitFor({ state: "detached", timeout: 5_000 });
-    // On a short phone screen with Comment open, a message is never drawn
-    // over the notice: the notice waits while the message shows.
+    // On a short phone screen with Comment open, the panel names the cleared
+    // verdict and nothing floats; with Comment closed the notice floats, and
+    // a message that stays never lies over it.
     await page.setViewportSize({ width: 390, height: 500 });
     await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
     await reload(page);
-    await notice.waitFor({ timeout: 5_000 });
-    // The question before the end still names the cleared verdict.
+    if (await page.getByTestId("notes-expand").isVisible() && (await page.getByTestId("notes-dock").getAttribute("data-expanded")) !== "true") {
+      await page.getByTestId("notes-expand").click();
+    }
+    const inPanel = page.locator("#cf-feedback-panel [data-testid=verdict-cleared]");
+    const floating = page.locator(".cf-review-sent:not(.in-rail)[data-testid=verdict-cleared]");
+    await inPanel.waitFor({ timeout: 5_000 });
+    assert.equal(await inPanel.locator("span").textContent(), CLEARED);
+    assert.equal(await floating.count(), 0, "a notice floated over the open panel");
+    // It stays in the panel, not for a few seconds only.
+    await page.waitForTimeout(9_000);
+    assert.equal(await inPanel.count(), 1, "the panel lost the cleared verdict while open");
+    await page.getByTestId("comment-leave").click();
+    await floating.waitFor({ timeout: 5_000 });
+    assert.equal(await inPanel.count(), 0);
+    // A failed End review leaves a message that stays; the notice stays too,
+    // in a box apart from it.
+    await page.route("**/app/api/session/end", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the end failed" }));
     await page.getByTestId("end-review").click();
-    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
-    assert.equal(await notice.count(), 0, "the notice was drawn under the message");
+    const message = page.getByTestId("toast");
+    await message.getByText(/^The review was not ended: .*the end failed/u).waitFor();
+    assert.equal(await floating.count(), 1, "the notice went away under the message");
+    const [a, b] = [await floating.boundingBox(), await message.boundingBox()];
+    const apart = a.y + a.height <= b.y || b.y + b.height <= a.y || a.x + a.width <= b.x || b.x + b.width <= a.x;
+    assert.ok(apart, `the message lies over the notice: notice ${JSON.stringify(a)}, message ${JSON.stringify(b)}`);
+    // The question before the end still names the cleared verdict.
     assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
-    assert.deepEqual(sent.map(({ step }) => step), ["review", "end"]);
+    assert.deepEqual(sent.map(({ step }) => step), ["review"]);
   });
 
   await run("a new verdict after a cleared one leaves the question as it is", async (page, sent) => {
