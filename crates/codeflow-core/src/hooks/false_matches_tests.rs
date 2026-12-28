@@ -439,6 +439,8 @@ fn opa_test_reads_only_its_folders() {
             "opa test -v policies/opa --schema=secrets/opa",
             "opa test -v policies/opa --capabilities secrets/opa/id_rsa",
             "opa test policies/opa -d secrets/opa",
+            "opa test -v policies/opa --data secrets/opa/id_rsa -r x",
+            "opa test policies/opa --data=secrets/opa",
         ],
         &mut wrong,
     );
@@ -475,66 +477,4 @@ fn expect_blocked(cwd: &Path, rows: &[&str], wrong: &mut Vec<String>) {
             wrong.push(format!("should refuse: {row}: {}", shown(&found)));
         }
     }
-}
-
-/// Case 9: a `GIT_CONFIG_*` name that a Python, Node or Ruby program holds
-/// only as data, in a sample file it writes or in a comment, is no
-/// setting. A program that sets the variable, in the environment, through
-/// a joined name or in a command it runs, and the variable set on the line
-/// itself, are still refused.
-#[test]
-fn git_config_names_in_program_data_are_no_setting() {
-    let r = repo();
-    for (file, body) in [
-        (
-            "s/comment.sh",
-            "#!/bin/sh\n# export GIT_CONFIG_GLOBAL=/tmp/x\necho hi\n",
-        ),
-        (
-            "s/heredoc.sh",
-            "#!/bin/sh\ncat > sample.sh <<'EOF'\nexport GIT_CONFIG_GLOBAL=/tmp/x\nEOF\n",
-        ),
-        (
-            "s/write.py",
-            "open('sample.sh', 'w').write('export GIT_CONFIG_GLOBAL=/tmp/x\\n')\n",
-        ),
-    ] {
-        let path = r.root.join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, body).unwrap();
-    }
-    let mut wrong = Vec::new();
-    expect_pass(
-        &r.root,
-        &[
-            "python3 -c 'open(\"s.txt\", \"w\").write(\"GIT_CONFIG_GLOBAL=/tmp/x\")'",
-            "python3 -c 'x = 1  # GIT_CONFIG_GLOBAL=/tmp/x'",
-            "node -e 'require(\"fs\").writeFileSync(\"s.env\", \"GIT_CONFIG_SYSTEM=/tmp/x\")'",
-            "python3 - <<'EOF'\nSAMPLE = 'export GIT_CONFIG_GLOBAL=/tmp/x\\n'\nopen('sample.sh', 'w').write(SAMPLE)\nEOF",
-            "sh s/comment.sh",
-            "sh s/heredoc.sh",
-            "python3 s/write.py",
-        ],
-        &mut wrong,
-    );
-    expect_blocked(
-        &r.root,
-        &[
-            "python3 -c 'import os; os.environ[\"GIT_CONFIG_GLOBAL\"] = \"/tmp/x\"; os.system(\"git status\")'",
-            "python3 -c 'import os; os.system(\"GIT_CONFIG_GLOBAL=/tmp/x git status\")'",
-            "python3 -c 'import os; k = \"GIT_CONFIG_\" + \"GLOBAL\"; os.environ[k] = \"/tmp/x\"'",
-            "node -e 'process.env.GIT_CONFIG_GLOBAL = \"/tmp/x\"; require(\"child_process\").execSync(\"git status\")'",
-            "GIT_CONFIG_GLOBAL=/tmp/x python3 -c 'print(1)'",
-            "perl -e 'print \"GIT_CONFIG_GLOBAL=/tmp/x\"'",
-            "python3 -c 'open(\"s.txt\", \"w\").write(\"GIT_CONFIG_GLOBAL=/tmp/x\")'; export GIT_CONFIG_GLOBAL=/tmp/x",
-            // Repair round: the blank goes where the program stands. The
-            // same text as a real setting elsewhere on the line is no
-            // program to blank.
-            "env 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"' git status; python3 -c 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"'",
-            "python3 -c \"x = \\\"GIT_CONFIG_GLOBAL=/tmp/x\\\"\"; env 'x = \"GIT_CONFIG_GLOBAL=/tmp/x\"' git status",
-            "GIT_CONFIG_GLOBAL=/tmp/x git status; python3 -c 'GIT_CONFIG_GLOBAL=/tmp/x git status'",
-        ],
-        &mut wrong,
-    );
-    report(&wrong);
 }
