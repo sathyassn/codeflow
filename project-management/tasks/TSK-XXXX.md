@@ -56,7 +56,8 @@ by hand, and can see every other record that is not right with one command.
 ## Estimate
 
 - About 7 hours of agent work for the first version, about 4 for the turn,
-  and about 2.5 for the six repairs after the outside read.
+  about 2.5 for the six repairs after the outside read, and about 1 for
+  the last round.
 
 ## The rule
 
@@ -67,10 +68,16 @@ On the default branch, found the way `codeflow work` finds it
 1. closes an open task when its record says it is finished: one active
    acceptance block that is complete against its criteria, and no open
    line; the reviewed commit the block names exists and is an ancestor of
-   the branch tip; and every file outside `project-management/` that the
-   task changed (between the commit its work started from and the reviewed
-   commit) holds on the tip the reviewed content or a newer one, never the
-   content from before the task. It writes status `complete` and, at the
+   the branch tip; the commit is the task's own work: it changes a file
+   outside `project-management/`, and a commit message names the task as
+   the work it lands (the landing commit, which is the squash text of a
+   squash merge, or a commit of the task's branch) or it changes a file the
+   record names in backquotes under `## Deliverables`; and every file
+   outside `project-management/` that the task changed (between the commit
+   its work started from and the reviewed commit) holds on the tip the
+   reviewed content or a newer one, never the content from before the task
+   and never no file at all, unless the reviewed change itself deleted it.
+   It writes status `complete` and, at the
    end of the Closeout, `- landed: <commit> on <target>, <day>`, where the
    commit is the one on the branch's first-parent line that brought the
    reviewed commit;
@@ -106,10 +113,17 @@ it back.
 
 - One lock (`codeflow-records.lock` in the repository's git folder) is held
   while the records are read, decided and written.
-- Each record is read again and decided again from what was read. The new
-  text is written to a temporary file, the record is compared with what was
-  read directly before the rename, and on a difference it is read and
-  decided again, at most three times; then one line says it kept changing.
+- Each record is read again and decided again from what was read. Before
+  anything is written, its id and its `uid` must be those the listing read.
+  A task opens again by the criteria and the reason its file gives as read
+  under the lock; when they differ from the listing's, the line says so.
+- The new text is written to a temporary file, the record is compared with
+  what was read directly before the rename, and on a difference it is read
+  and decided again, at most three times; then one line says it kept
+  changing. `task status` and `epic status` write only when the record they
+  read is the file read here.
+- A named limit: an edit made in the instant between that last comparison
+  and the rename is replaced.
 - Tasks are written first. An epic is written only after each of its tasks
   reads back closed from the file.
 
@@ -179,6 +193,13 @@ are until someone closes them by hand or runs the new version.
   one line, no change.
 - A change taken back under an ordinary title: one line, no change; a newer
   version of the reviewed change still counts.
+- A file the task changed that is deleted on the default branch: one line,
+  no change; a file the reviewed change deleted counts while it stays gone.
+- A finished record that points at an unrelated commit, or at a commit that
+  changes only records: one line, no change.
+- A record whose `uid` differs from the one the listing read: not written.
+- A complete task whose open lines changed after the listing: opens again
+  by the lines as they read now.
 - A record changed after the listing: decided again from the new file.
 - A record changed directly before the rename: not replaced.
 - An epic whose last task failed to write: not written.
@@ -194,10 +215,10 @@ are until someone closes them by hand or runs the new version.
 
 ## Acceptance Criteria
 
-- AC-1 (must) On the default branch, `codeflow work settle --write` closes an open task only when its record has one complete active acceptance block and no open line and its reviewed commit is on the branch, writing status `complete` and `- landed: <commit> on <target>, <day>`; every other task with named work gets one line and no change. Evidence: `a_finished_record_whose_reviewed_work_is_on_main_closes`, `named_work_without_a_finished_record_changes_no_state`, `a_finished_record_off_the_default_branch_does_not_close` and `a_finished_record_whose_reviewed_commit_is_not_on_main_does_not_close`.
-- AC-2 (must) A task whose reviewed change was taken back under an ordinary title does not close; a newer version of the change still counts. Evidence: `a_change_taken_back_under_an_ordinary_title_is_only_a_line` and `a_newer_version_of_the_reviewed_change_still_counts`.
+- AC-1 (must) On the default branch, `codeflow work settle --write` closes an open task only when its record has one complete active acceptance block and no open line and its reviewed commit is on the branch, and is the task's own work (a message names the task or it changes a named deliverable, and never only records), writing status `complete` and `- landed: <commit> on <target>, <day>`; every other task with named work gets one line and no change. Evidence: `a_finished_record_whose_reviewed_work_is_on_main_closes`, `named_work_without_a_finished_record_changes_no_state`, `a_finished_record_off_the_default_branch_does_not_close`, `a_finished_record_whose_reviewed_commit_is_not_on_main_does_not_close`, `a_finished_record_pointing_at_an_unrelated_commit_does_not_close`, `a_commit_that_changes_only_records_is_never_the_work` and `a_commit_that_changes_a_named_deliverable_is_the_work`.
+- AC-2 (must) A task whose reviewed change was taken back under an ordinary title, or whose changed file is deleted on the branch, does not close; a newer version of the change, and a file the reviewed change deleted, still count. Evidence: `a_change_taken_back_under_an_ordinary_title_is_only_a_line`, `a_newer_version_of_the_reviewed_change_still_counts`, `a_file_the_task_changed_that_is_gone_from_main_is_only_a_line` and `a_file_the_reviewed_change_deleted_still_counts_while_it_is_gone`.
 - AC-3 (must) A landing mark is never proof: a complete record with only a `- landed:` item still needs its acceptance block, and a reviewed commit that does not exist never closes a task. Evidence: `a_landing_mark_alone_does_not_complete_a_task` in `lifecycle_tests.rs` and `a_reviewed_commit_that_does_not_exist_does_not_close`.
-- AC-4 (must) The writer reads, decides and writes under one lock, decides again from a record that changed after the listing, and never replaces a file that changed before the rename. Evidence: `a_record_changed_after_the_listing_is_decided_again` and `a_file_changed_before_the_rename_is_not_replaced`.
+- AC-4 (must) The writer reads, decides and writes under one lock, decides again from a record that changed after the listing (a reopen by its whole decision, criteria and reason), writes nothing into a record whose `uid` differs from the listing's or that `task status` reads differently, and never replaces a file that changed before the rename. Evidence: `a_record_changed_after_the_listing_is_decided_again`, `a_reopen_takes_its_whole_decision_from_the_file_it_writes`, `a_status_verb_with_an_older_read_writes_nothing`, `a_record_with_another_uid_than_the_listing_read_is_not_written` and `a_file_changed_before_the_rename_is_not_replaced`.
 - AC-5 (must) An epic is written only after each of its tasks reads back closed, through `epic status`. Evidence: `an_epic_is_not_written_when_its_last_task_was_not`.
 - AC-6 (must) The landing hooks write and stage nothing; on the real default branch they name each open task the merge names in one line. Evidence: `a_landing_on_the_real_main_names_its_task_and_writes_nothing` and `work_settle_closes_only_on_the_real_default_branch`.
 - AC-7 (must) The listing reads git history once, reads no network, and adds under one second on a generated repository of 1,000 records. Evidence: the measurement in this record's Closeout.

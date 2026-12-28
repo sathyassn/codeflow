@@ -749,6 +749,185 @@ fn a_complete_task_whose_work_goes_on_opens_again() {
 }
 
 // ---------------------------------------------------------------------------
+// The last round: a deleted file, the whole reopen decision, the task's own
+// commit, and the record's uid.
+
+#[test]
+fn a_file_the_task_changed_that_is_gone_from_main_is_only_a_line() {
+    let repo = Repo::new();
+    let (reviewed, _) = land_a_change(&repo, "TSK-150");
+    repo.finish("TSK-150", reviewed);
+    repo.commit_all("docs(plan): finish the task");
+    repo.remove("src/w.rs");
+    repo.commit_all("chore: tidy");
+    let listing = repo.listing();
+    assert!(listing.to_close.is_empty(), "{listing:?}");
+    assert_eq!(ids(&listing.named), ["TSK-150"]);
+    assert!(
+        listing.named[0]
+            .problem
+            .as_deref()
+            .unwrap()
+            .contains("its file src/w.rs is gone from main"),
+        "{listing:?}"
+    );
+}
+
+#[test]
+fn a_file_the_reviewed_change_deleted_still_counts_while_it_is_gone() {
+    let repo = Repo::new();
+    repo.write("src/d.rs", "old\n");
+    repo.task("TSK-151", "todo", "");
+    repo.commit_all("docs(plan): file the task");
+    repo.git(&["switch", "-q", "-c", "task/TSK-151-x"]);
+    repo.remove("src/d.rs");
+    let reviewed = repo.commit_all("refactor: drop the old file");
+    repo.git(&["switch", "-q", "main"]);
+    repo.git(&["merge", "-q", "--no-ff", "--no-edit", "task/TSK-151-x"]);
+    repo.finish("TSK-151", reviewed);
+    repo.commit_all("docs(plan): finish the task");
+    assert_eq!(ids(&repo.listing().to_close), ["TSK-151"]);
+}
+
+#[test]
+fn a_reopen_takes_its_whole_decision_from_the_file_it_writes() {
+    let repo = Repo::new();
+    let path = "project-management/tasks/TSK-152.md";
+    repo.task("TSK-152", "complete", "Open: AC-2: the Windows run follows");
+    repo.commit_all("docs(plan): file it");
+    let planned = changes(&repo.listing());
+    // After the listing, the open line names another criterion and reason.
+    repo.task("TSK-152", "complete", "Open: AC-1: the docs follow");
+    let written = write(repo.root(), "main", &planned);
+    assert_eq!(written[0].path.as_deref(), Some(path), "{written:?}");
+    assert!(
+        written[0]
+            .line
+            .contains("decided from its record as it reads now: work goes on for AC-1"),
+        "{written:?}"
+    );
+    let text = repo.read(path);
+    assert!(text.contains("\nstatus: todo"), "{text}");
+    assert!(
+        text.contains("work goes on for AC-1: the docs follow"),
+        "{text}"
+    );
+    assert!(!text.contains("work goes on for AC-2"), "{text}");
+}
+
+#[test]
+fn a_status_verb_with_an_older_read_writes_nothing() {
+    let repo = Repo::new();
+    let path = "project-management/tasks/TSK-153.md";
+    repo.task("TSK-153", "complete", "Open: AC-2: the Windows run follows");
+    let digest = sha2::Sha256::digest(repo.read(path).as_bytes());
+    repo.task("TSK-153", "complete", "Open: AC-1: the docs follow");
+    let newer = repo.read(path);
+    let reopen = super::status_verb::StatusChange {
+        target: "todo".into(),
+        reason: Some("work goes on for AC-2: the Windows run follows".into()),
+        ..super::status_verb::StatusChange::default()
+    };
+    let result = super::status_verb::set_status_expecting(
+        repo.root(),
+        super::work_start::RecordKind::Task,
+        "TSK-153",
+        &reopen,
+        &super::status_verb::Expected {
+            path,
+            digest: digest.as_slice(),
+        },
+    );
+    assert!(
+        matches!(result, Err(super::status_verb::VerbError::Concurrent(_))),
+        "{result:?}"
+    );
+    assert_eq!(repo.read(path), newer);
+}
+
+#[test]
+fn a_finished_record_pointing_at_an_unrelated_commit_does_not_close() {
+    let repo = Repo::new();
+    repo.task("TSK-154", "todo", "");
+    repo.commit_all("docs(plan): file it");
+    let unrelated = repo.work("src/o.rs", "feat: other work");
+    repo.finish("TSK-154", unrelated);
+    repo.commit_all("docs(plan): borrow a commit");
+    let listing = repo.listing();
+    assert!(listing.to_close.is_empty(), "{listing:?}");
+    assert_eq!(ids(&listing.named), ["TSK-154"]);
+    assert!(
+        listing.named[0]
+            .problem
+            .as_deref()
+            .unwrap()
+            .contains("does not name it and changes none of its deliverables"),
+        "{listing:?}"
+    );
+}
+
+#[test]
+fn a_commit_that_changes_only_records_is_never_the_work() {
+    let repo = Repo::new();
+    repo.task("TSK-155", "todo", "");
+    repo.commit_all("docs(plan): file it");
+    repo.task("TSK-155", "todo", "notes");
+    let records_only = repo.commit_all("docs(plan): notes (TSK-155)");
+    repo.finish("TSK-155", records_only);
+    repo.commit_all("docs(plan): finish it");
+    let listing = repo.listing();
+    assert!(listing.to_close.is_empty(), "{listing:?}");
+    assert!(
+        listing.named[0]
+            .problem
+            .as_deref()
+            .unwrap()
+            .contains("changes only records"),
+        "{listing:?}"
+    );
+}
+
+#[test]
+fn a_commit_that_changes_a_named_deliverable_is_the_work() {
+    let repo = Repo::new();
+    let path = "project-management/tasks/TSK-156.md";
+    repo.task("TSK-156", "todo", "");
+    repo.commit_all("docs(plan): file it");
+    let work = repo.work("src/o.rs", "feat: the parser");
+    repo.finish("TSK-156", work);
+    let text = repo.read(path).replace(
+        "## Closeout",
+        "## Deliverables\n\n- `src/o.rs`\n\n## Closeout",
+    );
+    repo.write(path, &text);
+    repo.commit_all("docs(plan): finish it");
+    assert_eq!(ids(&repo.listing().to_close), ["TSK-156"]);
+}
+
+#[test]
+fn a_record_with_another_uid_than_the_listing_read_is_not_written() {
+    let repo = Repo::new();
+    let path = "project-management/tasks/TSK-157.md";
+    let (reviewed, _) = land_a_change(&repo, "TSK-157");
+    repo.finish("TSK-157", reviewed);
+    repo.commit_all("docs(plan): finish the task");
+    let planned = changes(&repo.listing());
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    let other = repo.read(path).replace(
+        "id: TSK-157\n",
+        "id: TSK-157\nuid: 34a30fd2-b96d-4f91-afa0-ad2be74fe818\n",
+    );
+    repo.write(path, &other);
+    let written = write(repo.root(), "main", &planned);
+    assert!(written[0].path.is_none(), "{written:?}");
+    assert!(
+        written[0].line.contains("carries another uid"),
+        "{written:?}"
+    );
+    assert_eq!(repo.read(path), other);
+}
+
+// ---------------------------------------------------------------------------
 // Point 6 and the real default branch: the landing hooks only name.
 
 #[test]

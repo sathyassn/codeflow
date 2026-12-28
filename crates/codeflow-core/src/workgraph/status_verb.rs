@@ -136,6 +136,44 @@ pub fn set_status(
     id: &str,
     change: &StatusChange,
 ) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, None)
+}
+
+/// The record file a caller read and decided from: its path from the
+/// repository root and the SHA-256 digest of its bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Expected<'a> {
+    /// The record's path from the repository root.
+    pub path: &'a str,
+    /// The digest of the bytes the caller read.
+    pub digest: &'a [u8],
+}
+
+/// [`set_status`], only when the record the verb reads is the file the
+/// caller read and decided from (TSK-XXXX): the same path and the same
+/// bytes. Otherwise nothing is written.
+///
+/// # Errors
+///
+/// [`VerbError::Concurrent`] when the record read is not `expected`; else
+/// as [`set_status`].
+pub fn set_status_expecting(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: &Expected<'_>,
+) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, Some(expected))
+}
+
+fn change_status(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: Option<&Expected<'_>>,
+) -> Result<VerbOutcome, VerbError> {
     let (verb, allowed, allowed_text) = vocabulary(kind);
     let vocabulary_error = || VerbError::Vocabulary {
         verb,
@@ -157,6 +195,11 @@ pub fn set_status(
         .get(id)
         .filter(|record| record.kind == kind)
         .ok_or_else(|| VerbError::NotFound(id.to_string()))?;
+    if expected.is_some_and(|e| {
+        e.path != record.path || e.digest != Sha256::digest(record.content.as_bytes()).as_slice()
+    }) {
+        return Err(VerbError::Concurrent(repo_root.join(&record.path)));
+    }
     let (proposed, warnings) = prepare_status(repo_root, &graph, record, change)?;
     if !written {
         return Err(vocabulary_error());

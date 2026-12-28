@@ -2,8 +2,8 @@
 //!
 //! CodeFlow closes a task by itself only when its record says it is
 //! finished (one filled acceptance block and no open line), the reviewed
-//! commit that block names is on the default branch, and the reviewed work
-//! is still there. A complete task whose record says work goes on opens
+//! commit that block names is on the default branch and is the task's own
+//! work, and the reviewed work is still there. A complete task whose record says work goes on opens
 //! again, and on the default branch an epic closes when its last task
 //! closes and `epic status` accepts the close. Every other task with work
 //! that names it gets one line: close it or write what is open. Nothing is
@@ -668,6 +668,10 @@ pub struct Entry {
     /// For work merged only into a line, that line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<String>,
+    /// The record's `uid` as the listing read it, compared with the file
+    /// before anything is written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
 }
 
 /// Where a finished task's reviewed work landed.
@@ -951,9 +955,16 @@ fn fill_tasks(
             }
             OpenLine::Absent => {
                 let finished = match filled_block(&text) {
-                    Ok(Some(reviewed)) if listing.on_default => {
-                        still_landed(repo, &reviewed, tip, &listing.target)
-                    }
+                    Ok(Some(reviewed)) if listing.on_default => still_landed(
+                        repo,
+                        &Claim {
+                            id: &record.id,
+                            text: &text,
+                            reviewed: &reviewed,
+                        },
+                        tip,
+                        &listing.target,
+                    ),
                     Ok(Some(_)) => Err(format!(
                         "its record is finished; it closes once its work is on the default branch; \
                          {CLOSE_IT}"
@@ -1014,17 +1025,29 @@ fn filled_block(text: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// A finished record's claim: the task, its record text and the reviewed
+/// commit its acceptance block names.
+struct Claim<'a> {
+    id: &'a str,
+    text: &'a str,
+    reviewed: &'a str,
+}
+
 /// Where a finished task's reviewed commit landed on `tip`, when its
 /// reviewed work is still there: the commit exists, is an ancestor of
-/// `tip`, and every file outside the records that the task changed holds
-/// on `tip` either the reviewed content or a newer one, never the content
-/// from before the task (a change taken back under an ordinary title).
+/// `tip`, is the task's own work ([`own_work`]), and every file outside the
+/// records that the task changed holds on `tip` either the reviewed content
+/// or a newer one. A file the task changed that is gone from `tip`, or that
+/// holds the content from before the task (a change taken back under an
+/// ordinary title), cannot be seen as landed; a file the reviewed change
+/// itself deleted counts when it is still gone.
 fn still_landed(
     repo: &Repository,
-    reviewed: &str,
+    claim: &Claim<'_>,
     tip: Oid,
     target: &str,
 ) -> Result<Landed, String> {
+    let reviewed = claim.reviewed;
     let shown = reviewed.get(..12).unwrap_or(reviewed);
     let oid = Oid::from_str(reviewed)
         .map_err(|_| format!("its reviewed commit {shown} is not a commit id"))?;
@@ -1056,13 +1079,24 @@ fn still_landed(
         .and_then(|c| c.tree())
         .map_err(|e| e.to_string())?;
     let changed = blob_changes(repo, base_tree.as_ref(), &reviewed_tree)?;
+    own_work(repo, claim, &landing_commit, base, oid, &changed)?;
     let later = blob_changes(repo, Some(&reviewed_tree), &tip_tree)?;
     for (path, (before, after)) in &changed {
         let now = later.get(path).map_or(*after, |(_, now)| *now);
-        if now != *after && now == *before {
+        if now == *after {
+            continue;
+        }
+        let path = crate::git::GitName::from_bytes(path);
+        if now.is_zero() {
+            return Err(format!(
+                "its file {} is gone from {target}, so its change cannot be seen",
+                path.display()
+            ));
+        }
+        if now == *before {
             return Err(format!(
                 "its change to {} is no longer on {target}",
-                crate::git::GitName::from_bytes(path).display()
+                path.display()
             ));
         }
     }
@@ -1071,6 +1105,85 @@ fn still_landed(
         commit: landing.to_string(),
         day: day_of(&landing_commit),
     })
+}
+
+/// Whether the reviewed commit is the task's own work. It changes a file
+/// outside the records, and either a commit message names the task as the
+/// work it lands (the landing commit, which is the squash text of a squash
+/// merge, or a commit the task's branch brought from `base` to `reviewed`)
+/// or it changes a file the record names as a deliverable. A commit that
+/// changes only records never counts.
+fn own_work(
+    repo: &Repository,
+    claim: &Claim<'_>,
+    landing: &git2::Commit<'_>,
+    base: Option<Oid>,
+    reviewed: Oid,
+    changed: &BTreeMap<Vec<u8>, (Oid, Oid)>,
+) -> Result<(), String> {
+    let shown = claim.reviewed.get(..12).unwrap_or(claim.reviewed);
+    if changed.is_empty() {
+        return Err(format!(
+            "its reviewed commit {shown} changes only records, so it is not its work"
+        ));
+    }
+    let names_it = |commit: &git2::Commit<'_>| {
+        commit_names(&ascii_view(commit.message_bytes()))
+            .iter()
+            .any(|(id, _, _)| id == claim.id)
+    };
+    if names_it(landing) {
+        return Ok(());
+    }
+    let mut walk = history::revwalk(repo).map_err(|e| e.to_string())?;
+    walk.push(reviewed).map_err(|e| e.to_string())?;
+    if let Some(base) = base {
+        walk.hide(base).map_err(|e| e.to_string())?;
+    }
+    for oid in walk {
+        let oid = oid.map_err(|e| e.to_string())?;
+        let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+        if names_it(&commit) {
+            return Ok(());
+        }
+    }
+    let deliverables = deliverable_paths(claim.text);
+    let delivers = changed.keys().any(|path| {
+        deliverables.iter().any(|named| {
+            let named = named.as_bytes();
+            path.as_slice() == named
+                || (path.starts_with(named)
+                    && (named.ends_with(b"/") || path.get(named.len()) == Some(&b'/')))
+        })
+    });
+    if delivers {
+        return Ok(());
+    }
+    Err(format!(
+        "its reviewed commit {shown} does not name it and changes none of its deliverables, \
+         so it is not its work"
+    ))
+}
+
+/// The paths a record's `## Deliverables` section names in backquotes,
+/// without a leading `./`; a span with a space is never a path.
+fn deliverable_paths(text: &str) -> Vec<String> {
+    let Some(lines) = super::record_text::section_lines(text, "## Deliverables") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in &lines {
+        for (at, span) in line.split('`').enumerate() {
+            if at % 2 == 0 || span.is_empty() || span.contains([' ', '\t']) {
+                continue;
+            }
+            let path = span.strip_prefix("./").unwrap_or(span);
+            if !path.is_empty() && !path.starts_with(RECORDS_DIR) {
+                out.push(path.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// The commit on `tip`'s first-parent line that brought `reviewed`, and the
@@ -1256,6 +1369,7 @@ fn entry(record: &Record, proof: Vec<Proof>) -> Entry {
         landed: None,
         problem: None,
         line: None,
+        uid: record.uid.clone(),
     }
 }
 
@@ -1298,6 +1412,9 @@ pub enum Change {
         path: String,
         /// Where its reviewed work landed.
         landed: Landed,
+        /// Its record's `uid` as the listing read it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        uid: Option<String>,
     },
     /// A complete task whose record says work goes on opens again.
     ReopenTask {
@@ -1309,12 +1426,20 @@ pub enum Change {
         criteria: Vec<String>,
         /// The open lines' reason.
         reason: String,
+        /// Its record's `uid` as the listing read it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        uid: Option<String>,
     },
     /// An open epic whose tasks are all closed closes, when `epic status`
     /// accepts the close.
     CloseEpic {
         /// The epic.
         id: String,
+        /// Its record's path from the repository root.
+        path: String,
+        /// Its record's `uid` as the listing read it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        uid: Option<String>,
         /// Its tasks with their records' paths, read back before the epic
         /// is written.
         tasks: Vec<(String, String)>,
@@ -1371,6 +1496,7 @@ pub fn changes(listing: &Listing) -> Vec<Change> {
             id: entry.id.clone(),
             path: entry.path.clone(),
             landed,
+            uid: entry.uid.clone(),
         });
     }
     for entry in &listing.to_reopen {
@@ -1379,11 +1505,14 @@ pub fn changes(listing: &Listing) -> Vec<Change> {
             path: entry.path.clone(),
             criteria: entry.open.clone(),
             reason: entry.problem.clone().unwrap_or_default(),
+            uid: entry.uid.clone(),
         });
     }
     for entry in listing.to_close.iter().filter(|e| e.kind == "epic") {
         out.push(Change::CloseEpic {
             id: entry.id.clone(),
+            path: entry.path.clone(),
+            uid: entry.uid.clone(),
             tasks: entry
                 .tasks
                 .iter()
@@ -1439,21 +1568,40 @@ pub fn write(repo_root: &Path, target: &str, changes: &[Change]) -> Vec<Written>
         .map(|change| written(change, target, write_task(repo_root, target, change)))
         .collect();
     for change in changes {
-        if let Change::CloseEpic { id, tasks } = change {
-            let result =
-                tasks_read_back_closed(repo_root, tasks).and_then(|()| close_epic(repo_root, id));
+        if let Change::CloseEpic {
+            id,
+            path,
+            uid,
+            tasks,
+        } = change
+        {
+            let result = tasks_read_back_closed(repo_root, tasks).and_then(|()| {
+                close_epic(
+                    repo_root,
+                    &Target {
+                        id,
+                        path,
+                        uid: uid.as_deref(),
+                    },
+                )
+            });
             out.push(written(change, target, result));
         }
     }
     out
 }
 
-fn written(change: &Change, target: &str, result: Result<String, String>) -> Written {
+/// What one write did: the path written and, when the record was decided
+/// again from a newer file, the line that says what was written instead of
+/// the planned one.
+type Done = (String, Option<String>);
+
+fn written(change: &Change, target: &str, result: Result<Done, String>) -> Written {
     match result {
-        Ok(path) => Written {
+        Ok((path, line)) => Written {
             id: change.id().to_string(),
             path: Some(path),
-            line: change.describe(target),
+            line: line.unwrap_or_else(|| change.describe(target)),
         },
         Err(why) => Written {
             id: change.id().to_string(),
@@ -1463,40 +1611,99 @@ fn written(change: &Change, target: &str, result: Result<String, String>) -> Wri
     }
 }
 
-fn write_task(repo_root: &Path, target: &str, change: &Change) -> Result<String, String> {
+/// The record one write is for: its id, its path and the `uid` the listing
+/// read in it.
+struct Target<'a> {
+    id: &'a str,
+    path: &'a str,
+    uid: Option<&'a str>,
+}
+
+impl Target<'_> {
+    /// Read the record now: its bytes' digest, its text and its parsed
+    /// form, when the file is still the record the listing read, by its id
+    /// and its `uid`.
+    fn read(
+        &self,
+        tree: &crate::contained::Tree,
+        kind: RecordKind,
+    ) -> Result<(Vec<u8>, String, Record), String> {
+        if self.path.is_empty() {
+            return Err("its record has no path".into());
+        }
+        let bytes = tree.read(self.path, u64::MAX).map_err(|e| e.to_string())?;
+        let digest = Sha256::digest(&bytes).to_vec();
+        let text = String::from_utf8(bytes).map_err(|_| "its record is not UTF-8".to_string())?;
+        let record = super::work_start::parse_record(&text, kind).map_err(|e| e.to_string())?;
+        if record.id != self.id {
+            return Err(format!("{} holds {} now", self.path, record.id));
+        }
+        if record.uid.as_deref() != self.uid {
+            return Err(format!(
+                "{} carries another uid now than when the listing read it",
+                self.path
+            ));
+        }
+        Ok((digest, text, record))
+    }
+}
+
+fn write_task(repo_root: &Path, target: &str, change: &Change) -> Result<Done, String> {
     match change {
-        Change::CloseTask { path, landed, .. } => close_task(repo_root, target, path, landed),
+        Change::CloseTask {
+            id,
+            path,
+            landed,
+            uid,
+        } => close_task(
+            repo_root,
+            target,
+            &Target {
+                id,
+                path,
+                uid: uid.as_deref(),
+            },
+            landed,
+        )
+        .map(|path| (path, None)),
         Change::ReopenTask {
             id,
             path,
             criteria,
             reason,
-        } => reopen_task(repo_root, id, path, criteria, reason),
+            uid,
+        } => reopen_task(
+            repo_root,
+            &Target {
+                id,
+                path,
+                uid: uid.as_deref(),
+            },
+            criteria,
+            reason,
+        ),
         Change::CloseEpic { .. } => Err("an epic is written after its tasks".into()),
     }
 }
 
-/// Close one task: read it, decide again from what was read, and write
-/// only if the file is unchanged directly before the rename; a change in
-/// between is read and decided again.
+/// Close one task: read it, check it is still the record the listing read,
+/// decide again from what was read, and write only if the file is unchanged
+/// directly before the rename; a change in between is read and decided
+/// again. The instant between that last comparison and the rename stays
+/// open: an edit made in it is replaced.
 fn close_task(
     repo_root: &Path,
     target: &str,
-    path: &str,
+    record: &Target<'_>,
     landed: &Landed,
 ) -> Result<String, String> {
-    if path.is_empty() {
-        return Err("its record has no path".into());
-    }
     let tree = crate::contained::Tree::open(repo_root).map_err(|e| e.to_string())?;
     for _ in 0..ATTEMPTS {
-        let bytes = tree.read(path, u64::MAX).map_err(|e| e.to_string())?;
-        let digest = Sha256::digest(&bytes);
-        let before = String::from_utf8(bytes).map_err(|_| "its record is not UTF-8".to_string())?;
+        let (digest, before, _) = record.read(&tree, RecordKind::Task)?;
         still_closable(&before, &landed.reviewed)?;
         let after = closed_text(&before, target, landed)?;
-        match super::status_verb::replace_if_unchanged(repo_root, path, digest.as_slice(), &after) {
-            Ok(()) => return Ok(path.to_string()),
+        match super::status_verb::replace_if_unchanged(repo_root, record.path, &digest, &after) {
+            Ok(()) => return Ok(record.path.to_string()),
             Err(super::status_verb::VerbError::Concurrent(_)) => {}
             Err(error) => return Err(error.to_string()),
         }
@@ -1523,37 +1730,62 @@ fn still_closable(text: &str, reviewed: &str) -> Result<(), String> {
 }
 
 /// Reopen one task through `task status`, which writes the reopen reason
-/// and keeps its old acceptance block superseded; a change in between is
-/// read and decided again.
+/// and keeps its old acceptance block superseded. The whole decision, the
+/// criteria and the reason, is taken from the file read under the lock;
+/// when it differs from the listing's, the task is reopened by the file's
+/// and the line says so. `task status` writes only when the record it reads
+/// is the file read here, and the file is compared again directly before
+/// the rename; a change in between is read and decided again. The instant
+/// between that last comparison and the rename stays open.
 fn reopen_task(
     repo_root: &Path,
-    id: &str,
-    path: &str,
+    record: &Target<'_>,
     criteria: &[String],
     reason: &str,
-) -> Result<String, String> {
-    if path.is_empty() {
-        return Err("its record has no path".into());
-    }
+) -> Result<Done, String> {
     let tree = crate::contained::Tree::open(repo_root).map_err(|e| e.to_string())?;
-    let reopen = super::status_verb::StatusChange {
-        target: "todo".into(),
-        reason: Some(format!(
-            "work goes on for {}: {reason}",
-            criteria.join(", ")
-        )),
-        ..super::status_verb::StatusChange::default()
-    };
     for _ in 0..ATTEMPTS {
-        let bytes = tree.read(path, u64::MAX).map_err(|e| e.to_string())?;
-        let text = String::from_utf8(bytes).map_err(|_| "its record is not UTF-8".to_string())?;
-        let record =
-            super::work_start::parse_record(&text, RecordKind::Task).map_err(|e| e.to_string())?;
-        if record.status != "complete" || !matches!(open_line(&text), OpenLine::Valid { .. }) {
-            return Err("its record no longer says that work goes on".into());
+        let (digest, text, parsed) = record.read(&tree, RecordKind::Task)?;
+        if parsed.status != "complete" {
+            return Err(format!("it is {} now", parsed.status));
         }
-        match super::status_verb::set_status(repo_root, RecordKind::Task, id, &reopen) {
-            Ok(_) => return Ok(path.to_string()),
+        let OpenLine::Valid {
+            criteria: now_criteria,
+            reason: now_reason,
+        } = open_line(&text)
+        else {
+            return Err("its record no longer says that work goes on".into());
+        };
+        let reopen = super::status_verb::StatusChange {
+            target: "todo".into(),
+            reason: Some(format!(
+                "work goes on for {}: {now_reason}",
+                now_criteria.join(", ")
+            )),
+            ..super::status_verb::StatusChange::default()
+        };
+        let expected = super::status_verb::Expected {
+            path: record.path,
+            digest: &digest,
+        };
+        match super::status_verb::set_status_expecting(
+            repo_root,
+            RecordKind::Task,
+            record.id,
+            &reopen,
+            &expected,
+        ) {
+            Ok(_) => {
+                let line = (now_criteria != criteria || now_reason != reason).then(|| {
+                    format!(
+                        "{}: todo again, decided from its record as it reads now: work goes on \
+                         for {}",
+                        record.id,
+                        now_criteria.join(", ")
+                    )
+                });
+                return Ok((record.path.to_string(), line));
+            }
             Err(super::status_verb::VerbError::Concurrent(_)) => {}
             Err(error) => return Err(error.to_string()),
         }
@@ -1577,18 +1809,29 @@ fn tasks_read_back_closed(repo_root: &Path, tasks: &[(String, String)]) -> Resul
 }
 
 /// Close an epic through `epic status`, which judges the close as a hand
-/// edit is judged and refuses what it would refuse.
-fn close_epic(repo_root: &Path, id: &str) -> Result<String, String> {
+/// edit is judged and refuses what it would refuse. It writes only when
+/// the record it reads is the file read here, still the epic the listing
+/// read by its id and `uid`.
+fn close_epic(repo_root: &Path, record: &Target<'_>) -> Result<Done, String> {
+    let tree = crate::contained::Tree::open(repo_root).map_err(|e| e.to_string())?;
     let close = super::status_verb::StatusChange {
         target: "complete".into(),
         ..super::status_verb::StatusChange::default()
     };
     for _ in 0..ATTEMPTS {
-        match super::status_verb::set_status(repo_root, RecordKind::Epic, id, &close) {
-            Ok(outcome) => {
-                return crate::contained::relative_to(repo_root, &outcome.path)
-                    .map_err(|e| e.to_string());
-            }
+        let (digest, _, _) = record.read(&tree, RecordKind::Epic)?;
+        let expected = super::status_verb::Expected {
+            path: record.path,
+            digest: &digest,
+        };
+        match super::status_verb::set_status_expecting(
+            repo_root,
+            RecordKind::Epic,
+            record.id,
+            &close,
+            &expected,
+        ) {
+            Ok(_) => return Ok((record.path.to_string(), None)),
             Err(super::status_verb::VerbError::Concurrent(_)) => {}
             Err(error) => return Err(error.to_string()),
         }
