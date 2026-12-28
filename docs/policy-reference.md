@@ -100,7 +100,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.privilege_escalation` | Level | `block` | off \| warn \| allow \| block | Privilege escalation the exec-guard catches (Unix sudo/su/doas/pkexec, Windows gsudo/runas/elevated PowerShell, LD_PRELOAD/PATH injection). | Default block (ADR-0075 D5): the presets deny the plain forms without a prompt, the guard refuses the wrapped ones, and the operator runs privileged commands. `codeflow update` moves a project still at the old warn default to block. |
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
-| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The shipped policy file does not list it, so an older binary never meets the key. |
+| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The exit status `$?` (or `${?}`) is a number and reads nothing: a line whose only run-time value is `$?`, printed by `echo` or `printf` with no redirection, passes the strict rule (`make; echo exit=$?`); any other variable, a tilde, a redirection or another program keeps it. The shipped policy file does not list it, so an older binary never meets the key. |
 | `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
@@ -372,7 +372,11 @@ options and Git metadata arguments retain their own roles; an explicit
 secret path passed to a metadata command still refuses.
 
 Recursive readers inspect their roots even without a glob selector. This
-includes recursive search, copy and archive input trees. Search selectors
+includes recursive search, copy and archive input trees. `opa test` is read
+by its own options: its folder operands are roots, while its subcommand
+word and option values, such as the test-name pattern of `-r`/`--run` and
+the `--timeout` duration, are not; an option the guard does not list keeps
+every word a possible root. Search selectors
 such as `rg -g`, `--glob`, `--iglob` and `grep --include` select actual names
 under the parsed roots. A negated selector cannot clear an otherwise
 selected secret. Ignored and hidden entries are inspected too: the guard
@@ -2548,7 +2552,7 @@ Configuration or refs supplied as data through variables or xargs, such as
 When an agent command runs a script file through a shell (`sh`, `bash`, `zsh`,
 `dash`, `source`, `.`), a supported non-shell interpreter (`python`, `python3`,
 `perl`, `ruby`, `node`), or a direct executable path, `git-guard` inspects the
-script body (up to 256 KiB and nesting depth 4) and refuses under
+script body (up to 1 MiB and nesting depth 4) and refuses under
 `git.policy_authority` if the script sets or exports `GIT_CONFIG`,
 `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`,
 `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` or `GIT_CONFIG_PARAMETERS`, or exceeds
@@ -2556,7 +2560,30 @@ the inspection size or depth cap. Setting `core.hooksPath` through
 `GIT_CONFIG_*` remains a `git.hook_integrity` finding. `GIT_CONFIG_NOSYSTEM`,
 `unset`, `env -u`, and bare `export VAR` without an assignment are allowed.
 
-Four narrow cases do not trip `git.policy_authority`:
+The guard judges the program the command starts and the scripts it names.
+It does not judge a file that program loads on its own: a module a Python
+script imports, a file a test runner finds, a library a script sources by a
+path it builds at run time. A setting made there is outside what the guard
+reads.
+
+A script over 1 MiB is refused with the limit named: keep the script within
+1 MiB, or run the Git operation directly. On a debug build under load, a
+1 MiB shell script is judged in about 2.2 seconds and a 1 MiB Python script
+in about 0.1 seconds, against the guard's 20 second deadline.
+
+Five narrow cases do not trip `git.policy_authority`:
+
+- **The null device for the user's and the machine's settings:** a script
+  that sets `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to exactly
+  `/dev/null` (bare or in one pair of quotes; in Python, Node or Ruby also
+  the string `"/dev/null"` or `os.devnull`) passes when no hook setting of
+  the repository it runs in (`core.hooksPath` or a `hook.*` key) comes from
+  the user's or the machine's Git settings. The guard reads that with
+  `git config --show-scope` each time. Where a hook setting does come from
+  there, the values would switch it off, so they stay refused unless the
+  isolated-test case below holds for every Git call. Any other value, a
+  value built at run time, and any other `GIT_CONFIG*` variable stay
+  refused.
 
 - **Landed repository scripts:** a regular, non-symlink script whose exact
   bytes match the blob recorded at that repository-relative path by the session
@@ -2584,15 +2611,16 @@ Four narrow cases do not trip `git.policy_authority`:
   with shell execution disabled. String concatenation (`"GIT_CONFIG_" +
   "GLOBAL"`) and simple variable aliases (`key = "GIT_CONFIG_GLOBAL";
   os.environ[key] = ...`) are resolved and still refused.
-- **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file read
-  completely within the 256 KiB cap (matching a test filename such as
+- **Isolated-test `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` overrides:** a
+  genuine test file read completely within the 1 MiB cap (matching a test
+  filename such as
   `test_*.py`, `*_test.py`, `test_*.sh`, `*_test.sh`, `*.bats`, `*.test.js`,
   `*_spec.rb`, or `*.t` and containing test definitions) that creates and binds
   an isolated temporary repository (`tempfile.TemporaryDirectory`, `mkdtemp`,
   `test_*` pytest `tmp_path`/`tmpdir` fixtures, `mktemp`, or equivalent with no
   untrusted parent directory override or reassignment, paired with an actual
   `git init` or `git clone` targeting that temporary directory) may set
-  `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
+  `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
   override value is provably null (`os.devnull`, `/dev/null`, `NUL`, or empty)
   or derived directly from a test-created temporary directory with no `..`
   traversal, and every `git` operation receiving the override targets a proven
@@ -2600,6 +2628,14 @@ Four narrow cases do not trip `git.policy_authority`:
   paths, unbound `git` calls, overrides targeting a home, system, repository,
   shared `/tmp`, or opaque path, any other `GIT_CONFIG*` variable, and
   non-test scripts borrowing a test-like path remain refused.
+
+On a command line, a `GIT_CONFIG*` name that an inline Python, Node or Ruby
+program holds only as data, in a string it writes to a file or in a
+comment, is no setting: the program text is read as the script reader
+above reads a script. A program that sets the variable in its environment,
+through a joined name, or in a command it runs still counts. A
+`GIT_CONFIG_COUNT` list of keys and values is refused as before; an
+allow-list of harmless keys is not in this version.
 
 Command-local reader environment entries are limited to `GIT_CONFIG_*`,
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `XDG_CONFIG_HOME` and
