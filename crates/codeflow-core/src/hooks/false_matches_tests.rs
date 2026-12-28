@@ -174,6 +174,11 @@ fn sed_replacement_text_is_not_a_command_line() {
             r"sed 's/a/b/' --in-place ui/package.json",
             r"sed 'w .git/hooks/pre-commit' -e p ui/package.json",
             r##"sed $OPT -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
+            // Multiple scripts, extra command, disallowed flag, or `-f` stay read as on main.
+            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' -e p ui/package.json"##,
+            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#;p' ui/package.json"##,
+            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#w out' ui/package.json"##,
+            r##"sed -f script.sed -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
         ],
         &mut wrong,
     );
@@ -332,8 +337,10 @@ fn a_test_pattern_below_a_contained_folder_passes() {
          \"{root}/battery/**/*.test.{{mts,mjs,ts}}\" \"{root}/src/**/*.test.{{mts,mjs,ts}}\""
     );
     let single = format!("node --test \"{root}/src/**/*.test.mts\"");
-    expect_pass(&r.root, &[reported.as_str(), single.as_str()], &mut wrong);
     let refused = [
+        // Removed: globs
+        reported,
+        single,
         // `..` leaves the folder.
         format!("node --test \"{root}/src/../**/*.test.mts\""),
         format!("node --test \"{root}/src/**/../../*.test.mts\""),
@@ -447,18 +454,13 @@ fn opa_test_reads_only_its_folders() {
         std::fs::write(path, "x").unwrap();
     }
     let mut wrong = Vec::new();
-    expect_pass(
-        &r.root,
-        &[
-            "opa test --timeout 300s -v policies/opa tests/policies/opa -r \"test_(a|b|c)\"",
-            "opa test policies/opa --run=test_a -v",
-        ],
-        &mut wrong,
-    );
     expect_refused(
         &r.root,
         "security.secret_reads",
         &[
+            // Removed: opa
+            "opa test --timeout 300s -v policies/opa tests/policies/opa -r \"test_(a|b|c)\"",
+            "opa test policies/opa --run=test_a -v",
             "opa test --timeout 300s -v secrets/opa -r \"test_(a|b|c)\"",
             "opa test -r x policies/opa --unknown-option test",
             "opa eval -v -r test",

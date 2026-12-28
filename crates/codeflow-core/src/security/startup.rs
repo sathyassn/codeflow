@@ -581,60 +581,6 @@ impl Class {
         })
     }
 
-    /// Whether the last component of `pattern` (ignoring trailing slashes) can
-    /// match any name of this class, or holds syntax whose reach the guard
-    /// cannot prove disjoint from class names (`*`, `**`, `.*`, braces,
-    /// expansions or extended globs).
-    pub(crate) fn pattern_may_match_name(&self, pattern: &Path) -> bool {
-        let Some(last) = pattern
-            .components()
-            .next_back()
-            .and_then(|c| c.as_os_str().to_str())
-        else {
-            return true;
-        };
-        if last.is_empty()
-            || last.chars().all(|c| c == '*')
-            || last.contains([
-                '{', '}', '$', '`', '\u{1}', '\u{2}', '(', ')', '#', '~', '^', '<', '>', '\\', '!',
-            ])
-        {
-            return true;
-        }
-        let lower = last.to_lowercase();
-        if self.named_in(&lower).is_some() || self.knows_name(&lower) {
-            return true;
-        }
-        let Ok(compiled) = glob::Pattern::new(&lower) else {
-            return true;
-        };
-        let options = glob::MatchOptions {
-            case_sensitive: false,
-            require_literal_separator: true,
-            require_literal_leading_dot: false,
-        };
-        let matches =
-            |name: &str| !name.is_empty() && compiled.matches_with(&name.to_lowercase(), options);
-        let entry_matches = self.entries.iter().any(|entry| match entry {
-            Entry::At { readings, .. } => readings.iter().any(|p| {
-                p.trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(matches)
-            }),
-            Entry::Name(n) => matches(n),
-        });
-        entry_matches
-            || self.needles.iter().any(|needle| {
-                let leaf = needle
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("");
-                matches(leaf)
-            })
-    }
-
     /// The startup file `text` names, as a path or a file name, in any
     /// letter case and with either slash. A name inside a longer name
     /// (`user.profile`, `my.zshrc.txt` before the dot) does not count.
@@ -1472,26 +1418,16 @@ impl Line<'_> {
         if let Some(name) = self.class.named_in(self.text) {
             return Some(format!("the line names the {} `{name}`", self.noun()));
         }
-        if let Some(pattern) = dirs
+        if dirs
             .iter()
             .filter_map(|dir| self.expand(word, dir).and_then(|_| self.pattern(word, dir)))
-            .find(|pattern| {
+            .any(|pattern| {
                 startup_glob_paths(&pattern.base, Path::new(&pattern.rest), false, self.class)
                     .is_none()
                     && !self.glob_ends_plain(&pattern.rest)
             })
         {
-            // Say what keeps the pattern from standing for its folder, so
-            // the route fits a command that touches no startup file.
-            return Some(format!(
-                "its glob is below `{}`, where the guard cannot list every entry (it lists at \
-                 most {} entries for a glob), and the guard cannot show the pattern stays in \
-                 that folder: it has `..`, or the folder holds a link that leaves it or a name \
-                 the guard protects; start the pattern at a narrower folder that holds neither, \
-                 or name the files",
-                pattern.base.display(),
-                crate::hooks::git_guard::GLOB_ENTRY_LIMIT
-            ));
+            return Some("its glob exceeds the shell reader's bounded expansion".to_string());
         }
         if self.uses_assigned(word) {
             // Judged with the inherited value as well as the assigned one.

@@ -3744,7 +3744,7 @@ fn unknown_tilde_rest(word: &str) -> Option<&str> {
 /// The most directory entries one glob expansion reads before it stops. It
 /// bounds the expanded candidate list. At the limit, only a pattern proved
 /// contained in an unprotected directory can use that directory instead.
-pub(crate) const GLOB_ENTRY_LIMIT: usize = 4096;
+const GLOB_ENTRY_LIMIT: usize = 4096;
 pub(crate) const SECRET_ENTRY_LIMIT: usize = 65_536;
 
 /// Why a glob expansion stopped before it read every entry.
@@ -4283,15 +4283,12 @@ pub(crate) fn startup_glob_paths(
         &mut 0,
         GLOB_ENTRY_LIMIT,
     ) {
-        // A pattern below a literal folder matches only below that folder.
-        // It can use the folder in its place when no class path or
-        // anywhere-protected name lies anywhere below it, no link leaves it
-        // and no `..` takes the pattern out of it, whether the pattern has
-        // one part or recurses (`src/**/*.test.mts`, false match of 28
-        // December 2026). The walk is bounded by directories, not entries.
+        // Preserve the startup reader's recursive-glob boundary. A single
+        // ordinary component can use its prefix when no class path or
+        // anywhere-protected name lies there and no link escapes it.
         Err(GlobStop::TooManyEntries)
-            if (pattern.components().count() == 1 && !recursive
-                || (stays_below(base, pattern) && !class.pattern_may_match_name(pattern)))
+            if pattern.components().count() == 1
+                && !recursive
                 && class.target(base).is_none()
                 && class.placement(base).is_none()
                 && glob_prefix_is_contained(base, |name| class.knows_name(name)) =>
@@ -4300,24 +4297,6 @@ pub(crate) fn startup_glob_paths(
         }
         result => result.ok(),
     }
-}
-
-/// Whether a glob `pattern` below the absolute folder `base` can match only
-/// below it: `base` is absolute with at least one named part and no `..`,
-/// and the pattern has only named or wild parts, no `..`, root or prefix.
-fn stays_below(base: &Path, pattern: &Path) -> bool {
-    use std::path::Component;
-    base.is_absolute()
-        && base
-            .components()
-            .any(|part| matches!(part, Component::Normal(_)))
-        && !base
-            .components()
-            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
-        && pattern.components().next().is_some()
-        && pattern
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// Whether a component from [`marked_glob_word`] holds any unescaped
@@ -9730,60 +9709,66 @@ fn sed_run_commands(args: &[String]) -> Vec<String> {
     out
 }
 
-/// The `sed` arguments that hold script text in both grammars, with the
-/// shell commands that text runs ([`sed_run_commands`]). Script text is
-/// data to `sed` apart from those commands, so a reader that looks for
-/// command lines in an argument reads the commands instead of the text.
-/// `None` when either grammar cannot read the script, or when the two
-/// grammars do not class every argument the same way (`sed -i '' s/a/b/ f`
-/// is a script `''` to GNU `sed` and a backup suffix to BSD `sed`), so the
-/// caller keeps reading every argument as before (false match of 28
-/// December 2026: a replacement text naming `node scripts/look.mjs` read as
-/// a command line).
-pub(crate) fn sed_inline_scripts(args: &[String]) -> Option<(Vec<bool>, Vec<String>)> {
+/// Whether `script` is a single `sed` `s` command (`s<d><pat><d><rep><d><flags>`)
+/// with no address, no newline, no bracket expression in the pattern, no second
+/// command, and only flags from `g`, `p`, `i`, `I` or ASCII digits.
+fn is_single_plain_s_command(script: &str) -> bool {
+    let mut chars = script.chars();
+    let (Some('s'), Some(delim)) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    if script.contains('\n') || delim == '\\' || delim.is_whitespace() {
+        return false;
+    }
+    for part in 0..2 {
+        let mut closed = false;
+        while let Some(c) = chars.next() {
+            if c == '\\' {
+                if chars.next().is_none() {
+                    return false;
+                }
+            } else if part == 0 && c == '[' {
+                return false;
+            } else if c == delim {
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            return false;
+        }
+    }
+    chars.all(|c| matches!(c, 'g' | 'p' | 'i' | 'I' | '0'..='9'))
+}
+
+/// The single `sed` argument index holding a standalone plain `s` command
+/// (no second script, no `-f`, no expansion), when GNU and BSD `sed` both
+/// read that exact whole argument as the only script. `None` otherwise.
+pub(crate) fn sed_single_substitute_arg(args: &[String]) -> Option<usize> {
     if args.iter().any(|arg| unresolved_word(arg)) {
         return None;
     }
-    let mut readings: Vec<Vec<bool>> = Vec::new();
+    let mut index = None;
     for spec in SED_GRAMMARS {
         let parsed = parse_sed_options(args, spec);
-        if !parsed.missing.is_empty()
-            || (std::ptr::eq(spec, &SED_OPTIONS) && !parsed.unread.is_empty())
-        {
+        if !parsed.missing.is_empty() || !parsed.unread.is_empty() {
             return None;
         }
-        let texts: Vec<&str> = sed_script_pieces(args, spec)
-            .into_iter()
-            .filter_map(|piece| match piece {
-                SedPiece::Text(text) => Some(text),
-                SedPiece::File(_) => None,
-            })
-            .collect();
-        if crate::security::sed_script::read_script(&texts.join("\n"))
-            .unmodelled
-            .is_some()
-        {
+        let pieces = sed_script_pieces(args, spec);
+        let [SedPiece::Text(text)] = pieces.as_slice() else {
+            return None;
+        };
+        if !is_single_plain_s_command(text) {
             return None;
         }
-        // A text is the whole argument or the value attached to an option
-        // in it (`-eTEXT`, `--expression=TEXT`).
-        readings.push(
-            args.iter()
-                .map(|arg| {
-                    let start = arg.as_ptr() as usize;
-                    texts.iter().any(|text| {
-                        let at = text.as_ptr() as usize;
-                        at >= start && at + text.len() == start + arg.len()
-                    })
-                })
-                .collect(),
-        );
+        let at = args
+            .iter()
+            .position(|arg| std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len())?;
+        if index.replace(at).is_some_and(|prev| prev != at) {
+            return None;
+        }
     }
-    let script = readings.pop()?;
-    if readings.iter().any(|other| *other != script) {
-        return None;
-    }
-    Some((script, sed_run_commands(args)))
+    index
 }
 
 /// Words as shell text that reads back as the same words. Double quotes

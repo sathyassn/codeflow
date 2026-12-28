@@ -2544,16 +2544,13 @@ fn unmodeled_launch(
     };
     let prints = matches!(name, "echo" | "printf");
     // Arguments that are text, never a command line: a message program's
-    // text option values, and `sed` script text, whose own commands (GNU
-    // `e`) are read in its place.
+    // text option values, and a single standalone plain `sed` `s` command.
     let mut text = message_text_values(name, rest);
-    let mut script_commands = Vec::new();
     if matches!(name, "sed" | "gsed") {
-        if let Some((scripts, commands)) = crate::hooks::git_guard::sed_inline_scripts(rest) {
-            for (flag, script) in text.iter_mut().zip(scripts) {
-                *flag |= script;
+        if let Some(at) = crate::hooks::git_guard::sed_single_substitute_arg(rest) {
+            if patterns.is_none_or(|p| p.get(at) == Some(&false)) {
+                text[at] = true;
             }
-            script_commands = commands;
         }
     }
     let is_text = |at: usize| text.get(at).copied().unwrap_or(false);
@@ -2601,9 +2598,6 @@ fn unmodeled_launch(
             );
             break;
         }
-    }
-    for command in &script_commands {
-        visit(command, None, depth + 1, &mut inner);
     }
     // A file reader this program may run (`uv run --directory DIR cat
     // auth.json`, `direnv exec DIR cat auth.json`) reads its operands where
