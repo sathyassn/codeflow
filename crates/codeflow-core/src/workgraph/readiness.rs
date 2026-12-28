@@ -77,6 +77,16 @@ impl State {
     pub fn token(self, style: crate::terminal::Style) -> crate::terminal::Token {
         crate::terminal::state_token(self.as_str(), style)
     }
+
+    /// Count-aware terminal token for this state: omits colour when `count == 0`.
+    #[must_use]
+    pub fn token_for_count(
+        self,
+        count: usize,
+        style: crate::terminal::Style,
+    ) -> crate::terminal::Token {
+        crate::terminal::state_token_for_count(self.as_str(), count, style)
+    }
 }
 
 /// One target tip a verdict was read from.
@@ -295,8 +305,9 @@ impl Backlog {
                 line.text(", ");
             }
             first = false;
-            line.token(&state.token(style));
-            line.text(&format!(" {}", self.in_state(state).count()));
+            let count = self.in_state(state).count();
+            line.token(&state.token_for_count(count, style));
+            line.text(&format!(" {count}"));
         }
         line
     }
@@ -4737,7 +4748,7 @@ mod tests {
         assert_eq!(entry(&backlog, "TSK-002").state, State::Ready);
         assert_eq!(
             backlog.counts_line(),
-            "[ ] To do 1, ~ In progress 0, + Merged 1, - Waiting for others 0, = On hold 0, x Failed 0"
+            "[ ] To do 1, ~ In progress 0, + Merged 1, - Waiting for others 0, = On hold 0, x Record error 0"
         );
         let refused = claim(root, "TSK-001").unwrap_err();
         assert!(refused.contains("already landed"), "{refused}");
@@ -4904,7 +4915,7 @@ mod tests {
         assert!(line.contains("fetched never"), "{line}");
         assert_eq!(
             backlog.counts_line(),
-            "[ ] To do 2, ~ In progress 2, - Waiting for others 1, = On hold 1, x Failed 0"
+            "[ ] To do 2, ~ In progress 2, - Waiting for others 1, = On hold 1, x Record error 0"
         );
     }
 

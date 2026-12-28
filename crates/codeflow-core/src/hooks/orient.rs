@@ -657,7 +657,9 @@ fn capabilities_line_styled(
         }
         first = false;
         line.text(&format!("{count} "));
-        line.token(&crate::terminal::capability_token(status, style));
+        line.token(&crate::terminal::capability_token_for_count(
+            status, *count, style,
+        ));
     }
     Some(line)
 }
@@ -731,7 +733,7 @@ fn recent_adrs(root: &Path, n: usize) -> Vec<String> {
 }
 
 /// One-line enforcement status for `codeflow orient`, using cf-ui terminal
-/// signs beside their words (`Approved` / `Failed`).
+/// signs beside honest hook installation words (`installed` / `missing`).
 fn gates_line_styled(root: &Path, style: crate::terminal::Style) -> crate::terminal::Line {
     use crate::terminal::Sign;
     let mut line = crate::terminal::Line::new();
@@ -747,8 +749,8 @@ fn gates_line_styled(root: &Path, style: crate::terminal::Style) -> crate::termi
         std::fs::read_to_string(root.join(".claude").join("settings.json")).unwrap_or_default();
     let codex = root.join(".codex");
 
-    let on_tok = Sign::Approved.token(style);
-    let off_tok = Sign::Failed.token(style);
+    let on_tok = Sign::Approved.with_word("installed", style);
+    let off_tok = Sign::Failed.with_word("missing", style);
     let push_group = |line: &mut crate::terminal::Line, title: &str, items: &[(&str, bool)]| {
         line.text(title);
         line.text("[");

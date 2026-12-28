@@ -444,7 +444,7 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
 
     let status = ok(&codeflow(&root, &["status"]), "status");
     assert!(
-        status.contains("tasks: [ ] To do 1, ~ In progress 2, - Waiting for others 2, = On hold 2, x Failed 0"),
+        status.contains("tasks: [ ] To do 1, ~ In progress 2, - Waiting for others 2, = On hold 2, x Record error 0"),
         "{status}"
     );
     assert!(
@@ -459,7 +459,7 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
     let orient = ok(&codeflow(&root, &["orient"]), "orient");
     assert!(
         orient.contains(
-            "tasks: [ ] To do 1, ~ In progress 2, - Waiting for others 2, = On hold 2, x Failed 0; next: TSK-006"
+            "tasks: [ ] To do 1, ~ In progress 2, - Waiting for others 2, = On hold 2, x Record error 0; next: TSK-006"
         ),
         "{orient}"
     );

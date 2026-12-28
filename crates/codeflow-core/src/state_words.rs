@@ -54,11 +54,12 @@ pub fn sign_and_label(key: &str) -> (Sign, &'static str) {
         "landed" => state_entry("merged"),
         "complete" => state_entry("done"),
         "cancelled" => state_entry("cancelled"),
-        "superseded" => state_entry("deprecated"),
-        "invalid" | "failed" => (Sign::Failed, Sign::Failed.word()),
+        "superseded" => (Sign::Inactive, "Superseded"),
+        "invalid" => (Sign::Failed, "Record error"),
+        "failed" => (Sign::Failed, Sign::Failed.word()),
         "unclassified" => state_entry("unknown"),
         "review" => state_entry("needs-review"),
-        "passed" => (Sign::Approved, Sign::Approved.word()),
+        "passed" => (Sign::Approved, "Passed"),
         "session-working" | "session-reading" => (Sign::Running, Sign::Running.word()),
         "session-needs-you" => (Sign::NeedsYou, Sign::NeedsYou.word()),
         canonical if states_contract().states.contains_key(canonical) => state_entry(canonical),
@@ -66,29 +67,39 @@ pub fn sign_and_label(key: &str) -> (Sign, &'static str) {
     }
 }
 
-/// The cf-ui sign and contract label for a record frontmatter `status` field.
+/// The cf-ui sign and label for a record frontmatter `status` field.
 ///
-/// Maps task, epic, spec, feedback, and coordination statuses to their
-/// `cf-states/1` / `cf-terminal/1` sign and word. Any unknown status returns
-/// `(Sign::Unknown, "Unknown")`.
+/// Uses a word from `states.json` where the record genuinely represents that
+/// state, and keeps the record's own word beside a fitting sign where the
+/// status means something distinct (such as spec `draft`/`implemented`,
+/// feedback `placed`/`declined`/`superseded`, or follow-up `open`/`closed`/
+/// `dropped`). Any unknown status returns `(Sign::Unknown, "Unknown")`.
 #[must_use]
 pub fn record_sign_and_label(status: &str) -> (Sign, &'static str) {
     match status {
-        "todo" | "to_do" | "to-do" | "placed" | "queued" | "triaged" => state_entry("to-do"),
-        "planning" | "draft" => (Sign::Planned, Sign::Planned.word()),
-        "in_progress" | "in-progress" | "active" | "open" | "dispatched" => {
-            state_entry("in-progress")
-        }
+        "todo" | "to_do" | "to-do" | "queued" | "triaged" => state_entry("to-do"),
+        "planning" => (Sign::Planned, Sign::Planned.word()),
+        "draft" => (Sign::Planned, "draft"),
+        "in_progress" | "in-progress" | "active" | "dispatched" => state_entry("in-progress"),
         "blocked" | "on_hold" | "on-hold" => state_entry("on-hold"),
         "needs_review" | "needs-review" | "review" => state_entry("needs-review"),
         "ready_to_merge" | "ready-to-merge" => state_entry("ready-to-merge"),
         "merged" | "landed" => state_entry("merged"),
-        "complete" | "done" | "closed" | "implemented" | "shipped" => state_entry("done"),
+        "complete" | "done" => state_entry("done"),
+        "implemented" => (Sign::Done, "implemented"),
+        "shipped" => (Sign::Done, "shipped"),
+        "building" => (Sign::InProgress, "building"),
         "approved" => (Sign::Approved, Sign::Approved.word()),
-        "cancelled" | "declined" | "dropped" => state_entry("cancelled"),
-        "archived" => (Sign::Inactive, Sign::Inactive.word()),
-        "superseded" | "deprecated" => state_entry("deprecated"),
+        "cancelled" => state_entry("cancelled"),
+        "archived" => (Sign::Inactive, "archived"),
+        "superseded" => (Sign::Inactive, "superseded"),
+        "deprecated" => state_entry("deprecated"),
         "received" => state_entry("received"),
+        "placed" => (Sign::ToDo, "placed"),
+        "open" => (Sign::ToDo, "open"),
+        "closed" => (Sign::Done, "closed"),
+        "declined" => (Sign::Inactive, "declined"),
+        "dropped" => (Sign::Inactive, "dropped"),
         "reported" => state_entry("reported"),
         "saved" => state_entry("saved"),
         "applied" => state_entry("applied"),
@@ -170,11 +181,11 @@ mod tests {
                 ("landed", "Merged"),
                 ("complete", "Done"),
                 ("cancelled", "Cancelled"),
-                ("superseded", "Deprecated"),
-                ("invalid", "Failed"),
+                ("superseded", "Superseded"),
+                ("invalid", "Record error"),
                 ("unclassified", "Unknown"),
                 ("review", "Needs review"),
-                ("passed", "Approved"),
+                ("passed", "Passed"),
                 ("failed", "Failed"),
                 ("session-working", "Running"),
                 ("session-reading", "Running"),
@@ -193,7 +204,14 @@ mod tests {
         assert_eq!(record_label("cancelled"), "Cancelled");
         assert_eq!(record_label("todo"), "To do");
         assert_eq!(record_label("planning"), "Planned");
+        assert_eq!(record_label("draft"), "draft");
         assert_eq!(record_label("received"), "Received");
+        assert_eq!(record_label("placed"), "placed");
+        assert_eq!(record_label("declined"), "declined");
+        assert_eq!(record_label("closed"), "closed");
+        assert_eq!(record_label("superseded"), "superseded");
+        assert_eq!(record_label("open"), "open");
+        assert_eq!(record_label("dropped"), "dropped");
         assert_eq!(record_sign_and_label("mystery"), (Sign::Unknown, "Unknown"));
         assert_eq!(label("mystery"), "Unknown");
     }

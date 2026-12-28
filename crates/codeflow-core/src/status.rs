@@ -732,7 +732,7 @@ pub fn render_status_styled(
                         if idx > 0 {
                             line.text(", ");
                         }
-                        line.token(&terminal::capability_token(status, style));
+                        line.token(&terminal::capability_token_for_count(status, *n, style));
                         line.text(&format!(" {n}"));
                     }
                     line.text(")");
@@ -876,9 +876,9 @@ fn render_derived(out: &mut StyledBlock, backlog: &Backlog, style: Style) {
         // In display form already, as the backlog holds it.
         let _ = writeln!(out, "  merged branch: {branch}");
     }
-    let done_tok = terminal::record_token("complete", style);
-    let cancelled_tok = terminal::record_token("cancelled", style);
     for (epic, progress) in crate::ids::sorted_by_id(&backlog.epics) {
+        let done_tok = terminal::record_token_for_count("complete", progress.complete, style);
+        let cancelled_tok = terminal::record_token_for_count("cancelled", progress.cancelled, style);
         out.line(|line| {
             line.text(&format!(
                 "  epic {epic}: {}/{} ",
@@ -1021,7 +1021,7 @@ fn format_counts_styled(counts: &BTreeMap<String, usize>, style: Style) -> Line 
         if idx > 0 {
             line.text(", ");
         }
-        line.token(&terminal::record_token(status, style));
+        line.token(&terminal::record_token_for_count(status, *n, style));
         line.text(&format!(" {n}"));
     }
     line.text(")");
@@ -1383,7 +1383,7 @@ mod tests {
 
         let rendered = render_status(&view, true);
         assert!(rendered.contains("~ In progress (epic): EPC-001 Build the flow"));
-        assert!(rendered.contains("capabilities: 1 (~ In progress 1)"));
+        assert!(rendered.contains("capabilities: 1 (~ building 1)"));
         assert!(rendered.contains("CAP-001"));
         assert!(rendered.contains("integrate flow"));
     }
@@ -1704,6 +1704,6 @@ mod tests {
         let mut counts = BTreeMap::new();
         counts.insert("draft".to_string(), 2);
         counts.insert("in_progress".to_string(), 1);
-        assert_eq!(format_counts(&counts), "3 (o Planned 2, ~ In progress 1)");
+        assert_eq!(format_counts(&counts), "3 (o draft 2, ~ In progress 1)");
     }
 }

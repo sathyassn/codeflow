@@ -80,16 +80,16 @@ pub fn run(args: &ValidateArgs) -> i32 {
         for warning in &warnings {
             eprintln!("{}", warning.line("validate --docs", "warning"));
         }
-        let err_style = codeflow_core::terminal::stderr_style();
-        let mut summary = codeflow_core::terminal::Line::new();
         if warnings.is_empty() {
-            summary.token(&codeflow_core::terminal::Sign::Approved.with_word("Passed", err_style));
+            eprintln!("validate --docs: 0 warning(s)");
         } else {
+            let err_style = codeflow_core::terminal::stderr_style();
+            let mut summary = codeflow_core::terminal::Line::new();
             summary
                 .token(&codeflow_core::terminal::Sign::NeedsYou.with_word("Warning", err_style));
+            summary.text(&format!("  validate --docs: {} warning(s)", warnings.len()));
+            eprintln_line!(summary);
         }
-        summary.text(&format!("  validate --docs: {} warning(s)", warnings.len()));
-        eprintln_line!(summary);
     }
 
     i32::from(failed)

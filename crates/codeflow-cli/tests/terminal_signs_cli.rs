@@ -213,7 +213,10 @@ fn piped_commands_emit_plain_signs_zero_escapes_and_escape_untrusted_text() {
     assert!(out.contains("[ ] To do"), "{out}");
     assert!(out.contains("~ In progress"), "{out}");
     assert!(out.contains("+ Merged"), "{out}");
-    assert!(out.contains("done Done"), "{out}");
+    assert!(out.contains("x Record error 0"), "{out}");
+    assert!(out.contains("capabilities: 1 (done shipped 1)"), "{out}");
+    assert!(out.contains("0/4 Done, 0 . Cancelled"), "{out}");
+    assert!(!out.contains("done Done"), "plain form must not repeat Done: {out}");
 
     let next = cli(root, &["work", "next"], None);
     let out = String::from_utf8_lossy(&next.stdout);
@@ -235,7 +238,9 @@ fn piped_commands_emit_plain_signs_zero_escapes_and_escape_untrusted_text() {
     assert!(orient.status.success(), "{out}");
     assert!(!out.contains('\x1b'), "piped orient emitted ESC: {out:?}");
     assert!(out.contains("[ ] To do"), "{out}");
-    assert!(out.contains("x Failed"), "{out}");
+    assert!(out.contains("x Record error 0"), "{out}");
+    assert!(out.contains("capabilities: 1 done shipped"), "{out}");
+    assert!(out.contains("pre-commit x missing"), "{out}");
 
     let doctor = cli(root, &["doctor", "--check", "config"], None);
     let out = String::from_utf8_lossy(&doctor.stdout);
@@ -272,6 +277,21 @@ fn pty_without_no_color_emits_contract_unicode_signs_and_ansi16_while_escaping_u
     assert!(status.contains("\x1b[32m◆\x1b[0m Merged"), "{status:?}");
     assert!(status.contains("□ To do"), "{status:?}");
     assert!(status.contains("◐ In progress"), "{status:?}");
+    assert!(
+        status.contains("capabilities: 1 (\x1b[32m■\x1b[0m shipped 1)"),
+        "{status:?}"
+    );
+    // Count of 0 gets no colour: plain Unicode sign with zero ANSI escapes.
+    assert!(status.contains("✕ Record error 0"), "{status:?}");
+    assert!(
+        !status.contains("\x1b[31m✕\x1b[0m Record error 0"),
+        "zero count must not be red: {status:?}"
+    );
+    assert!(status.contains("0/4 ■ Done"), "{status:?}");
+    assert!(
+        !status.contains("0/4 \x1b[32m■\x1b[0m Done"),
+        "zero count must not be green: {status:?}"
+    );
 
     let next = run_in_pty(root, &["work", "next"], None);
     assert!(next.contains("\x1b[32m◆\x1b[0m Merged: TSK-003"), "{next:?}");
@@ -284,7 +304,19 @@ fn pty_without_no_color_emits_contract_unicode_signs_and_ansi16_while_escaping_u
 
     let orient = run_in_pty(root, &["orient"], None);
     assert!(orient.contains("\x1b[32m◆\x1b[0m Merged"), "{orient:?}");
-    assert!(orient.contains("\x1b[31m✕\x1b[0m Failed"), "{orient:?}");
+    assert!(orient.contains("✕ Record error 0"), "{orient:?}");
+    assert!(
+        !orient.contains("\x1b[31m✕\x1b[0m Record error 0"),
+        "zero count must not be red: {orient:?}"
+    );
+    assert!(
+        orient.contains("capabilities: 1 \x1b[32m■\x1b[0m shipped"),
+        "{orient:?}"
+    );
+    assert!(
+        orient.contains("pre-commit \x1b[31m✕\x1b[0m missing"),
+        "{orient:?}"
+    );
 
     let doctor = run_in_pty(root, &["doctor", "--check", "config"], None);
     assert!(

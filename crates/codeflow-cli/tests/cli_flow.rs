@@ -328,7 +328,7 @@ fn validate_docs_groups_presentation_warnings_and_counts_them() {
         ] {
             assert!(findings.iter().any(|line| line.contains(message)), "{err}");
         }
-        let summary = format!("validate --docs: {} warning(s)", findings.len());
+        let summary = format!("! Warning  validate --docs: {} warning(s)", findings.len());
         assert_eq!(err.lines().last(), Some(summary.as_str()), "{err}");
     }
     let plain = codeflow(dir.path(), &["validate", epic]);

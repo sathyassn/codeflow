@@ -65,7 +65,7 @@ pub fn run(args: &PrArgs, cwd: &Path) -> i32 {
             if *strict {
                 line.token(&Sign::Failed.token(style));
             } else {
-                line.token(&Sign::NeedsYou.with_word("Warning", style));
+                line.token(&Sign::NeedsYou.with_word("Shadow warning", style));
             }
             line.text(&format!(" {name} | {detail}"));
             println_line!(line);

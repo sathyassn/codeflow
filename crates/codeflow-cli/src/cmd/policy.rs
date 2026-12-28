@@ -151,28 +151,32 @@ fn show(root: &Path) -> i32 {
             println!("{group}");
         }
         let file_value = file.as_ref().and_then(|f| lookup(f, spec.path));
-        let (token, value) = match file_value {
-            Some(v) if errors.iter().any(|e| e.key == spec.path) => (
-                Sign::Failed.with_word("Invalid", out_style),
-                render_value(v),
-            ),
-            Some(v) if spec.is_unsupported() => (
-                Sign::NeedsYou.with_word("Unsupported", out_style),
-                render_value(v),
-            ),
-            Some(v) => (
-                Sign::Approved.with_word("Project", out_style),
-                render_value(v),
-            ),
-            None => (
-                Sign::Inactive.with_word("Default", out_style),
-                lookup(&defaults, spec.path).map_or_else(|| "absent".to_string(), render_value),
-            ),
-        };
         let mut line = Line::new();
-        line.text("  ");
-        line.token_padded(&token, 14);
-        line.text(&format!("  {:<30}  {value}", spec.path));
+        match file_value {
+            Some(v) if errors.iter().any(|e| e.key == spec.path) => {
+                line.text("  ");
+                line.token(&Sign::Failed.with_word("Invalid", out_style));
+                line.text(&format!("  {:<30}  {}", spec.path, render_value(v)));
+            }
+            Some(v) if spec.is_unsupported() => {
+                line.text("  ");
+                line.token(&Sign::NeedsYou.with_word("Unsupported", out_style));
+                line.text(&format!("  {:<30}  {}", spec.path, render_value(v)));
+            }
+            Some(v) => {
+                line.text(&format!(
+                    "  {:>7}  {:<30}  {}",
+                    "project",
+                    spec.path,
+                    render_value(v)
+                ));
+            }
+            None => {
+                let value = lookup(&defaults, spec.path)
+                    .map_or_else(|| "absent".to_string(), render_value);
+                line.text(&format!("  {:>7}  {:<30}  {value}", "default", spec.path));
+            }
+        }
         println_line!(line);
     }
 

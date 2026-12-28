@@ -305,7 +305,7 @@ pub fn render(report: &Report) -> i32 {
     for line in &report.blocks {
         let mut l = Line::new();
         l.text("codeflow ids check: ");
-        l.token(&Sign::Failed.token(err_style));
+        l.token(&Sign::Failed.with_word("Blocked", err_style));
         l.text(&format!(": {line}"));
         eprintln_line!(l);
     }

@@ -405,7 +405,19 @@ impl StepGuard {
                             compared_range()
                         ));
                         emit_progress(&violation.render("ci"));
-                        emit_progress("codeflow ci: FAILED — 1 blocking, 0 warning(s)");
+                        let mut failed_line = codeflow_core::terminal::Line::new();
+                        failed_line.text("codeflow ci: ");
+                        failed_line.token(
+                            &codeflow_core::terminal::Sign::Failed
+                                .token(codeflow_core::terminal::stderr_style()),
+                        );
+                        failed_line.text(": 1 blocking, 0 warning(s)");
+                        {
+                            use std::io::Write as _;
+                            let mut err = std::io::stderr().lock();
+                            let _ = term_writeln_line!(err, failed_line);
+                            let _ = err.flush();
+                        }
                         if let Some(out) = out_path.as_deref() {
                             write_blocking_rules(
                                 out,

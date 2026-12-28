@@ -9,9 +9,10 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use codeflow_core::terminal::{
-    capability_token, contract_state_token, record_token, state_token, states_contract,
-    states_json, style_for, terminal_contract, terminal_json, Basis, Line, Sign, StatesContract,
-    Style, StyledBlock, TerminalContract,
+    capability_token, capability_token_for_count, contract_state_token, record_token,
+    record_token_for_count, state_token, state_token_for_count, states_contract, states_json,
+    style_for, terminal_contract, terminal_json, Basis, Line, Sign, StatesContract, Style,
+    StyledBlock, TerminalContract,
 };
 
 fn repo_root() -> PathBuf {
@@ -206,6 +207,51 @@ fn every_state_sign_always_has_its_word_and_unknown_falls_back() {
             "? Unknown"
         );
     }
+}
+
+#[test]
+fn plain_deduplicates_matching_sign_word_and_zero_count_has_no_colour() {
+    // Agreed reading of AC-3: when the plain sign equals the word ignoring
+    // case (such as `done` / `Done`), print the word once; distinct plain
+    // signs (`ok Passed`, `x Failed`) stay beside their words.
+    assert_eq!(Sign::Done.token(Style::Plain).as_str(), "Done");
+    assert_eq!(record_token("complete", Style::Plain).as_str(), "Done");
+    assert_eq!(
+        Sign::Approved.with_word("Passed", Style::Plain).as_str(),
+        "ok Passed"
+    );
+    assert_eq!(Sign::Failed.token(Style::Plain).as_str(), "x Failed");
+
+    // Capability words stay honest beside their signs.
+    assert_eq!(capability_token("shipped", Style::Plain).as_str(), "done shipped");
+    assert_eq!(
+        capability_token("shipped", Style::Colour).as_str(),
+        "\x1b[32m■\x1b[0m shipped"
+    );
+    assert_eq!(capability_token("building", Style::Plain).as_str(), "~ building");
+    assert_eq!(capability_token("planned", Style::Plain).as_str(), "o planned");
+    assert_eq!(
+        capability_token("deprecated", Style::Plain).as_str(),
+        ". deprecated"
+    );
+
+    // Count of 0 gets no colour in Colour mode.
+    assert_eq!(
+        state_token_for_count("invalid", 0, Style::Colour).as_str(),
+        "✕ Record error"
+    );
+    assert_eq!(
+        state_token_for_count("invalid", 1, Style::Colour).as_str(),
+        "\x1b[31m✕\x1b[0m Record error"
+    );
+    assert_eq!(
+        record_token_for_count("complete", 0, Style::Colour).as_str(),
+        "■ Done"
+    );
+    assert_eq!(
+        capability_token_for_count("shipped", 0, Style::Colour).as_str(),
+        "■ shipped"
+    );
 }
 
 #[test]

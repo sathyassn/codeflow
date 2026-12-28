@@ -188,9 +188,9 @@ impl IntegrateOutcome {
             TestGateSummary::SkippedNoTargets { reason } => {
                 out.line(|line| {
                     line.text("  test gate: ");
-                    line.token(&Sign::NeedsYou.with_word("Warning", style));
+                    line.token(&Sign::NeedsYou.with_word("Skipped", style));
                     line.text(&format!(
-                        " skipped (executed 0; skipped 0; not complete): {}",
+                        " (executed 0; skipped 0; not complete): {}",
                         display_line(reason)
                     ));
                 });

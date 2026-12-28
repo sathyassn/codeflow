@@ -4321,12 +4321,24 @@ print(json.dumps(seen, sort_keys=True))
             eval_kit.ci_findings(output),
         )
         self.assertEqual(2, len(eval_kit.checked_ci(completed(1, CI_RANGE_LINE + output))))
+        output_v44 = (
+            "codeflow ci commit c1e43fa0: BLOCKED \u2014 policy rule git.commit_format (block)\n"
+            "  subject does not match\n"
+            "codeflow ci: warning \u2014 policy rule git.pr_release_impact (warn)\n"
+            "  Breaking: yes requires Impact of at least major\n"
+            "codeflow ci: x Failed: 1 blocking, 1 warning(s)\n"
+        )
+        self.assertEqual(2, len(eval_kit.checked_ci(completed(1, CI_RANGE_LINE + output_v44))))
 
     def test_a_checker_that_did_not_finish_is_never_a_pass(self) -> None:
         clean = CI_RANGE_LINE + "codeflow ci: clean — commit, added-lines check(s) passed\n"
         self.assertEqual([], eval_kit.checked_ci(completed(0, clean)))
+        clean_v44 = CI_RANGE_LINE + "codeflow ci: ok Passed: commit, added-lines check(s) passed\n"
+        self.assertEqual([], eval_kit.checked_ci(completed(0, clean_v44)))
         warned = CI_RANGE_LINE + "codeflow ci: warning — policy rule git.pr_sections (warn)\n  x\ncodeflow ci: 1 warning(s) only — proceeding\n"
         self.assertEqual(1, len(eval_kit.checked_ci(completed(0, warned))))
+        warned_v44 = CI_RANGE_LINE + "codeflow ci: warning \u2014 policy rule git.pr_sections (warn)\n  x\ncodeflow ci: ! Warning: 1 warning(s) only; proceeding (checks run: commit)\n"
+        self.assertEqual(1, len(eval_kit.checked_ci(completed(0, warned_v44))))
         for returncode, output, reason in (
             (2, "codeflow ci: error: .codeflow/policy.json is invalid — nothing was verified\n", "did not finish"),
             (1, "", "did not run its commit checks"),
@@ -4351,6 +4363,10 @@ print(json.dumps(seen, sort_keys=True))
         self.assertEqual([], eval_kit.checked_validate(completed(0, policy + "validate --docs: doc graph clean\n")))
         failed = policy + "validate --docs: error: project-management/tasks/TSK-001.md: bad\nvalidate --docs: 1 workgraph integrity error(s)\n"
         self.assertEqual(["project-management/tasks/TSK-001.md: bad"], eval_kit.checked_validate(completed(1, failed)))
+        policy_v44 = "ok Passed  validate: .codeflow/policy.json clean\n"
+        self.assertEqual([], eval_kit.checked_validate(completed(0, policy_v44 + "ok Passed  validate --docs: doc graph clean\n")))
+        failed_v44 = policy_v44 + "validate --docs: error: project-management/tasks/TSK-001.md: bad\nx Failed  validate --docs: 1 workgraph integrity error(s)\n"
+        self.assertEqual(["project-management/tasks/TSK-001.md: bad"], eval_kit.checked_validate(completed(1, failed_v44)))
         for returncode, output in (
             (1, ""),
             (2, policy),

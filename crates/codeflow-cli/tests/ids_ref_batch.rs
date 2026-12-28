@@ -116,10 +116,10 @@ fn measured_combined(tips: usize) -> usize {
     assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(text.contains("merge rule: 1 record(s) added"), "{text}");
     assert!(
-        text.contains("block: TSK-900: not reserved in the registry"),
+        text.contains("x Blocked: TSK-900: not reserved in the registry"),
         "{text}"
     );
-    assert!(text.contains("FAIL (1 finding(s))"), "{text}");
+    assert!(text.contains("x Failed (1 finding(s))"), "{text}");
     let children = children.len();
     eprintln!(
         "AC-9 CLI combined tips={tips} listing/read children={children} record blob reads={reads:?}"

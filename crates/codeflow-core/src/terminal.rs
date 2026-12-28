@@ -344,10 +344,24 @@ impl Sign {
         Token::from_spec(self.spec(), self.word(), style)
     }
 
+    /// Build a contract token with this sign and its default word, omitting
+    /// ANSI colour when `count == 0` so zero counts never read as a fault.
+    #[must_use]
+    pub fn token_for_count(self, count: usize, style: Style) -> Token {
+        Token::from_spec_coloured(self.spec(), self.word(), style, count != 0)
+    }
+
     /// Build a contract token with this sign and a fixed static word.
     #[must_use]
     pub fn with_word(self, word: &'static str, style: Style) -> Token {
         Token::from_spec(self.spec(), word, style)
+    }
+
+    /// Build a contract token with this sign and a fixed static word, omitting
+    /// ANSI colour when `count == 0` so zero counts never read as a fault.
+    #[must_use]
+    pub fn with_word_for_count(self, word: &'static str, count: usize, style: Style) -> Token {
+        Token::from_spec_coloured(self.spec(), word, style, count != 0)
     }
 }
 
@@ -409,18 +423,35 @@ pub struct Token {
 
 impl Token {
     fn from_spec(spec: &SignSpec, word: &'static str, style: Style) -> Self {
+        Self::from_spec_coloured(spec, word, style, true)
+    }
+
+    fn from_spec_coloured(
+        spec: &SignSpec,
+        word: &'static str,
+        style: Style,
+        coloured: bool,
+    ) -> Self {
         let (rendered, visible_chars) = match style {
             Style::Colour => {
                 let visible = spec.sign.chars().count() + 1 + word.chars().count();
-                let rendered = match terminal_contract().ansi16.get(&spec.colour).copied() {
-                    Some(code) => format!("\x1b[{code}m{}\x1b[0m {word}", spec.sign),
-                    None => format!("{} {word}", spec.sign),
+                let rendered = if coloured {
+                    match terminal_contract().ansi16.get(&spec.colour).copied() {
+                        Some(code) => format!("\x1b[{code}m{}\x1b[0m {word}", spec.sign),
+                        None => format!("{} {word}", spec.sign),
+                    }
+                } else {
+                    format!("{} {word}", spec.sign)
                 };
                 (rendered, visible)
             }
             Style::Plain => {
-                let visible = spec.plain.chars().count() + 1 + word.chars().count();
-                (format!("{} {word}", spec.plain), visible)
+                if spec.plain.eq_ignore_ascii_case(word) {
+                    (word.to_string(), word.chars().count())
+                } else {
+                    let visible = spec.plain.chars().count() + 1 + word.chars().count();
+                    (format!("{} {word}", spec.plain), visible)
+                }
             }
         };
         Self {
@@ -456,24 +487,37 @@ pub fn contract_state_token(state_key: &str, style: Style) -> Token {
 }
 
 /// Look up a capability status (`planned`, `building`, `shipped`,
-/// `deprecated`) through `states.json` `fleet.capability`. Unknown values
-/// render as `? Unknown`.
+/// `deprecated`), keeping the capability word beside its fitting cf-ui sign.
+/// Unknown values render as `? Unknown`.
 #[must_use]
 pub fn capability_token(status: &str, style: Style) -> Token {
-    let key = states_contract()
-        .fleet
-        .capability
-        .get(status)
-        .map_or("unknown", String::as_str);
-    contract_state_token(key, style)
+    capability_token_for_count(status, 1, style)
+}
+
+/// Count-aware variant of [`capability_token`]: omits colour when `count == 0`.
+#[must_use]
+pub fn capability_token_for_count(status: &str, count: usize, style: Style) -> Token {
+    match status {
+        "shipped" => Sign::Done.with_word_for_count("shipped", count, style),
+        "building" => Sign::InProgress.with_word_for_count("building", count, style),
+        "planned" => Sign::Planned.with_word_for_count("planned", count, style),
+        "deprecated" => Sign::Inactive.with_word_for_count("deprecated", count, style),
+        _ => Sign::Unknown.token_for_count(count, style),
+    }
 }
 
 /// Look up a state key (from [`crate::state_words`] or `states.json`) and
 /// render its sign beside its word. Unknown keys render as `? Unknown`.
 #[must_use]
 pub fn state_token(key: &str, style: Style) -> Token {
+    state_token_for_count(key, 1, style)
+}
+
+/// Count-aware variant of [`state_token`]: omits colour when `count == 0`.
+#[must_use]
+pub fn state_token_for_count(key: &str, count: usize, style: Style) -> Token {
     let (sign, word) = crate::state_words::sign_and_label(key);
-    Token::from_spec(sign.spec(), word, style)
+    sign.with_word_for_count(word, count, style)
 }
 
 /// Look up a record frontmatter `status` (`todo`, `planning`, `in_progress`,
@@ -482,8 +526,14 @@ pub fn state_token(key: &str, style: Style) -> Token {
 /// beside its word. Unknown values render as `? Unknown`.
 #[must_use]
 pub fn record_token(status: &str, style: Style) -> Token {
+    record_token_for_count(status, 1, style)
+}
+
+/// Count-aware variant of [`record_token`]: omits colour when `count == 0`.
+#[must_use]
+pub fn record_token_for_count(status: &str, count: usize, style: Style) -> Token {
     let (sign, word) = crate::state_words::record_sign_and_label(status);
-    Token::from_spec(sign.spec(), word, style)
+    sign.with_word_for_count(word, count, style)
 }
 
 /// One terminal line assembled safely under TSK-388: every untrusted text
@@ -670,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_tokens_never_emit_escape_bytes() {
+    fn plain_tokens_never_emit_escape_bytes_and_deduplicate_matching_words() {
         for sign in Sign::ALL {
             let tok = sign.token(Style::Plain);
             assert!(
@@ -679,14 +729,51 @@ mod tests {
                 sign.key(),
                 tok.as_str()
             );
-            assert_eq!(tok.as_str(), format!("{} {}", sign.plain(), sign.word()));
+            let expected = if sign.plain().eq_ignore_ascii_case(sign.word()) {
+                sign.word().to_string()
+            } else {
+                format!("{} {}", sign.plain(), sign.word())
+            };
+            assert_eq!(tok.as_str(), expected);
+            assert_eq!(tok.visible_chars(), expected.chars().count());
         }
+        assert_eq!(Sign::Done.token(Style::Plain).as_str(), "Done");
+        assert_eq!(Sign::Done.with_word("done", Style::Plain).as_str(), "done");
+        assert_eq!(
+            Sign::Approved.with_word("Passed", Style::Plain).as_str(),
+            "ok Passed"
+        );
+        assert_eq!(Sign::Failed.token(Style::Plain).as_str(), "x Failed");
         for basis in Basis::ALL {
             let tok = basis.token(Style::Plain);
             assert!(!tok.as_str().contains('\x1b'));
             let spec = basis.spec();
             assert_eq!(tok.as_str(), format!("{} {}", spec.plain, spec.word));
         }
+    }
+
+    #[test]
+    fn zero_count_tokens_omit_colour_even_in_colour_mode() {
+        let zero_err = state_token_for_count("invalid", 0, Style::Colour);
+        assert_eq!(zero_err.as_str(), "✕ Record error");
+        assert!(!zero_err.as_str().contains('\x1b'));
+
+        let nonzero_err = state_token_for_count("invalid", 2, Style::Colour);
+        assert_eq!(nonzero_err.as_str(), "\x1b[31m✕\x1b[0m Record error");
+
+        let zero_done = record_token_for_count("complete", 0, Style::Colour);
+        assert_eq!(zero_done.as_str(), "■ Done");
+        assert!(!zero_done.as_str().contains('\x1b'));
+
+        let nonzero_done = record_token_for_count("complete", 2, Style::Colour);
+        assert_eq!(nonzero_done.as_str(), "\x1b[32m■\x1b[0m Done");
+
+        let zero_cap = capability_token_for_count("shipped", 0, Style::Colour);
+        assert_eq!(zero_cap.as_str(), "■ shipped");
+        assert!(!zero_cap.as_str().contains('\x1b'));
+
+        let nonzero_cap = capability_token_for_count("shipped", 3, Style::Colour);
+        assert_eq!(nonzero_cap.as_str(), "\x1b[32m■\x1b[0m shipped");
     }
 
     #[test]

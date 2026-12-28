@@ -145,7 +145,7 @@ fn shadow_warns_and_strict_fails_for_the_same_findings() {
         "diff-size",
     ] {
         assert!(
-            shadow.contains(&format!("! Warning {check} |")),
+            shadow.contains(&format!("! Shadow warning {check} |")),
             "{shadow}"
         );
         assert!(strict.contains(&format!("x Failed {check} |")), "{strict}");
@@ -165,10 +165,10 @@ fn reports_file_count_and_missing_inputs() {
     let shadow = run(dir.path(), &["--base", "main"], 0);
     assert!(shadow.contains("ok Passed review-notes |"), "{shadow}");
     assert!(
-        shadow.contains("! Warning outcomes-and-failure-boundaries |"),
+        shadow.contains("! Shadow warning outcomes-and-failure-boundaries |"),
         "{shadow}"
     );
-    assert!(shadow.contains("! Warning diff-size |"), "{shadow}");
+    assert!(shadow.contains("! Shadow warning diff-size |"), "{shadow}");
     assert!(
         shadow.contains("16 changed file(s), 16 added or removed line(s)"),
         "{shadow}"

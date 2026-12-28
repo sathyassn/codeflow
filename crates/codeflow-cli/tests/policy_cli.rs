@@ -122,12 +122,12 @@ fn policy_show_reports_project_values_and_defaults() {
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("ok Project      git.commit_format               warn"),
+        stdout.contains("project  git.commit_format               warn"),
         "{stdout}"
     );
     // A key the file does not set stays at (and is labeled) the default.
     assert!(
-        stdout.contains(". Default       git.push_to_protected           block"),
+        stdout.contains("default  git.push_to_protected           block"),
         "{stdout}"
     );
 }
@@ -142,7 +142,7 @@ fn policy_show_flags_invalid_values_and_exits_one() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("x Invalid       git.commit_ticket_required"),
+        stdout.contains("x Invalid  git.commit_ticket_required"),
         "{stdout}"
     );
     // The consequence is stated loudly: enforcement refuses the whole file
