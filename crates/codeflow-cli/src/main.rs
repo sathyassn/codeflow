@@ -275,7 +275,7 @@ enum Command {
     Estimate(cmd::estimate::EstimateArgs),
     /// Review this session on the utility presentation surface (catalog JSON, Comment).
     Present(cmd::present::PresentArgs),
-    /// Read-only reports: `ceremony`, the process cost over merged pull requests.
+    /// Read-only reports: `ceremony` (process cost) and `checks` (refusals and test run cost).
     Report(cmd::report::ReportArgs),
     /// Export this repository's board/v1 document with every state calculated, and check one.
     Board(cmd::board::BoardArgs),

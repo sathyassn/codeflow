@@ -231,7 +231,12 @@ Use these four sections in order. Mark an empty section as `None`.
 ### Blocking
 
 List blockers and majors in consequence order when point 2 or 3 of the guide
-holds them, with confidence separate from severity; the others go to Follow-up. For each, state its `axis: standards` or `axis: spec` (or both),
+holds them, with confidence separate from severity; the others go to Follow-up.
+A passing test is the proof and needs no paper beside it. A fault of form alone
+(spelling, wording, order, layout or a count in a text, where nothing that a
+user, a program or a contract relies on changes) is a remark in Follow-up and
+never stops a merge; every other check before a merge stays. For each, state
+its `axis: standards` or `axis: spec` (or both),
 trigger, consequence, priority rationale, smallest evidenced remedy, and
 verification criterion. Include the security checklist's finding metadata
 when it applies. Effort never lowers severity.

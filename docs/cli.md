@@ -91,8 +91,8 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
 | | `--portal-only` | Refresh only the adopted documentation portal. |
 | | `--lighter-rules` | Only let the rules of form warn: every one .codeflow/policy.json sets to `block` moves to `warn`, with one line for each. These are the commit title length, the commit body, the branch name, the sections and Summary of a pull request, one task for each pull request and the planning order. It leaves the commit body at `block` when a commit without a footer the project requires would otherwise only warn, and says why. Nothing else changes, and a second run finds nothing to move. It counts for a pull request once the policy file is on its target branch, and for the hooks once it is on the default branch. |
-| | `--plan` | List which files an update would add, change, delete or keep. The plan runs offline in a read-only session. It exits 0 when it can produce a plan, including when files conflict. It exits 1 when it cannot produce a plan. |
-| | `--to <VERSION>` | Plan an update to the version carried by the running binary. For a different version, the command names the binary to use and exits 1. |
+| | `--plan` | Only print which files an update would add, change, delete or keep because the project changed them, one line for each and the counts last. Nothing is written or downloaded, so it runs in a read-only session. Exits 0 also when there is something to change or a file conflicts, and 1 when no plan can be made. |
+| | `--to <VERSION>` | The version the plan is for. A binary carries only the files of its own version, so for any other the command prints no plan, names the binary to use and exits 1. |
 | | `--json` | Print the plan as one JSON document. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
@@ -112,6 +112,9 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `<ID>` | Spec id. |
 | | `<STATUS>` | The new status. One of `approved`, `superseded`. |
 | | `--by <SPC-NNN>` | The new revision that supersedes this spec. |
+| `codeflow task close` | | Complete tasks whose recorded acceptance passes the completion rules |
+| | `--base <REF>` | The receiving target's tip a task completion binds against, such as `origin/main`. In a clone with remotes, `task status` grants landing, stacking and waiver authority only with `--base` and `--into`, because any process in the clone can change the git settings that would otherwise decide it; hosted CI pins its own base and is the authority. |
+| | `--into <BRANCH>` | The receiving target's branch name, such as `main`; given with `--base`. |
 | `codeflow task redact <ID>` | | Redact acceptance and criteria text without changing results or review provenance |
 | | `<ID>` | Task id. |
 | | `--replacement <REPLACEMENT>` | Entire replacement record, in a file outside the repository. Required. |
@@ -294,6 +297,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow status` | | Generated status view: branch, worktrees, in-flight work, capabilities |
 | | `--capabilities` | Show the full capability table (default: counts by status). |
 | | `--delivery` | Show the capability-delivery rollup: each capability's epics with their open/total task counts and next actionable tasks. |
+| | `--closures` | Show merge evidence and any remaining reasons open tasks cannot close. |
 | `codeflow recall <QUERY>` | | Search project memory: ledger, session summaries, ADRs, epics, capabilities |
 | | `--all` | Search every repo in the user registry, not just the current one. |
 | | `--rebuild` | Drop the index for the searched repos and re-sync (the index is a rebuildable cache). |
@@ -303,6 +307,10 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--prs <FIRST..LAST>` | Pull request numbers, first and last included: `568..644`. |
 | | `--since <DATE>` | Pull requests merged on this UTC date or later (`YYYY-MM-DD`). |
 | | `--until <DATE>` | With `--since`: merged on this UTC date or earlier. |
+| `codeflow report checks` | | Which checks stopped work, how often, and what recorded test runs cost over a window (default: last 14 days). Read-only; never exits non-zero because of what it finds |
+| | `--since <DATE>` | Stops and test runs on this UTC date or later (`YYYY-MM-DD`). Default: last 14 days. |
+| | `--until <DATE>` | With `--since`: on this UTC date or earlier (`YYYY-MM-DD`). |
+| | `--json` | Print the report as versioned JSON (`checks/v1`). |
 | `codeflow board export` | | Write the board/v1 document of this repository: goal, epics and tasks, with every state calculated from Git, test runs and review records |
 | | `--offline` | Read nothing from the host: no network and no `gh`. The same repository gives the same bytes. |
 | | `--as-of <TIME>` | The time staleness is judged against, UTC as YYYY-MM-DDTHH:MM:SSZ. Default offline: the committer time of the commit read. |
@@ -442,7 +450,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--revision <N>` |  |
 | | `--form <BLOCK_ID>` | A form or v2 decision block id. |
 | | `--status <STATUS>` | One of `pending`, `delivered`, `acknowledged`. |
-| | `--kind <KIND>` | One of `review`, `answer`, `amendment`, `reopen`, `tombstone`. |
+| | `--kind <KIND>` | One of `review`, `answer`, `amendment`, `reopen`, `tombstone`, `session_reopened`. |
 | `codeflow present ack <SESSION_ID> <EVENT_ID>` | | Acknowledge a delivered event; acknowledging again changes nothing |
 | `codeflow present resolve <SESSION_ID> <EVENT_ID>` | | Mark one delivered feedback event addressed or dismissed |
 | | `--event-version <EVENT_VERSION>` | Current event version printed by the review surface/history. Required. |
@@ -867,6 +875,20 @@ cannot authenticate a reviewer, confirm Git history or grant approval.
 
 ### Remember notes
 
+- `codeflow report checks` reads the same refusals ledger as `codeflow report
+  ceremony` (default: last 14 days, or `--since` and optional `--until`) and
+  aggregates existing local gate test run records (`target/codeflow-gate` and
+  `~/.codeflow/gate-runs`), deduplicated by `run_id`. For each rule, ordered
+  most frequent first, it reports stop counts, whether stops came from a hook
+  or a guard, and repeats of the same rule within ten minutes. Harm prevented,
+  last real find and whether a stop was right are always shown as `not known`.
+  `--json` emits the versioned `checks/v1` document, where every unjudged or
+  never-recorded value (including stop counts when recording never began, and
+  test run counts and time when no record exists) is `"not known"` in the field
+  itself and only `window.until` may be `null`. The command is read-only,
+  uses no network, never prints command text, paths or messages from the log,
+  reports empty logs, recording that began inside the window and broken lines
+  in words, and exits 0 regardless of what it finds.
 - `codeflow status` also prints a read-only cleanup inventory of linked
   worktrees and unattached local branches. It is local git evidence and never
   stands in for a check that the owner is done (ADR-0044).

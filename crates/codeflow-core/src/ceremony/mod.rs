@@ -14,6 +14,7 @@
 //! prints `unknown` and never estimates. The other two measures are local
 //! and always print.
 
+pub mod checks;
 mod history;
 pub(crate) mod host;
 
@@ -96,7 +97,7 @@ impl Window {
     }
 }
 
-fn check_date(text: &str) -> Result<(), String> {
+pub(crate) fn check_date(text: &str) -> Result<(), String> {
     let bytes = text.as_bytes();
     let shaped = bytes.len() == 10
         && bytes[4] == b'-'
@@ -232,8 +233,7 @@ fn refusals(repo_root: &Path, window: &Window, prs: &[MergedPr]) -> Refusals {
     }
     let mut by_plane = BTreeMap::new();
     for recorded in &log.refusals {
-        let at = recorded.timestamp.as_str();
-        if at >= start.as_str() && end.as_deref().is_none_or(|end| at <= end) {
+        if refusal::in_window(&recorded.timestamp, &start, end.as_deref()) {
             *by_plane.entry(recorded.plane.clone()).or_insert(0) += 1;
         }
     }
