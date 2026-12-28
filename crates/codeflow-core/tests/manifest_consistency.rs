@@ -984,7 +984,10 @@ fn ui_manifest_entries_match_ui_manifest_json_and_licences() {
             "cf-ui entry {} must disable 3-way merge",
             entry.src
         );
-        if entry.src.ends_with(".woff2") {
+        if std::path::Path::new(&entry.src)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("woff2"))
+        {
             assert!(entry.binary, "font {} must be marked binary", entry.src);
         }
         assert!(

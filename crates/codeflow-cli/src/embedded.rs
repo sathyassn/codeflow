@@ -13,7 +13,9 @@ struct Raw;
 
 /// The shared `cf-ui` module embedded straight from `ui/` (no hand-kept copy).
 /// Only consumer files are embedded; tests, reference pages, scripts, lock
-/// files and `ui/skill/` (the unshipped skill source) are excluded.
+/// files and `ui/skill/` (the unshipped skill source) are excluded. Debug
+/// builds read `ui/` from disk, so only release builds and tests use it.
+#[cfg(any(not(debug_assertions), test))]
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../ui/"]
 #[exclude = "node_modules/**"]

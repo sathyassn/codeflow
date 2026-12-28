@@ -374,7 +374,10 @@ fn assert_installed_skill_paths_exist(installed_skill: &Path, installed_look: &P
             if let Some(cell) = line.split('|').nth(2) {
                 let name = cell.trim().trim_matches('`');
                 if name.chars().any(|c| c.is_ascii_alphanumeric()) && name != "Template" {
-                    let filename = if name.ends_with(".txt") || name.ends_with(".html") {
+                    let extension = Path::new(name).extension();
+                    let filename = if extension.is_some_and(|ext| {
+                        ext.eq_ignore_ascii_case("txt") || ext.eq_ignore_ascii_case("html")
+                    }) {
                         name.to_string()
                     } else {
                         format!("{name}.html")
@@ -420,7 +423,9 @@ fn assert_installed_skill_paths_exist(installed_skill: &Path, installed_look: &P
                         "installed {} names missing references/{ref_name}",
                         file.display()
                     );
-                } else if span.ends_with(".md")
+                } else if Path::new(span)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
                     && !span.contains('/')
                     && span != "SKILL.md"
                     && !span.contains(' ')

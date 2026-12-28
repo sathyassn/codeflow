@@ -133,7 +133,7 @@ merge = false
 "#;
 
 struct FixtureTree {
-    _dir: tempfile::TempDir,
+    _temp: tempfile::TempDir,
     assets_dir: PathBuf,
     ui_dir: PathBuf,
 }
@@ -186,7 +186,7 @@ impl FixtureTree {
         );
 
         Self {
-            _dir: dir,
+            _temp: dir,
             assets_dir,
             ui_dir,
         }
@@ -933,10 +933,23 @@ fn font_survives_install_update_local_change_and_conflict_byte_for_byte() {
         font_local
     );
 
-    // (d) Conflict (local binary edit + new upstream binary v3):
-    // 3-way merge must NEVER touch the binary file; local file stays byte for byte,
-    // and `.new` holds the exact new shipped binary bytes.
-    tree.write_ui("look/fonts/geist-latin-wght-normal.woff2", &font_v3);
+    font_conflict_keeps_the_local_bytes(&tree, &project, &font_local, &font_v3);
+}
+
+/// Step (d) of the font test: a local binary edit and a new upstream binary.
+/// 3-way merge must NEVER touch the binary file; local file stays byte for
+/// byte, `.new` holds the exact new shipped bytes, and resolving keeps local.
+fn font_conflict_keeps_the_local_bytes(
+    tree: &FixtureTree,
+    project: &tempfile::TempDir,
+    font_local: &[u8],
+    font_v3: &[u8],
+) {
+    let font_baseline = project
+        .path()
+        .join(".codeflow/.baseline")
+        .join(FIXTURE_FONT_DEST);
+    tree.write_ui("look/fonts/geist-latin-wght-normal.woff2", font_v3);
     let conflict_plan =
         plan::plan(&tree.source(), project.path(), "4.4.2").expect("plan handles binary conflict");
     assert!(
@@ -995,7 +1008,7 @@ fn font_survives_install_update_local_change_and_conflict_byte_for_byte() {
     let installed_after = InstalledManifest::load_or_default(project.path(), "4.4.2").unwrap();
     assert_eq!(
         installed_after.files[FIXTURE_FONT_DEST].sha256,
-        sha256_hex(&font_v3)
+        sha256_hex(font_v3)
     );
 
     // `--force` replaces local binary with shipped v3 byte for byte.
