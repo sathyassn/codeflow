@@ -362,10 +362,25 @@ fn prints_exit_status_only(line: &str) -> bool {
     {
         return false;
     }
-    crate::hooks::git_guard::expand_commands(line)
-        .iter()
+    // The shell lexer must read at least one expansion that is exactly the
+    // status, and every spelling of `$?` on the line must be one: a `$?`
+    // in quotes, after a backslash or in a here-document is text, and the
+    // line is then judged as before (repair round of 28 December 2026).
+    let lexed = super::shell_lex::lex(line);
+    if lexed.opaque || lexed.current_shell {
+        return false;
+    }
+    let real: usize = lexed.commands.iter().flatten().map(|t| t.statuses).sum();
+    let spelled = line.matches("$?").count() + line.matches("${?}").count();
+    if real == 0 || real != spelled {
+        return false;
+    }
+    let segments: Vec<String> = crate::hooks::git_guard::expand_commands(line)
+        .into_iter()
         .filter(|segment| segment.contains("$?") || segment.contains("${?}"))
-        .all(|segment| {
+        .collect();
+    !segments.is_empty()
+        && segments.iter().all(|segment| {
             let words = crate::hooks::git_guard::command_argv(segment);
             words
                 .first()
@@ -1996,6 +2011,35 @@ impl ProtectedNames {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Case 13, repair round: the exit-status exception holds only when the
+    /// shell lexer reads at least one expansion that is exactly `$?` and
+    /// every spelling of `$?` on the line is one. A `$?` in single quotes,
+    /// after a backslash, in an escaped double-quoted form or in a
+    /// here-document is text, so the parser gives no such expansion.
+    #[test]
+    fn the_exit_status_exception_needs_a_real_status() {
+        for line in [
+            "echo exit=$?",
+            "echo \"exit=$?\"",
+            "echo \"exit=${?}\"",
+            "make; echo exit=$?",
+            "printf 'exit=%s\\n' $?",
+        ] {
+            assert!(prints_exit_status_only(line), "should pass: {line}");
+        }
+        for line in [
+            "echo '$?'",
+            "echo \\$?",
+            "echo \"\\$?\"",
+            "echo '${?}'",
+            "echo '$?' $?",
+            "cat <<EOF\n$?\nEOF",
+            "true",
+        ] {
+            assert!(!prints_exit_status_only(line), "should refuse: {line}");
+        }
+    }
 
     /// TSK-302 review round 3 (Codex R3-3): the directories `-execdir`
     /// can run in, compared with native `find START EXPR -print`. Every

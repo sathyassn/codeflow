@@ -2714,10 +2714,7 @@ fn message_text_values(name: &str, rest: &[String]) -> Vec<bool> {
         ("gh", ["pr", "create", ..]) => (&[GH_TEXT_OPTIONS, GH_PR_CREATE_OPTIONS], 0),
         ("gh", ["issue", "create", ..]) => (&[GH_TEXT_OPTIONS, GH_ISSUE_CREATE_OPTIONS], 0),
         ("gh", ["pr" | "issue", "comment", ..]) => (&[GH_TEXT_OPTIONS, GH_COMMENT_OPTIONS], 1),
-        ("gh", ["pr", "edit", ..]) => (
-            &[GH_TEXT_OPTIONS, GH_EDIT_OPTIONS, GH_PR_EDIT_OPTIONS],
-            1,
-        ),
+        ("gh", ["pr", "edit", ..]) => (&[GH_TEXT_OPTIONS, GH_EDIT_OPTIONS, GH_PR_EDIT_OPTIONS], 1),
         ("gh", ["issue", "edit", ..]) => (&[GH_TEXT_OPTIONS, GH_EDIT_OPTIONS], 1),
         ("gh", ["pr", "review", ..]) => (&[GH_TEXT_OPTIONS, GH_REVIEW_OPTIONS], 1),
         _ => return none(),
@@ -2836,8 +2833,10 @@ const GH_ISSUE_CREATE_OPTIONS: MessageOptions = &[
     ("-T", true, false),
 ];
 
-const GH_COMMENT_OPTIONS: MessageOptions =
-    &[("--edit-last", false, false), ("--create-if-none", false, false)];
+const GH_COMMENT_OPTIONS: MessageOptions = &[
+    ("--edit-last", false, false),
+    ("--create-if-none", false, false),
+];
 
 const GH_EDIT_OPTIONS: MessageOptions = &[
     ("--add-label", true, false),
