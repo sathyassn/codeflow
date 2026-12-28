@@ -726,6 +726,14 @@ fn init_adopts_genuinely_preexisting_identical_file_as_unchanged() {
         file.notes.iter().any(|n| n.contains("adopted as managed")),
         "adoption is reported, never silent"
     );
+    // Init did not write it, so no later update may delete it.
+    let installed =
+        codeflow_core::scaffold::state::InstalledManifest::load_or_default(&root, "2.0.0").unwrap();
+    assert!(installed.is_preexisting(".claude/workflows/develop.md"));
+    assert!(installed
+        .files
+        .keys()
+        .any(|dest| dest != ".claude/workflows/develop.md" && !installed.is_preexisting(dest)));
 }
 
 #[test]

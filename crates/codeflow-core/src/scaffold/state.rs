@@ -606,6 +606,13 @@ pub struct InstalledManifest {
     pub scaffold_version: String,
     /// dest path (project-root relative) → record.
     pub files: std::collections::BTreeMap<String, InstalledFile>,
+    /// Recorded paths whose file was already there, with the shipped bytes,
+    /// when codeflow first recorded it: codeflow did not write them, so it
+    /// never deletes them. A path not listed (every record written before
+    /// 4.4.0 among them) counts as a file codeflow wrote. The key is left
+    /// out while empty, and a binary that does not know it ignores it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub preexisting: std::collections::BTreeSet<String>,
 }
 
 impl InstalledManifest {
@@ -615,7 +622,21 @@ impl InstalledManifest {
             schema_version: 1,
             scaffold_version: scaffold_version.to_string(),
             files: std::collections::BTreeMap::new(),
+            preexisting: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Whether codeflow found the file at `dest` already there when it first
+    /// recorded it.
+    #[must_use]
+    pub fn is_preexisting(&self, dest: &str) -> bool {
+        self.preexisting.contains(dest)
+    }
+
+    /// Drops the record of `dest`, and its mark as found.
+    pub fn forget(&mut self, dest: &str) {
+        self.files.remove(dest);
+        self.preexisting.remove(dest);
     }
 
     #[must_use]

@@ -941,10 +941,12 @@ fn update_leaves_every_block_and_names_the_command_that_moves_them() {
         for key in SHIPPED_RULES_OF_FORM {
             assert!(all.contains(&format!("git.{key}")), "{run}, {key}: {all}");
         }
-        for key in ["commit_length", "pr_summary", "pr_one_task"] {
+        for key in ["commit_length", "pr_summary"] {
             let line = format!("\"{key}\": \"block\"");
             assert!(all.contains(&line), "{run}, {key}: {all}");
         }
+        // Since 4.4.0 `block` on it only warns, so no standing note offers it.
+        assert!(!all.contains("pr_one_task"), "{run}: {all}");
         assert!(!all.contains("moved git."), "{run}: {all}");
     }
 }
