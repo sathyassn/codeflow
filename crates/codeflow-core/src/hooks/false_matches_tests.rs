@@ -255,3 +255,59 @@ fn message_text_options_are_text() {
     );
     report(&wrong);
 }
+
+/// Fills `dir` with more entries than the shell reader's bounded
+/// expansion lists, in nested folders.
+fn many_entries(dir: &Path) {
+    for folder in 0..42 {
+        let folder = dir.join(format!("part{folder}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for file in 0..100 {
+            std::fs::write(folder.join(format!("case{file}.test.mts")), "").unwrap();
+        }
+    }
+}
+
+/// Case 7: a quoted test pattern below a literal folder of the worktree
+/// (`<root>/src/**/*.test.{mts,mjs,ts}`) matches only below that folder.
+/// Where that folder holds no startup file and no link that leaves it,
+/// the startup rule need not expand it. A pattern that can leave the folder
+/// (`..`, a link, an open first part), a folder that holds a startup file,
+/// and a pattern whose last part names one are still refused.
+#[test]
+fn a_test_pattern_below_a_contained_folder_passes() {
+    let r = repo();
+    many_entries(&r.root.join("src"));
+    many_entries(&r.root.join("battery"));
+    many_entries(&r.root.join("lib"));
+    many_entries(&r.root.join("conf"));
+    std::fs::write(r.root.join("conf/part3/.bashrc"), "").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join(".bashrc"), "").unwrap();
+    std::os::unix::fs::symlink(outside.path(), r.root.join("lib/part5/out")).unwrap();
+    let root = r.root.display();
+    let mut wrong = Vec::new();
+    let reported = format!(
+        "node --test --test-concurrency=4 --test-timeout=120000 --test-reporter=spec \
+         --test-reporter-destination={root}/.dev/lanes/x/all-tests.txt \
+         \"{root}/battery/**/*.test.{{mts,mjs,ts}}\" \"{root}/src/**/*.test.{{mts,mjs,ts}}\""
+    );
+    let single = format!("node --test \"{root}/src/**/*.test.mts\"");
+    expect_pass(&r.root, &[reported.as_str(), single.as_str()], &mut wrong);
+    let refused = [
+        // `..` leaves the folder.
+        format!("node --test \"{root}/src/../**/*.test.mts\""),
+        format!("node --test \"{root}/src/**/../../*.test.mts\""),
+        // A link below the folder leaves it.
+        format!("node --test \"{root}/lib/**/*.test.mts\""),
+        // An open first part stands for the whole worktree.
+        format!("node --test \"{root}/*/**/*.test.mts\""),
+        // A startup file lies below the folder.
+        format!("node --test \"{root}/conf/**/*.test.mts\""),
+        // The last part names a startup file.
+        format!("node --test \"{root}/src/**/.zshrc\""),
+    ];
+    let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+    expect_refused(&r.root, "security.shell_startup", &refused, &mut wrong);
+    report(&wrong);
+}
