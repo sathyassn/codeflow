@@ -315,6 +315,15 @@ Search patterns remain text: `rg 'id_rsa' README.md` and
 `grep -n id_rsa docs/x.md` pass. The existing search-option grammar identifies
 pattern text and file values; an unknown option earns no text exemption.
 
+In Python, Node and Ruby code, a dotted name outside every string and
+comment is a field access, not a file name: `print(theme.key)` passes.
+The same name in a string (`'server.key'`), as the first argument of a call
+that opens, reads, loads or runs something (`open(server.key)`), or in shell
+code (`sh -c 'cat server.key'`) is still judged as a file name. The reader
+tracks quotes and comments by each language's plain syntax; a construct it
+does not model, such as a regular expression literal holding a quote, can
+make it place a word wrongly.
+
 Hard-secret names are protected wherever they occur, including inside the
 workspace. The `**/` rule includes zero directories, so `id_rsa`,
 `./id_rsa`, nested and absolute spellings receive the same refusal. The
@@ -829,6 +838,19 @@ equal.
 A program outside this list that moves the command it runs to another
 directory, or hands it paths it finds, is outside the text guard's
 promise; the qualified shell parser (TSK-1073, 4.0.0) owns that residual.
+
+An argument of a program outside this list that holds a blank or a shell
+operator is read as a command line the program may run. Two kinds of
+argument are text and are not read that way:
+
+- the value of a text option of a message program: `--body`, `--subject`,
+  `--question` and `--note` of `orca orchestration send`, `ask`, `reply`
+  and `task-update`, and `--body`, `-b`, `--title` and `-t` of
+  `gh pr` or `gh issue` `create`, `comment`, `edit` and `review`;
+- the script text of `sed`, when both the GNU and the BSD grammar read the
+  script. The commands the script runs (GNU `e` and the `e` flag of `s`)
+  are read in its place. A script either grammar cannot read is still read
+  whole.
 
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
@@ -1648,6 +1670,12 @@ closed forms:
 - `git [-C <path>] push [-u] [-q] origin <src>:refs/heads/<name>`, or the
   short forms that push the current branch to its own name.
 
+Either form's output may go through text filters: an optional `2>&1`,
+then `| grep`, `| egrep`, `| fgrep`, `| head`, `| tail` or `| wc` stages
+whose words are plain or quoted text, as in
+`git push origin <name> 2>&1 | grep -v x | tail -15`. Any other program, a
+redirection to a file, a second command or an expansion keeps the finding.
+
 The repository must have one remote, `origin`, with one URL that no rewrite
 changes, no push, mirror or submodule setting that widens the call, and no
 `.gitmodules`. The URL must use a transport whose programs the guard
@@ -1675,7 +1703,10 @@ HTTPS URL), every helper the call may start must be the GitHub CLI helper.
 Any read that fails keeps the finding. git-guard still refuses a push to a
 protected branch on its own rule. Other calls that contact a remote, such as
 `git remote update`, `git remote prune`, `git remote show` and
-`git maintenance`, start the helper too and keep the finding. The identity
+`git maintenance`, start the helper too and keep the finding, as does
+`git archive --remote`. A `git archive` without `--remote` (or a prefix of
+it Git accepts) contacts no remote, so the guards read no helper for it;
+its `tar.<format>.command` filters are still read. The identity
 the helper serves is the operator's setup; see
 [Mode A setup (operator)](#mode-a-setup-operator).
 
