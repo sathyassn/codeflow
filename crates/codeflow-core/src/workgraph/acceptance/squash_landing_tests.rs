@@ -1,5 +1,5 @@
 //! A squashed landing carries a review only when it carries exactly the
-//! reviewed change (TSK-XXXX, squash part).
+//! reviewed change (TSK-1859, squash part).
 
 use std::cell::Cell;
 use std::fs;
@@ -196,7 +196,7 @@ fn a_commit_that_names_no_request_is_no_landing() {
 }
 
 // ---------------------------------------------------------------------------
-// Planning records changed after the review (TSK-XXXX, third case).
+// Planning records changed after the review (TSK-1859, third case).
 
 #[test]
 fn only_other_records_changed_after_the_review_passes() {

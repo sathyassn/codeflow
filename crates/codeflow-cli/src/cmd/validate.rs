@@ -70,7 +70,7 @@ pub fn run(args: &ValidateArgs) -> i32 {
     }
 
     if args.path.is_none() && args.portal.is_none() {
-        // Notes only: a wrong state never fails validate (TSK-XXXX).
+        // Notes only: a wrong state never fails validate (TSK-1859).
         super::work_settle::validate_step(&root);
     }
 

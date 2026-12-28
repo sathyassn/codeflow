@@ -1,4 +1,4 @@
-//! A task's record follows its work (TSK-XXXX).
+//! A task's record follows its work (TSK-1859).
 //!
 //! `CodeFlow` closes a task by itself only when its record says it is
 //! finished (one filled acceptance block and no open line), the reviewed

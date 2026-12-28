@@ -1,4 +1,4 @@
-//! `codeflow work settle` (TSK-XXXX): the state each record's work calls
+//! `codeflow work settle` (TSK-1859): the state each record's work calls
 //! for, written with `--write`; the `codeflow validate` note; and the
 //! lines the landing hooks print. All read only local git state, none of
 //! them ever refuses, and only `work settle --write` writes.
@@ -196,7 +196,7 @@ fn shown(proof: &Proof) -> String {
     parts.join(" ")
 }
 
-/// The `codeflow validate` step (TSK-XXXX): each record whose state does not
+/// The `codeflow validate` step (TSK-1859): each record whose state does not
 /// match its work is a note naming the command that corrects it. It never
 /// fails validate.
 pub(crate) fn validate_step(root: &Path) {
@@ -243,7 +243,7 @@ pub(crate) fn validate_step(root: &Path) {
 }
 
 /// The landing step of `pre-merge-commit`, and of `pre-commit` when it
-/// concludes a merge (TSK-XXXX): one line per open task the merge names
+/// concludes a merge (TSK-1859): one line per open task the merge names
 /// whose record keeps nothing open. It writes and stages nothing, and it
 /// never blocks.
 pub(super) fn on_merge(root: &Path, report: &mut codeflow_core::hooks::git_hook::StageReport) {

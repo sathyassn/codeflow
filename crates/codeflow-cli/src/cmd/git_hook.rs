@@ -174,7 +174,7 @@ pub fn run(args: &GitHookArgs) -> i32 {
     }
 }
 
-/// A stage that goes ahead names the records its merge lands (TSK-XXXX):
+/// A stage that goes ahead names the records its merge lands (TSK-1859):
 /// `pre-merge-commit`, and `pre-commit` when `git commit` concludes a
 /// merge. It prints lines only; it writes and stages nothing.
 fn with_landing<E>(

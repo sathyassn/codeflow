@@ -1,4 +1,4 @@
-//! A task's record follows its work (TSK-XXXX). Each case builds a small
+//! A task's record follows its work (TSK-1859). Each case builds a small
 //! repository and expects the listing to find the wrong state, and the
 //! writer or the landing to write the right one; nothing ever refuses.
 

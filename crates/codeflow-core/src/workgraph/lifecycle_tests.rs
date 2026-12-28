@@ -318,7 +318,7 @@ fn a_verb_refuses_exactly_what_the_hand_edit_is_refused_for() {
     assert!(verb_errors[0].contains("a complete record needs an acceptance block"));
 }
 
-/// TSK-XXXX: a landing mark is never proof on its own. A complete record
+/// TSK-1859: a landing mark is never proof on its own. A complete record
 /// whose Closeout carries only `- landed:` with a commit that does not
 /// exist still needs its acceptance block.
 #[test]

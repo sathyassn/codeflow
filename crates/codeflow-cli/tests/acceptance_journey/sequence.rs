@@ -1221,7 +1221,7 @@ fn a_waiver_survives_the_reopen_that_removes_a_follow_up_record() {
     git(&root, &["checkout", &format!("{filed}~1"), "--", EPIC]);
     commit(&root, "docs(records): remove the TSK-002 follow-up");
     // A change only to other planning records after the review no longer
-    // counts against the binding (TSK-XXXX AC-11).
+    // counts against the binding (TSK-1859 AC-11).
     ok(
         &task_ci(&root, own, "TSK-002"),
         "a records-only change after the review",

@@ -1,4 +1,4 @@
-//! A squashed landing carries a review (TSK-XXXX, squash part).
+//! A squashed landing carries a review (TSK-1859, squash part).
 //!
 //! A host that merges a request as one squashed commit leaves the reviewed
 //! commit off the target's history, so the ancestry binding can never hold.

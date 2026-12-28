@@ -150,7 +150,7 @@ pub struct Expected<'a> {
 }
 
 /// [`set_status`], only when the record the verb reads is the file the
-/// caller read and decided from (TSK-XXXX): the same path and the same
+/// caller read and decided from (TSK-1859): the same path and the same
 /// bytes. Otherwise nothing is written.
 ///
 /// # Errors
@@ -907,7 +907,7 @@ pub fn replace_if_unchanged(
     let path = repo_root.join(relative);
     let tree = crate::contained::Tree::open(repo_root).map_err(io(&path))?;
     // The file is compared once the new bytes are on disk, directly before
-    // the rename (TSK-XXXX): an edit made while they were written is seen.
+    // the rename (TSK-1859): an edit made while they were written is seen.
     let changed = std::cell::Cell::new(false);
     let written = tree.write_checked(relative, content.as_bytes(), || {
         let current = tree.read(relative, u64::MAX)?;

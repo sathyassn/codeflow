@@ -1488,7 +1488,7 @@ fn binding_source(
         receiving,
     ) {
         // A host that squashes the request leaves no merge: the squashed
-        // landing judge binds it or names why not (TSK-XXXX).
+        // landing judge binds it or names why not (TSK-1859).
         Landed::NoMerge => {
             match squash_landing::squash_landing(repo, task, landing, reviewed, receiving) {
                 Some(bound) => bound,
@@ -2374,7 +2374,7 @@ pub(super) fn later_change(
 
 /// Whether a changed path is a planning record under `project-management/`
 /// (templates excluded), whose change after a review leaves the reviewed
-/// work as it was (TSK-XXXX). A name that is not plain text is never one.
+/// work as it was (TSK-1859). A name that is not plain text is never one.
 fn is_other_record(changed: &crate::git::GitName) -> bool {
     changed.rule_text().is_ok_and(|text| {
         !text.contains('\\')
@@ -2453,7 +2453,7 @@ fn later_change_judged(
         return Some(LaterChange::Other("the diff cannot be read".to_string()));
     };
     // Another planning record changed after the review does not touch the
-    // reviewed work (TSK-XXXX); this record is judged below.
+    // reviewed work (TSK-1859); this record is judged below.
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
         .filter(|changed| changed.bytes() != path.as_bytes() && !is_other_record(changed))
