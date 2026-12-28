@@ -888,6 +888,25 @@ cannot authenticate a reviewer, confirm Git history or grant approval.
   uses no network, never prints command text, paths or messages from the log,
   reports empty logs, recording that began inside the window and broken lines
   in words, and exits 0 regardless of what it finds.
+  - `--json` is valid JSON for every value: a hidden character in a rule or a
+    plane is written as a JSON `\u` escape.
+  - Only the marker that recording began dates the start of the refusals
+    log. A log with refusals but no marker reports `partial`, with
+    `recording_since` `"not known"`, and its counts are a floor.
+  - A refusal whose rules are missing or damaged counts as a stop under the
+    rule `rule not named`.
+  - Each ledger file is read only when it is a regular file of at most
+    64 MiB, never through a link and never waiting on a pipe or device;
+    otherwise the log is reported unreadable. A line that is not valid UTF-8
+    counts as one broken line and the rest is read.
+  - The day of a test run is the `started_at` time the gate writes into
+    `run.json`, never the file's time. A record without a valid
+    `started_at` (older records, a broken value or a time in the future) is
+    left out and counted in `test_runs.day_not_known`.
+  - A run with a verdict but no target durations makes the time
+    `"not known"`, in the total and in its mode's `duration_ms`.
+  - A `--since` or `--until` that is no calendar date, or lies outside 1970
+    to 9999, is refused with a message that names it (exit 2).
 - `codeflow status` also prints a read-only cleanup inventory of linked
   worktrees and unattached local branches. It is local git evidence and never
   stands in for a check that the owner is done (ADR-0044).

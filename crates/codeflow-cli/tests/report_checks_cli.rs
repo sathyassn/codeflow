@@ -166,32 +166,32 @@ fn known_counts_repeats_ordering_and_test_runs() {
     write_run_json(
         &local_gate,
         "run-quick-1",
-        r#"{"schema_version":2,"run_id":"run-quick-1","mode":"quick","passed":true,"outcomes":[{"name":"rust-quick","state":"passed","duration_ms":1200}]}"#,
+        r#"{"schema_version":2,"run_id":"run-quick-1","started_at":"2026-09-10T12:00:00Z","mode":"quick","passed":true,"outcomes":[{"name":"rust-quick","state":"passed","duration_ms":1200}]}"#,
         in_window_secs,
     );
     // Essential run (failed, 3500ms) in target/codeflow-gate.
     write_run_json(
         &local_gate,
         "run-ess-1",
-        r#"{"schema_version":2,"run_id":"run-ess-1","mode":"essential","passed":false,"outcomes":[{"name":"rust-a","state":"passed","duration_ms":2000},{"name":"rust-b","state":"failed","duration_ms":1500}]}"#,
+        r#"{"schema_version":2,"run_id":"run-ess-1","started_at":"2026-09-10T12:01:00Z","mode":"essential","passed":false,"outcomes":[{"name":"rust-a","state":"passed","duration_ms":2000},{"name":"rust-b","state":"failed","duration_ms":1500}]}"#,
         in_window_secs + 60,
     );
     // Full run present in BOTH target/codeflow-gate and home gate-runs: counted ONCE (10_000ms).
-    let full_json = r#"{"schema_version":2,"run_id":"run-full-dup","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":10000}]}"#;
+    let full_json = r#"{"schema_version":2,"run_id":"run-full-dup","started_at":"2026-09-10T12:02:00Z","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":10000}]}"#;
     write_run_json(&local_gate, "run-full-dup", full_json, in_window_secs + 120);
     write_run_json(&durable_gate, "run-full-dup", full_json, in_window_secs + 120);
     // Durable-only full run (failed, 5000ms) in home gate-runs.
     write_run_json(
         &durable_gate,
         "run-full-home",
-        r#"{"schema_version":2,"run_id":"run-full-home","mode":"full","passed":false,"outcomes":[{"name":"rust-full","state":"failed","duration_ms":5000}]}"#,
+        r#"{"schema_version":2,"run_id":"run-full-home","started_at":"2026-09-10T12:03:00Z","mode":"full","passed":false,"outcomes":[{"name":"rust-full","state":"failed","duration_ms":5000}]}"#,
         in_window_secs + 180,
     );
     // Old run before window: excluded.
     write_run_json(
         &durable_gate,
         "run-old",
-        r#"{"schema_version":2,"run_id":"run-old","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":99999}]}"#,
+        r#"{"schema_version":2,"run_id":"run-old","started_at":"2026-09-01T12:00:00Z","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":99999}]}"#,
         old_secs,
     );
 
@@ -588,4 +588,304 @@ fn default_window_is_last_14_days_and_read_only() {
 
     let after = std::fs::read(&ledger_path).unwrap();
     assert_eq!(before, after, "report checks must be read-only");
+}
+
+/// TSK-1845 fault 1: a hidden character in a rule or a plane stays a JSON
+/// value; `--json` prints valid JSON that keeps the exact text.
+#[test]
+fn json_stays_valid_json_when_a_rule_or_plane_holds_a_hidden_character() {
+    let (repo, home) = init_repo();
+    write_refusals(
+        repo.path(),
+        &[
+            r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"pre-\u0085push","level":"block","rules":["git.\u200bpush\u202e"]}"#,
+        ],
+    );
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &["--since", "2026-09-10", "--until", "2026-09-10", "--json"],
+    ));
+    let doc: Value = serde_json::from_str(&raw)
+        .unwrap_or_else(|error| panic!("not JSON ({error}):\n{raw}"));
+    assert_matches_schema(&doc);
+    assert_eq!(doc["refusals"]["rules"][0]["rule"], "git.\u{200b}push\u{202e}");
+    assert_eq!(doc["refusals"]["by_plane"]["pre-\u{85}push"], 1);
+    // The terminal never receives the hidden characters themselves.
+    for hidden in ['\u{85}', '\u{200b}', '\u{202e}'] {
+        assert!(!raw.contains(hidden), "raw {hidden:?} in:\n{raw}");
+    }
+}
+
+/// TSK-1845 fault 2: a valid block refusal whose rules are damaged counts
+/// as a stop under "rule not named", in both reports, and is no broken line.
+#[test]
+fn a_refusal_with_damaged_rules_counts_under_rule_not_named() {
+    let (repo, home) = init_repo();
+    write_refusals(
+        repo.path(),
+        &[
+            r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"pre-push","level":"block","rules":"git.push_to_protected"}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:01:00Z","plane":"git-guard","level":"block","rules":[7]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T11:00:00Z","plane":"git-guard","level":"block","rules":["git.commit_to_protected"]}"#,
+        ],
+    );
+    let window = ["--since", "2026-09-10", "--until", "2026-09-10"];
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &[&window[..], &["--json"][..]].concat(),
+    ));
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["refusals"]["total_stops"], 3);
+    assert_eq!(doc["refusals"]["broken_lines"], 0);
+    let rules = doc["refusals"]["rules"].as_array().unwrap();
+    assert_eq!(rules[0]["rule"], "rule not named");
+    assert_eq!(rules[0]["stops"], 2);
+    assert_eq!(rules[0]["repeats_within_10m"], 1);
+    assert_eq!(rules[0]["where"], serde_json::json!(["hook", "guard"]));
+    assert_eq!(rules[1]["rule"], "git.commit_to_protected");
+
+    let text = stdout_ok(&run_checks(repo.path(), home.path(), &window));
+    assert!(text.contains("rule not named"), "{text}");
+
+    let ceremony = stdout_ok(&run_ceremony(repo.path(), home.path(), &window));
+    assert!(
+        ceremony.contains("Refusals hit by this clone's hooks and guards: 3 (git-guard 2, pre-push 1)"),
+        "{ceremony}"
+    );
+}
+
+/// TSK-1845 fault 5: an impossible calendar date is refused, naming it; a
+/// wrong start never becomes 1970 and a wrong end never removes the limit.
+#[test]
+fn an_impossible_date_is_refused_by_name() {
+    let (repo, home) = init_repo();
+    for args in [
+        &["--since", "2026-02-30"][..],
+        &["--since", "2026-02-29"][..],
+        &["--since", "2026-01-01", "--until", "2026-04-31"][..],
+        &["--since", "2026-01-01", "--until", "2026-13-01"][..],
+        &["--since", "1960-01-01"][..],
+    ] {
+        let wrong = args[args.len() - 1];
+        let out = run_checks(repo.path(), home.path(), args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stderr}");
+        assert!(stderr.contains(wrong), "{args:?}: {stderr}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+    stdout_ok(&run_checks(repo.path(), home.path(), &["--since", "2028-02-29"]));
+}
+
+/// TSK-1845 fault 6: one line that is not valid UTF-8 is one broken line;
+/// the rest of the ledger is still read.
+#[test]
+fn a_line_of_broken_utf8_leaves_the_rest_of_the_ledger_readable() {
+    let (repo, home) = init_repo();
+    let dir = repo.path().join(".git/codeflow/ledger/refusals");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bytes =
+        br#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#.to_vec();
+    bytes.extend_from_slice(b"\n\xff\xfe broken\n");
+    bytes.extend_from_slice(
+        br#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"pre-push","level":"block","rules":["git.push_to_protected"]}"#,
+    );
+    bytes.push(b'\n');
+    std::fs::write(dir.join("refusals.jsonl"), bytes).unwrap();
+
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &["--since", "2026-09-10", "--until", "2026-09-10", "--json"],
+    ));
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["refusals"]["status"], "counted");
+    assert_eq!(doc["refusals"]["total_stops"], 1);
+    assert_eq!(doc["refusals"]["broken_lines"], 1);
+}
+
+/// TSK-1845 fault 6: a pipe in the refusals folder is refused at once: the
+/// report says the log could not be read and never waits.
+#[test]
+fn a_pipe_in_the_refusals_folder_is_refused_without_waiting() {
+    let (repo, home) = init_repo();
+    write_refusals(
+        repo.path(),
+        &[r#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#],
+    );
+    let fifo = repo
+        .path()
+        .join(".git/codeflow/ledger/refusals/refusals-ses-pipe.jsonl");
+    assert!(Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    // Spawned and watched, so a reader that waits on the pipe fails the
+    // test after ten seconds instead of hanging it.
+    let empty_path = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_codeflow"))
+        .args(["report", "checks", "--since", "2026-09-10", "--json"])
+        .current_dir(repo.path())
+        .env("PATH", empty_path.path())
+        .env("CODEFLOW_HOME", home.path())
+        .env("CARGO_TARGET_DIR", repo.path().join("target"))
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > Duration::from_secs(10) {
+            child.kill().unwrap();
+            let _ = child.wait();
+            panic!("report checks waited on a pipe in the refusals folder");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let raw = stdout_ok(&child.wait_with_output().unwrap());
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["refusals"]["status"], "unreadable");
+}
+
+/// TSK-1845 fault 2: without the marker that recording began, no other
+/// event stands in for it: the counts are a floor, the start is not known,
+/// and neither report claims the whole window.
+#[test]
+fn a_ledger_without_the_marker_never_claims_full_coverage() {
+    let (repo, home) = init_repo();
+    write_refusals(
+        repo.path(),
+        &[
+            r#"{"event":"other","timestamp":"2026-08-01T00:00:00Z"}"#,
+            r#"{"event":"refusal","timestamp":"2026-08-02T00:00:00Z","plane":"pre-push","level":"warn","rules":["git.push_to_protected"]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T10:00:00Z","plane":"pre-push","level":"block","rules":["git.push_to_protected"]}"#,
+            r#"{"event":"refusal","timestamp":"2026-09-10T11:00:00Z","plane":"git-guard","level":"block","rules":["git.commit_to_protected"]}"#,
+        ],
+    );
+    let window = ["--since", "2026-09-10", "--until", "2026-09-10"];
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &[&window[..], &["--json"][..]].concat(),
+    ));
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["refusals"]["status"], "partial");
+    assert_eq!(doc["refusals"]["recording_since"], "not known");
+    assert_eq!(doc["refusals"]["total_stops"], 2);
+    let notes = doc["refusals"]["notes"].to_string();
+    assert!(notes.contains("start is not known"), "{notes}");
+
+    let ceremony = stdout_ok(&run_ceremony(repo.path(), home.path(), &window));
+    assert!(
+        ceremony.contains("Refusals hit by this clone's hooks and guards: unknown ("),
+        "{ceremony}"
+    );
+}
+
+fn run_record(run_id: &str, started_at: Option<&str>, outcomes: &str) -> String {
+    let started = started_at.map_or(String::new(), |at| format!(r#""started_at":"{at}","#));
+    format!(
+        r#"{{"schema_version":2,"run_id":"{run_id}",{started}"mode":"quick","passed":true,"outcomes":{outcomes}}}"#
+    )
+}
+
+/// TSK-1845 fault 4: the day of a run is the start time the run recorded;
+/// the file time, which a copy changes, is never used. A run without a
+/// valid start time, a broken one or one in the future, is counted apart
+/// as day not known.
+#[test]
+fn the_day_of_a_run_is_its_recorded_start_never_the_file_time() {
+    let (repo, home) = init_repo();
+    let gate = repo.path().join("target/codeflow-gate");
+    let in_window = codeflow_core::coord::parse_time("2026-09-10T12:00:00Z").unwrap();
+    let outside = codeflow_core::coord::parse_time("2026-10-20T12:00:00Z").unwrap();
+    let one = r#"[{"name":"t","state":"passed","duration_ms":1000}]"#;
+    // Started in the window, file copied (written) on a later day: counted.
+    write_run_json(
+        &gate,
+        "copied",
+        &run_record("copied", Some("2026-09-10T08:00:00Z"), one),
+        outside,
+    );
+    // File written in the window, started on another day: not counted.
+    write_run_json(
+        &gate,
+        "other-day",
+        &run_record("other-day", Some("2026-09-01T08:00:00Z"), one),
+        in_window,
+    );
+    // Day not known: no start, a broken start, a start in the future.
+    for (id, started) in [
+        ("none", None),
+        ("broken", Some("2026-09-10 08:00")),
+        ("future", Some("9999-01-01T00:00:00Z")),
+    ] {
+        write_run_json(&gate, id, &run_record(id, started, one), in_window);
+    }
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &["--since", "2026-09-10", "--until", "2026-09-10", "--json"],
+    ));
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["test_runs"]["runs"], 1);
+    assert_eq!(doc["test_runs"]["duration_ms"], 1000);
+    assert_eq!(doc["test_runs"]["day_not_known"], 3);
+    assert_eq!(doc["test_runs"]["unreadable_records"], 0);
+    let notes = doc["test_runs"]["notes"].to_string();
+    assert!(notes.contains("3 recorded test runs hold no start time"), "{notes}");
+}
+
+/// TSK-1845 fault 3: a run with a verdict but no target durations makes
+/// its time not known, never 0 ms, in the total and in its mode.
+#[test]
+fn a_run_without_durations_makes_the_time_not_known() {
+    let (repo, home) = init_repo();
+    let gate = repo.path().join("target/codeflow-gate");
+    let at = codeflow_core::coord::parse_time("2026-09-10T12:00:00Z").unwrap();
+    let started = Some("2026-09-10T08:00:00Z");
+    write_run_json(
+        &gate,
+        "timed",
+        &run_record("timed", started, r#"[{"name":"t","state":"passed","duration_ms":1000}]"#),
+        at,
+    );
+    write_run_json(&gate, "empty", &run_record("empty", started, "[]"), at);
+    write_run_json(
+        &gate,
+        "missing",
+        &run_record("missing", started, r#"[{"name":"t","state":"passed"}]"#),
+        at,
+    );
+    let window = ["--since", "2026-09-10", "--until", "2026-09-10"];
+    let raw = stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &[&window[..], &["--json"][..]].concat(),
+    ));
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_matches_schema(&doc);
+    assert_eq!(doc["test_runs"]["runs"], 3);
+    assert_eq!(doc["test_runs"]["failures"], 0);
+    assert_eq!(doc["test_runs"]["duration_ms"], "not known");
+    assert_eq!(doc["test_runs"]["by_mode"][0]["mode"], "quick");
+    assert_eq!(doc["test_runs"]["by_mode"][0]["duration_ms"], "not known");
+    let text = stdout_ok(&run_checks(repo.path(), home.path(), &window));
+    assert!(
+        text.contains("Recorded runs in window: 3 (failed 0, total target time not known)"),
+        "{text}"
+    );
 }
