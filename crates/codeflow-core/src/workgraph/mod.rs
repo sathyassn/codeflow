@@ -18,6 +18,7 @@ pub mod closure_history;
 pub mod closure_patch;
 pub mod deps;
 mod edge_narrowing;
+pub mod first_mark;
 mod format_id;
 pub mod held_copy;
 pub mod history;

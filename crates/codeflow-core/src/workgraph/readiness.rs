@@ -16,11 +16,13 @@ use std::rc::Rc;
 
 use git2::{BranchType, Repository};
 
+use super::deps::DependencyKind;
+use super::first_mark::FirstMark;
 use super::landings::Landings;
 use super::work_start::record_kind_for_tree_path;
 use super::work_start::{
     carried_task_id_name, parse_record, records_from_tree, validate_anchored_task, work_prefixes,
-    work_suffix, work_suffix_name, NotReady, Record, RecordKind,
+    work_suffix, work_suffix_name, NotReady, Record, RecordKind, WorkStartError,
 };
 use crate::git::GitName;
 
@@ -105,6 +107,88 @@ pub struct Entry {
     pub branch_names: Vec<String>,
     /// Branches on unrelated remotes, reported as information rather than claims.
     pub informational_branches: Vec<String>,
+    /// Open tasks (excluding invalid records and dependency cycles) that wait
+    /// on this ready task directly or through others (`depends_on`). Set on
+    /// `State::Ready` entries by [`backlog_for_next`]; `None` otherwise.
+    pub waiting_tasks: Option<usize>,
+    /// Where the task stands in the order inside the repository (TSK-1838).
+    /// Filled by [`backlog_for_next`]; empty otherwise.
+    pub order: Order,
+}
+
+/// The order facts of one task (TSK-1838). Read from records a person typed;
+/// nothing here is ever written back into a record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Order {
+    /// The place of the task's own feature: its epic's `place`.
+    pub place: Option<u64>,
+    /// For a ready task, the earlier place of an open task that waits on it,
+    /// directly or through others, and whose it is.
+    pub lifted: Option<LiftedPlace>,
+    /// For a ready task, the winning `first` mark it carries: its own, or
+    /// that of a marked task that needs it.
+    pub first: Option<CarriedMark>,
+}
+
+impl Order {
+    /// The place the task is ordered by: the lifted place, else its own.
+    #[must_use]
+    pub fn order_place(&self) -> Option<u64> {
+        self.lifted
+            .as_ref()
+            .map(|lifted| lifted.place)
+            .or(self.place)
+    }
+}
+
+/// A place lent to a ready task by an open task that waits on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiftedPlace {
+    pub place: u64,
+    /// The waiting task whose feature has this place.
+    pub task_id: String,
+    /// That task's epic.
+    pub epic_id: Option<String>,
+}
+
+/// The winning mark as a ready task carries it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarriedMark {
+    /// The marked task.
+    pub task_id: String,
+    pub mark: FirstMark,
+}
+
+/// The mark that counts in this repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkReport {
+    /// The marked task.
+    pub task_id: String,
+    pub mark: FirstMark,
+    /// The marked task's state.
+    pub state: State,
+    /// What the marked task, or a task it needs, waits on outside the
+    /// records' task graph; the mark cannot lift these.
+    pub outside: Vec<OutsideWait>,
+    /// What decided that this mark counts: the newest a ready task can
+    /// carry, or on equal times the later id in the repository's id order.
+    pub decided: String,
+}
+
+/// One wait the mark cannot lift.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideWait {
+    pub task_id: String,
+    pub reason: String,
+}
+
+/// A mark `work next` does not follow, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IgnoredMark {
+    pub task_id: String,
+    /// The mark, when it parses.
+    pub mark: Option<FirstMark>,
+    pub why: String,
 }
 
 /// Epic progress: counts of its tasks by status on the target tips.
@@ -128,6 +212,43 @@ pub struct Backlog {
     /// Branches carrying a task id whose tip is in its target (landed).
     pub landed: Vec<String>,
     pub epics: BTreeMap<String, EpicProgress>,
+    /// The `first` mark that counts (TSK-1838); set by [`backlog_for_next`].
+    pub first: Option<MarkReport>,
+    /// Marks on open tasks that do not count, with why.
+    pub ignored_marks: Vec<IgnoredMark>,
+    /// Records that could not be read and were left out of the list, each
+    /// with where it was read and why (TSK-1838). The rest is still listed.
+    pub skipped: Vec<SkippedRecord>,
+}
+
+/// A record left out of the backlog because it cannot be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedRecord {
+    /// The record's path in the repository.
+    pub path: String,
+    /// Where it was read: `working tree` or the ref of a target tip.
+    pub at: String,
+    /// Why it cannot be read.
+    pub reason: String,
+    /// Set for a record in the working tree: the integration target it
+    /// names is not known, so when no other record names that target, its
+    /// tip is not read and the list may be incomplete for it.
+    pub may_hide_target: bool,
+}
+
+impl Backlog {
+    /// One line naming how many records were left out because they cannot
+    /// be read, for `status` and `orient`; `None` when none was.
+    #[must_use]
+    pub fn skipped_line(&self) -> Option<String> {
+        let count = self.skipped.len();
+        (count > 0).then(|| {
+            let noun = if count == 1 { "record" } else { "records" };
+            format!(
+                "left out: {count} {noun} that cannot be read; the list may be incomplete (`codeflow work next` names them)"
+            )
+        })
+    }
 }
 
 impl Backlog {
@@ -904,8 +1025,12 @@ fn fetched_at(repo: &Repository) -> Option<String> {
 }
 
 /// The declared targets of the task records in the working tree, as
-/// written, and the default target for records that declare none.
-fn declared_targets(repo_root: &Path) -> Result<BTreeSet<String>, String> {
+/// written, and the default target for records that declare none. A record
+/// that cannot be read is left out and named in `skipped`.
+fn declared_targets(
+    repo_root: &Path,
+    skipped: &mut Vec<SkippedRecord>,
+) -> Result<BTreeSet<String>, String> {
     let mut ids = BTreeSet::new();
     let mut targets = BTreeSet::new();
     for path in crate::workgraph::layout::task_record_files(&repo_root.join("project-management"))
@@ -916,10 +1041,24 @@ fn declared_targets(repo_root: &Path) -> Result<BTreeSet<String>, String> {
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| ids.insert(stem.to_string()));
         if first {
-            if let Some(target) = super::work_start::declared_work_target_at(&path)
-                .map_err(|error| error.to_string())?
-            {
-                targets.insert(target);
+            match super::work_start::declared_work_target_at(&path) {
+                Ok(Some(target)) => {
+                    targets.insert(target);
+                }
+                Ok(None) => {}
+                Err(error) => skipped.push(SkippedRecord {
+                    path: path
+                        .strip_prefix(repo_root)
+                        .unwrap_or(&path)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                    at: "working tree".to_string(),
+                    reason: match error {
+                        WorkStartError::InvalidGraph(reason) => reason,
+                        other => other.to_string(),
+                    },
+                    may_hide_target: true,
+                }),
             }
         }
     }
@@ -968,6 +1107,7 @@ fn read_tips(
     targets: &mut Targets<'_>,
     declared: BTreeSet<String>,
     snapshots: &mut Vec<Snapshot>,
+    skipped: &mut Vec<SkippedRecord>,
 ) -> Result<Vec<Tip>, String> {
     let mut tips: Vec<Tip> = Vec::new();
     let mut parsed: BTreeMap<git2::Oid, Rc<BTreeMap<String, Record>>> = BTreeMap::new();
@@ -991,8 +1131,19 @@ fn read_tips(
             let records = if let Some(records) = parsed.get(&tree.id()) {
                 Rc::clone(records)
             } else {
-                let records =
-                    Rc::new(records_from_tree(repo, &tree).map_err(|error| error.to_string())?);
+                // Kept for the call, so a dependency on this line later
+                // reads these records instead of walking the tree again. A
+                // record that cannot be read is left out and named; the rest
+                // is listed (TSK-1838).
+                let (records, left_out) =
+                    super::work_start::kept_tree_records_skipping(repo, &tree)
+                        .map_err(|error| error.to_string())?;
+                skipped.extend(left_out.into_iter().map(|(path, reason)| SkippedRecord {
+                    path,
+                    at: shown(reference),
+                    reason,
+                    may_hide_target: false,
+                }));
                 parsed.insert(tree.id(), Rc::clone(&records));
                 records
             };
@@ -1008,15 +1159,907 @@ fn read_tips(
     Ok(tips)
 }
 
-/// Order entries by state, then by task id number (`TSK-999` before
-/// `TSK-1000`), and the landed branch names the same way.
-fn sort_by_state_then_id(out: &mut Backlog) {
+/// The unmet needs of one open task, judged edge by edge with the readiness
+/// core before the task can contribute to any waiting count.
+enum TaskNeeds {
+    /// Every dependency was judged and none was structurally invalid; holds the
+    /// deduplicated predecessor ids whose edges are currently unmet.
+    Unmet(Vec<String>),
+    /// The task itself is invalid or at least one of its dependencies fails
+    /// with an invalid-record error (regardless of `depends_on` order); holds
+    /// that error.
+    Invalid(String),
+}
+
+/// Judge every dependency of `record` on `reference` with the same per-edge
+/// readiness check `validate_anchored_task` uses. Already-satisfied edges
+/// (including completed predecessors on this target or met research/decision
+/// pins) are excluded, and any invalid dependency marks the whole task invalid
+/// for counting so `depends_on` order never changes the result.
+fn eval_unmet_needs(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    record: &Record,
+    reference: &str,
+) -> (TaskNeeds, Vec<String>) {
+    let mut unmet = Vec::new();
+    let mut outside = Vec::new();
+    for dep in &record.depends_on {
+        match super::work_start::check_dependency(repo, records, &record.id, reference, dep) {
+            Ok(()) => {}
+            Err(error) => match error.not_ready() {
+                // A research or decision pin that fails is no need between
+                // tasks: finishing the named task does not meet it, so it
+                // gives that task no count, no place and no mark. It is a
+                // wait of its own, with its reason.
+                NotReady::Waiting if dep.kind != DependencyKind::Code => {
+                    outside.push(error.to_string());
+                }
+                NotReady::Waiting => {
+                    // A predecessor finished on another line, or on a line
+                    // not fetched here, waits on that line, not on a task:
+                    // the report names that edge's own error.
+                    if matches!(
+                        error,
+                        WorkStartError::DependencyOnOtherLine { .. }
+                            | WorkStartError::DependencyLineUnknown { .. }
+                    ) {
+                        outside.push(error.to_string());
+                    }
+                    if !unmet.contains(&dep.id) {
+                        unmet.push(dep.id.clone());
+                    }
+                }
+                NotReady::Invalid => {
+                    let reason = error.to_string();
+                    return (TaskNeeds::Invalid(reason.clone()), vec![reason]);
+                }
+                NotReady::Closed | NotReady::Blocked => {}
+            },
+        }
+    }
+    (TaskNeeds::Unmet(unmet), outside)
+}
+
+/// Nodes inside a compact contributing subgraph (`0..rev_adj.len()`) that
+/// belong to a dependency cycle (an SCC of two or more nodes, or a self-edge),
+/// computed iteratively. Returns `(in_cycle, steps)`.
+fn cycle_members(rev_adj: &[Vec<usize>], self_loop: &[bool]) -> (Vec<bool>, usize) {
+    let m = rev_adj.len();
+    let mut in_cycle = self_loop.to_vec();
+    let mut index_of = vec![usize::MAX; m];
+    let mut lowlink = vec![0usize; m];
+    let mut on_stack = vec![false; m];
+    let mut tarjan_stack: Vec<usize> = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut next_index = 0usize;
+    let mut steps = 0usize;
+
+    for start in 0..m {
+        if index_of[start] != usize::MAX {
+            continue;
+        }
+        index_of[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        call_stack.push((start, 0));
+        steps += 1;
+
+        while let Some((v, next_edge)) = call_stack.last_mut() {
+            let v = *v;
+            if *next_edge < rev_adj[v].len() {
+                let w = rev_adj[v][*next_edge];
+                *next_edge += 1;
+                steps += 1;
+                if w == v {
+                    in_cycle[v] = true;
+                    continue;
+                }
+                if index_of[w] == usize::MAX {
+                    index_of[w] = next_index;
+                    lowlink[w] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[w] = true;
+                    call_stack.push((w, 0));
+                } else if on_stack[w] {
+                    lowlink[v] = lowlink[v].min(index_of[w]);
+                }
+            } else {
+                call_stack.pop();
+                if let Some((parent, _)) = call_stack.last() {
+                    let parent = *parent;
+                    lowlink[parent] = lowlink[parent].min(lowlink[v]);
+                }
+                if lowlink[v] == index_of[v] {
+                    let mut component = Vec::new();
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        component.push(member);
+                        if member == v {
+                            break;
+                        }
+                    }
+                    if component.len() > 1 {
+                        for member in component {
+                            in_cycle[member] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (in_cycle, steps)
+}
+
+/// Compact reverse-edge subgraph reachable from `ready_with_waiters`: local id
+/// mapping, deduplicated reverse adjacency, self-loop flags, and walk steps.
+struct ContributingSubgraph {
+    local_id: std::collections::HashMap<usize, usize>,
+    rev_adj: Vec<Vec<usize>>,
+    self_loop: Vec<bool>,
+    steps: usize,
+}
+
+/// Discover only the subgraph reachable from Ready tasks with waiters. Because
+/// reversing all edges preserves SCCs, every cycle touching any node in this
+/// subgraph lies completely inside it.
+fn contributing_subgraph(
+    ready_with_waiters: &[usize],
+    waiters: &std::collections::HashMap<usize, Vec<usize>>,
+    self_loops: &std::collections::HashSet<usize>,
+) -> ContributingSubgraph {
+    let mut steps = 0usize;
+    let mut local_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut rev_adj: Vec<Vec<usize>> = Vec::new();
+    let mut self_loop: Vec<bool> = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+
+    for &r in ready_with_waiters {
+        if let std::collections::hash_map::Entry::Vacant(slot) = local_id.entry(r) {
+            slot.insert(rev_adj.len());
+            rev_adj.push(Vec::new());
+            self_loop.push(self_loops.contains(&r));
+            queue.push_back(r);
+        }
+    }
+    while let Some(global) = queue.pop_front() {
+        let from_local = local_id[&global];
+        steps += 1;
+        if let Some(next_list) = waiters.get(&global) {
+            let mut edges = Vec::with_capacity(next_list.len());
+            for &next_global in next_list {
+                steps += 1;
+                let to_local = if let Some(&existing) = local_id.get(&next_global) {
+                    existing
+                } else {
+                    let id = rev_adj.len();
+                    local_id.insert(next_global, id);
+                    rev_adj.push(Vec::new());
+                    self_loop.push(self_loops.contains(&next_global));
+                    queue.push_back(next_global);
+                    id
+                };
+                edges.push(to_local);
+            }
+            edges.sort_unstable();
+            edges.dedup();
+            rev_adj[from_local] = edges;
+        }
+    }
+    ContributingSubgraph {
+        local_id,
+        rev_adj,
+        self_loop,
+        steps,
+    }
+}
+
+/// The waiter edges among valid open tasks: one pass over the entries and
+/// their unmet needs, no matrix.
+struct NeedGraph {
+    /// Task id to entry index, for valid (judged, not invalid) entries; the
+    /// first entry wins when several tips list the same task.
+    index: std::collections::HashMap<String, usize>,
+    /// Entry index to the entries that need it directly.
+    waiters: std::collections::HashMap<usize, Vec<usize>>,
+    self_loops: std::collections::HashSet<usize>,
+}
+
+impl NeedGraph {
+    fn new(entries: &[Entry], needs: &[TaskNeeds]) -> Self {
+        let mut index = std::collections::HashMap::new();
+        for (position, (entry, need)) in entries.iter().zip(needs).enumerate() {
+            if entry.state != State::Invalid && !matches!(need, TaskNeeds::Invalid(_)) {
+                index.entry(entry.task_id.clone()).or_insert(position);
+            }
+        }
+        let mut waiters: std::collections::HashMap<usize, Vec<usize>> =
+            std::collections::HashMap::new();
+        let mut self_loops = std::collections::HashSet::new();
+        for (u, (entry, need)) in entries.iter().zip(needs).enumerate() {
+            if entry.state == State::Invalid {
+                continue;
+            }
+            let TaskNeeds::Unmet(dep_ids) = need else {
+                continue;
+            };
+            for dep_id in dep_ids {
+                if let Some(&v) = index.get(dep_id.as_str()) {
+                    if v == u {
+                        self_loops.insert(u);
+                    } else {
+                        waiters.entry(v).or_default().push(u);
+                    }
+                }
+            }
+        }
+        Self {
+            index,
+            waiters,
+            self_loops,
+        }
+    }
+}
+
+/// Fill [`Entry::waiting_tasks`] for every `State::Ready` entry by walking only
+/// the subgraph reachable from Ready tasks that have at least one direct
+/// waiter. Uses no matrix over all tasks, pays zero graph steps for tasks
+/// without needs or outside the Ready-reachable subgraph, and returns the
+/// number of graph-walk steps taken.
+#[cfg(test)]
+fn apply_waiting_counts(entries: &mut [Entry], needs: &[TaskNeeds]) -> usize {
+    let graph = NeedGraph::new(entries, needs);
+    waiting_counts(entries, &graph).0
+}
+
+/// The waiting counts over a built [`NeedGraph`]; also returns the
+/// entries of the counted part, where a place can be lifted.
+fn waiting_counts(entries: &mut [Entry], graph: &NeedGraph) -> (usize, Vec<usize>) {
+    for entry in entries.iter_mut() {
+        entry.waiting_tasks = (entry.state == State::Ready).then_some(0);
+    }
+    let ready_with_waiters: Vec<usize> = entries
+        .iter()
+        .enumerate()
+        .filter(|(index, entry)| entry.state == State::Ready && graph.waiters.contains_key(index))
+        .map(|(index, _)| index)
+        .collect();
+    if ready_with_waiters.is_empty() {
+        return (0, Vec::new());
+    }
+
+    let subgraph = contributing_subgraph(&ready_with_waiters, &graph.waiters, &graph.self_loops);
+    let (in_cycle, scc_steps) = cycle_members(&subgraph.rev_adj, &subgraph.self_loop);
+    let mut steps = subgraph.steps + scc_steps;
+    let mut reached: Vec<usize> = subgraph.local_id.keys().copied().collect();
+    reached.sort_unstable();
+
+    // Count distinct non-cyclic open waiters per Ready root with a flat stamp
+    // vector over the contributing subgraph only (no matrix).
+    let mut seen = vec![0u32; subgraph.rev_adj.len()];
+    let mut stamp = 0u32;
+    let mut stack = Vec::new();
+    for &r in &ready_with_waiters {
+        let r_local = subgraph.local_id[&r];
+        stamp = stamp.wrapping_add(1);
+        seen[r_local] = stamp;
+        stack.push(r_local);
+        let mut count = 0usize;
+        while let Some(x) = stack.pop() {
+            steps += 1;
+            for &y in &subgraph.rev_adj[x] {
+                steps += 1;
+                if in_cycle[y] || seen[y] == stamp {
+                    continue;
+                }
+                seen[y] = stamp;
+                count += 1;
+                stack.push(y);
+            }
+        }
+        entries[r].waiting_tasks = Some(count);
+    }
+    (steps, reached)
+}
+
+/// The facts of one open task the order reads besides its needs.
+struct OrderInput {
+    /// What the task waits on outside the records' task graph, one reason
+    /// per wait; empty when it waits on open tasks only.
+    outside: Vec<String>,
+    /// The task's `first` mark as parsed, when it has one.
+    mark: Option<Result<FirstMark, String>>,
+}
+
+/// The order inside the repository (TSK-1838) for every Ready entry: the
+/// winning `first` mark and the ready tasks it needs, then the feature's
+/// place (lifted by earlier features that wait on the task), then waiting
+/// work, then the id. Fills [`Entry::order`] and returns the winning mark,
+/// the ignored marks and the graph-walk steps taken. Walks only from the
+/// marked tasks and from Ready tasks with waiters, and only when a place or a
+/// mark exists.
+fn apply_order(
+    entries: &mut [Entry],
+    needs: &[TaskNeeds],
+    inputs: &[OrderInput],
+    graph: &NeedGraph,
+    reached: &[usize],
+) -> (Option<MarkReport>, Vec<IgnoredMark>, usize) {
+    let has_place = entries.iter().any(|entry| entry.order.place.is_some());
+    let has_mark = inputs.iter().any(|input| input.mark.is_some());
+    if !has_place && !has_mark {
+        return (None, Vec::new(), 0);
+    }
+    let marked: Vec<usize> = inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, input)| matches!(input.mark, Some(Ok(_))))
+        .map(|(u, _)| u)
+        .collect();
+    // Circles among the work a lift or a mark reaches and what that work
+    // needs: a circle that frees no ready task lies outside the counted part.
+    let mut starts = marked.clone();
+    if has_place {
+        starts.extend_from_slice(reached);
+    }
+    let (circles, mut steps) = circles_reached(&starts, needs, graph);
+    if has_place {
+        steps += lift_places(entries, needs, inputs, graph, &circles);
+    }
+    if !has_mark {
+        return (None, Vec::new(), steps);
+    }
+    let (report, ignored, walked) = choose_and_carry_mark(entries, needs, inputs, graph, &circles);
+    (report, ignored, steps + walked)
+}
+
+/// The entries in a dependency circle among those reachable from `starts`
+/// through unmet needs, and the steps taken. Walks only that part.
+fn circles_reached(
+    starts: &[usize],
+    needs: &[TaskNeeds],
+    graph: &NeedGraph,
+) -> (std::collections::HashSet<usize>, usize) {
+    let mut steps = 0usize;
+    let mut local_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut globals: Vec<usize> = Vec::new();
+    let mut adj: Vec<Vec<usize>> = Vec::new();
+    let mut self_loop: Vec<bool> = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    for &start in starts {
+        if let std::collections::hash_map::Entry::Vacant(slot) = local_id.entry(start) {
+            slot.insert(globals.len());
+            globals.push(start);
+            adj.push(Vec::new());
+            self_loop.push(false);
+            queue.push_back(start);
+        }
+    }
+    while let Some(x) = queue.pop_front() {
+        steps += 1;
+        let from = local_id[&x];
+        let TaskNeeds::Unmet(ids) = &needs[x] else {
+            continue;
+        };
+        let mut edges = Vec::new();
+        for id in ids {
+            steps += 1;
+            let Some(&v) = graph.index.get(id) else {
+                continue;
+            };
+            if v == x {
+                self_loop[from] = true;
+                continue;
+            }
+            let to = if let Some(&known) = local_id.get(&v) {
+                known
+            } else {
+                let fresh = globals.len();
+                local_id.insert(v, fresh);
+                globals.push(v);
+                adj.push(Vec::new());
+                self_loop.push(false);
+                queue.push_back(v);
+                fresh
+            };
+            edges.push(to);
+        }
+        adj[from] = edges;
+    }
+    let (in_cycle, scc_steps) = cycle_members(&adj, &self_loop);
+    let circles = globals
+        .iter()
+        .zip(&in_cycle)
+        .filter(|(_, &cyclic)| cyclic)
+        .map(|(&global, _)| global)
+        .collect();
+    (circles, steps + scc_steps)
+}
+
+/// One step of the [`Stuck`] walk at one task.
+enum Step {
+    /// Every need is known to move: the task moves.
+    Moves,
+    /// A need cannot move: neither can the task.
+    Stuck,
+    /// A need below is not known yet: decide it first.
+    Below(usize),
+}
+
+/// Which open tasks cannot move, learned once per task for one call: a task
+/// cannot move when it has a record error, waits on something outside the
+/// records' task graph, stands in a circle, needs a task that is not open
+/// here, or needs, directly or through others, a task that cannot move.
+#[derive(Default)]
+struct Stuck {
+    known: std::collections::HashMap<usize, bool>,
+}
+
+impl Stuck {
+    /// Whether entry `start` cannot move, and the steps taken to learn it.
+    /// Walks only the needs below `start` that are not known yet.
+    fn of(
+        &mut self,
+        start: usize,
+        entries: &[Entry],
+        needs: &[TaskNeeds],
+        inputs: &[OrderInput],
+        graph: &NeedGraph,
+        circles: &std::collections::HashSet<usize>,
+    ) -> (bool, usize) {
+        if let Some(&known) = self.known.get(&start) {
+            return (known, 0);
+        }
+        let own = |u: usize| {
+            entries[u].state == State::Invalid
+                || !inputs[u].outside.is_empty()
+                || circles.contains(&u)
+                || matches!(needs[u], TaskNeeds::Invalid(_))
+        };
+        let mut steps = 0usize;
+        // Depth first, each task decided after the needs below it.
+        let mut open = std::collections::HashSet::new();
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        open.insert(start);
+        while let Some(&(x, from)) = stack.last() {
+            steps += 1;
+            let ids: &[String] = match &needs[x] {
+                TaskNeeds::Unmet(ids) if !own(x) => ids,
+                _ => &[],
+            };
+            let mut step = if own(x) { Step::Stuck } else { Step::Moves };
+            let mut at = from;
+            while matches!(step, Step::Moves) && at < ids.len() {
+                steps += 1;
+                match graph.index.get(&ids[at]) {
+                    None => step = Step::Stuck,
+                    Some(&v) if v == x => {}
+                    Some(&v) => match self.known.get(&v) {
+                        Some(true) => step = Step::Stuck,
+                        Some(false) => {}
+                        // A need already on the walk is a circle the circle
+                        // search did not reach: it cannot move.
+                        None if open.contains(&v) => step = Step::Stuck,
+                        None => step = Step::Below(v),
+                    },
+                }
+                if matches!(step, Step::Moves) {
+                    at += 1;
+                }
+            }
+            match step {
+                Step::Below(v) => {
+                    // Come back to this same need once it is known.
+                    if let Some(top) = stack.last_mut() {
+                        top.1 = at;
+                    }
+                    open.insert(v);
+                    stack.push((v, 0));
+                }
+                Step::Moves | Step::Stuck => {
+                    self.known.insert(x, matches!(step, Step::Stuck));
+                    open.remove(&x);
+                    stack.pop();
+                }
+            }
+        }
+        (self.known.get(&start).copied().unwrap_or(true), steps)
+    }
+}
+
+/// For each Ready task with waiters, the earliest place among the open tasks
+/// that wait on it, directly or through others, when each of them can really
+/// move once the ready task is done ([`Stuck`]); set when earlier than its
+/// own. On equal places the earlier id in the repository's id order lends.
+fn lift_places(
+    entries: &mut [Entry],
+    needs: &[TaskNeeds],
+    inputs: &[OrderInput],
+    graph: &NeedGraph,
+    cyclic: &std::collections::HashSet<usize>,
+) -> usize {
+    // A waiting task lends its place only when it can really move once the
+    // ready task is done: no need of it leads, directly or through others,
+    // to a circle, an outside hold, a record error or a task that is not
+    // open here.
+    let mut cannot_move = Stuck::default();
+    let mut steps = 0usize;
+    let mut lifts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = Vec::new();
+    for (r, entry) in entries.iter().enumerate() {
+        if entry.state != State::Ready || !graph.waiters.contains_key(&r) {
+            continue;
+        }
+        seen.clear();
+        seen.insert(r);
+        stack.push(r);
+        let mut best: Option<(u64, usize)> = None;
+        while let Some(x) = stack.pop() {
+            steps += 1;
+            for &y in graph.waiters.get(&x).map_or(&[][..], Vec::as_slice) {
+                steps += 1;
+                if seen.contains(&y) {
+                    continue;
+                }
+                let (cannot, walked) = cannot_move.of(y, entries, needs, inputs, graph, cyclic);
+                steps += walked;
+                if cannot {
+                    continue;
+                }
+                seen.insert(y);
+                stack.push(y);
+                if let Some(place) = entries[y].order.place {
+                    let earlier = best.is_none_or(|(current, by)| {
+                        place.cmp(&current).then_with(|| {
+                            crate::ids::compare_ids(&entries[y].task_id, &entries[by].task_id)
+                        }) == std::cmp::Ordering::Less
+                    });
+                    if earlier {
+                        best = Some((place, y));
+                    }
+                }
+            }
+        }
+        if let Some((place, by)) = best {
+            if entry.order.place.is_none_or(|own| place < own) {
+                lifts.push((r, place, by));
+            }
+        }
+    }
+    for (r, place, by) in lifts {
+        entries[r].order.lifted = Some(LiftedPlace {
+            place,
+            task_id: entries[by].task_id.clone(),
+            epic_id: entries[by].epic_id.clone(),
+        });
+    }
+    steps
+}
+
+/// A mark that may count: the marked entry and its mark.
+type MarkCandidate = (usize, FirstMark);
+
+/// The well-formed marks on open tasks whose record has no error and that
+/// stand in no circle, and every other mark as ignored, with why.
+fn mark_candidates(
+    entries: &[Entry],
+    needs: &[TaskNeeds],
+    inputs: &[OrderInput],
+    circles: &std::collections::HashSet<usize>,
+) -> (Vec<MarkCandidate>, Vec<IgnoredMark>) {
+    let mut ignored = Vec::new();
+    let mut candidates = Vec::new();
+    let mut listed = BTreeSet::new();
+    for (u, (entry, input)) in entries.iter().zip(inputs).enumerate() {
+        let Some(mark) = &input.mark else {
+            continue;
+        };
+        if !listed.insert(entry.task_id.as_str()) {
+            continue;
+        }
+        let refusal = match (&needs[u], entry.state) {
+            (_, State::Invalid) => Some(format!("the task record has an error: {}", entry.reason)),
+            (TaskNeeds::Invalid(reason), _) => {
+                Some(format!("the task record has an error: {reason}"))
+            }
+            _ if circles.contains(&u) => Some("the task stands in a dependency circle".to_string()),
+            _ => None,
+        };
+        match (mark, refusal) {
+            (Err(why), _) => ignored.push(IgnoredMark {
+                task_id: entry.task_id.clone(),
+                mark: None,
+                why: format!("the mark is malformed: {why}"),
+            }),
+            (Ok(mark), Some(why)) => ignored.push(IgnoredMark {
+                task_id: entry.task_id.clone(),
+                mark: Some(mark.clone()),
+                why,
+            }),
+            (Ok(mark), None) => candidates.push((u, mark.clone())),
+        }
+    }
+    (candidates, ignored)
+}
+
+/// The ready tasks a mark on `marked` reaches: the marked task when it is
+/// ready and every ready task it needs, directly or through others, whatever
+/// else those wait on; the walk does not pass through a task in a circle.
+/// Also returns the waits outside the records on the way, and the steps.
+fn mark_walk(
+    entries: &[Entry],
+    needs: &[TaskNeeds],
+    inputs: &[OrderInput],
+    graph: &NeedGraph,
+    circles: &std::collections::HashSet<usize>,
+    marked: usize,
+) -> (Vec<usize>, Vec<OutsideWait>, usize) {
+    let mut steps = 0usize;
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = vec![marked];
+    seen.insert(marked);
+    let mut carriers = Vec::new();
+    let mut outside = Vec::new();
+    while let Some(x) = stack.pop() {
+        steps += 1;
+        if entries[x].state == State::Ready {
+            carriers.push(x);
+        } else {
+            for reason in &inputs[x].outside {
+                outside.push(OutsideWait {
+                    task_id: entries[x].task_id.clone(),
+                    reason: reason.clone(),
+                });
+            }
+        }
+        if circles.contains(&x) {
+            continue;
+        }
+        let TaskNeeds::Unmet(ids) = &needs[x] else {
+            continue;
+        };
+        for id in ids {
+            steps += 1;
+            match graph.index.get(id) {
+                Some(&v) => {
+                    if seen.insert(v) {
+                        stack.push(v);
+                    }
+                }
+                None => outside.push(OutsideWait {
+                    task_id: entries[x].task_id.clone(),
+                    reason: format!("needs {id}, which is not an open task here"),
+                }),
+            }
+        }
+    }
+    outside.sort_by(|left, right| {
+        crate::ids::compare_ids(&left.task_id, &right.task_id)
+            .then_with(|| left.reason.cmp(&right.reason))
+    });
+    outside.dedup();
+    (carriers, outside, steps)
+}
+
+/// The one mark that counts in this repository (paper 4.2): the newest mark
+/// that some ready task can carry, by `at`, then by the later id in the
+/// repository's own id order (`compare_ids`, which also orders old ids with
+/// two number groups). A newer mark that no ready task can carry is named as
+/// such and hides nobody. Gives the winning mark to every ready task it
+/// reaches ([`mark_walk`]) and returns it with what decided it, the ignored
+/// marks and the steps taken.
+#[allow(clippy::too_many_lines)]
+fn choose_and_carry_mark(
+    entries: &mut [Entry],
+    needs: &[TaskNeeds],
+    inputs: &[OrderInput],
+    graph: &NeedGraph,
+    circles: &std::collections::HashSet<usize>,
+) -> (Option<MarkReport>, Vec<IgnoredMark>, usize) {
+    use std::fmt::Write as _;
+    let (mut candidates, mut ignored) = mark_candidates(entries, needs, inputs, circles);
+    candidates.sort_by(|left, right| {
+        right.1.at.cmp(&left.1.at).then_with(|| {
+            crate::ids::compare_ids(&entries[right.0].task_id, &entries[left.0].task_id)
+        })
+    });
+    let mut steps = 0usize;
+    // Every mark is walked, so the explanation credits only marks that a
+    // ready task really carries.
+    let mut walked_marks = Vec::new();
+    for candidate in candidates {
+        let (carriers, outside, walked) =
+            mark_walk(entries, needs, inputs, graph, circles, candidate.0);
+        steps += walked;
+        walked_marks.push((candidate, carriers, outside));
+    }
+    let sort = |ignored: &mut Vec<IgnoredMark>| {
+        ignored.sort_by(|left, right| crate::ids::compare_ids(&left.task_id, &right.task_id));
+    };
+    let uncarried_why = |outside: &[OutsideWait]| {
+        let mut why =
+            "no ready task can carry it: neither the task nor a ready task it needs can start"
+                .to_string();
+        for wait in outside {
+            let _ = write!(why, "; {} waits: {}", wait.task_id, wait.reason);
+        }
+        why
+    };
+    let Some(position) = walked_marks
+        .iter()
+        .position(|(_, carriers, _)| !carriers.is_empty())
+    else {
+        for ((u, other), _, outside) in walked_marks {
+            ignored.push(IgnoredMark {
+                task_id: entries[u].task_id.clone(),
+                mark: Some(other),
+                why: uncarried_why(&outside),
+            });
+        }
+        sort(&mut ignored);
+        return (None, ignored, steps);
+    };
+    let ((w, mark), carriers, outside) = walked_marks.remove(position);
+    let winner_id = entries[w].task_id.clone();
+    // Marks a ready task also carries at the same time: the id order decided.
+    let mut tied = Vec::new();
+    // Marks no ready task carries that would otherwise have won.
+    let (mut newer, mut same_time) = (Vec::new(), Vec::new());
+    for ((u, other), other_carriers, other_outside) in walked_marks {
+        let id = entries[u].task_id.clone();
+        let why = if other_carriers.is_empty() {
+            if other.at > mark.at {
+                newer.push(id.clone());
+            } else if other.at == mark.at && position > 0 {
+                same_time.push(id.clone());
+            }
+            uncarried_why(&other_outside)
+        } else if other.at == mark.at {
+            tied.push(id.clone());
+            format!("the mark on {winner_id} has the same time and comes later in the repository's id order, so it wins")
+        } else {
+            format!("the later mark on {winner_id} ({}) wins", mark.at)
+        };
+        ignored.push(IgnoredMark {
+            task_id: id,
+            mark: Some(other),
+            why,
+        });
+    }
+    // A same-time mark without a carrier is named only when its id comes
+    // later, so that it would have won with a carrier.
+    same_time.retain(|id| crate::ids::compare_ids(id, &winner_id) == std::cmp::Ordering::Greater);
+    let mut decided = if tied.is_empty() {
+        "the newest mark that a ready task can carry".to_string()
+    } else {
+        format!(
+            "the same time as the mark on {}, which a ready task also carries; {winner_id} comes later in the repository's id order",
+            tied.join(", ")
+        )
+    };
+    if !newer.is_empty() {
+        let _ = write!(
+            decided,
+            "; the newer mark on {} has no ready task to carry it",
+            newer.join(", ")
+        );
+    }
+    if !same_time.is_empty() {
+        let _ = write!(
+            decided,
+            "; the mark on {} has the same time but no ready task to carry it",
+            same_time.join(", ")
+        );
+    }
+    sort(&mut ignored);
+    for x in carriers {
+        entries[x].order.first = Some(CarriedMark {
+            task_id: winner_id.clone(),
+            mark: mark.clone(),
+        });
+    }
+    let report = MarkReport {
+        task_id: winner_id,
+        mark,
+        state: entries[w].state,
+        outside,
+        decided,
+    };
+    (Some(report), ignored, steps)
+}
+
+/// Unmet needs of one open task when waiting counts are requested, and
+/// whether the task also waits on something outside the records' task graph
+/// (a Blocker, a hold, an unready spec, another line). Tasks with no
+/// dependencies or already proven ready, landed or active skip per-edge
+/// re-checks.
+fn needs_for_open_task(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    record: &Record,
+    reference: &str,
+    raw_state: State,
+    state: State,
+) -> (TaskNeeds, Vec<String>) {
+    if state == State::Invalid {
+        return (
+            TaskNeeds::Invalid("the task record has an error".into()),
+            Vec::new(),
+        );
+    }
+    if matches!(raw_state, State::Ready | State::Landed | State::Active) {
+        return (TaskNeeds::Unmet(Vec::new()), Vec::new());
+    }
+    let mut outside: Vec<String> =
+        super::work_start::outside_wait(repo, records, &record.id, reference)
+            .into_iter()
+            .collect();
+    if outside.is_empty() && raw_state == State::Blocked {
+        outside.push(format!("{} is blocked", record.id));
+    }
+    if record.depends_on.is_empty() {
+        return (TaskNeeds::Unmet(Vec::new()), outside);
+    }
+    let (needs, edges) = eval_unmet_needs(repo, records, record, reference);
+    outside.extend(edges);
+    (needs, outside)
+}
+
+fn record_epic_progress(epics: &mut BTreeMap<String, EpicProgress>, record: &Record) {
+    if let Some(epic) = &record.epic_id {
+        let progress = epics.entry(epic.clone()).or_default();
+        progress.total += 1;
+        progress.complete += usize::from(record.status == "complete");
+        progress.cancelled += usize::from(record.status == "cancelled");
+    }
+}
+
+/// Order entries by state (`Ready` first; within `Ready`, the tasks that carry
+/// the `first` mark, then the earliest feature place with tasks without a
+/// place last, then most waiting open tasks when computed, then task id
+/// number so `TSK-999` precedes `TSK-1000`; other states by task id number),
+/// and the landed branch names by id number.
+fn sort_backlog(out: &mut Backlog) {
     out.entries.sort_by(|left, right| {
         left.state
             .cmp(&right.state)
+            .then_with(|| {
+                if left.state == State::Ready {
+                    right
+                        .order
+                        .first
+                        .is_some()
+                        .cmp(&left.order.first.is_some())
+                        .then_with(|| {
+                            // No place sorts after every place, whatever
+                            // number a place holds.
+                            let place = |entry: &Entry| {
+                                let place = entry.order.order_place();
+                                (place.is_none(), place)
+                            };
+                            place(left).cmp(&place(right))
+                        })
+                        .then_with(|| {
+                            right
+                                .waiting_tasks
+                                .unwrap_or(0)
+                                .cmp(&left.waiting_tasks.unwrap_or(0))
+                        })
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then_with(|| crate::ids::compare_ids(&left.task_id, &right.task_id))
     });
     out.landed.sort_by(|a, b| crate::ids::compare_ids(a, b));
+    out.skipped.sort_by(|left, right| {
+        crate::ids::compare_ids(&left.path, &right.path).then_with(|| left.at.cmp(&right.at))
+    });
+    out.skipped.dedup();
 }
 
 /// What a task's state is judged against: the records on one target tip.
@@ -1029,9 +2072,11 @@ struct Judged<'a> {
 }
 
 /// The state and reason of one open task, and the landed branches that make
-/// it [`State::Landed`]; `None` for a closed task. Only a task that would
-/// otherwise be ready can be finished without its record knowing: a claim, a
-/// hold or a missing dependency already keeps it out of the ready list.
+/// it [`State::Landed`]; `None` for a closed task. A damaged `complete` or
+/// `cancelled` record still surfaces as [`State::Invalid`] ("Record error") so
+/// record corruption is never hidden. Only a task that would otherwise be ready
+/// can be finished without its record knowing: a claim, a hold or a missing
+/// dependency already keeps it out of the ready list.
 fn derive_state(
     on: &Judged<'_>,
     record: &Record,
@@ -1039,6 +2084,7 @@ fn derive_state(
     done: &[GitName],
     unclaimed: bool,
 ) -> Option<(State, String, Vec<GitName>)> {
+    let closed = matches!(record.status.as_str(), "complete" | "cancelled");
     match validate_anchored_task(on.repo, on.records, &record.id, on.reference) {
         Ok(_) if unclaimed => {
             let landed = landed_work_branches(on.repo, on.line, claims, done, on.tip, &record.id);
@@ -1052,9 +2098,26 @@ fn derive_state(
         Err(error) => {
             let state = match error.not_ready() {
                 NotReady::Closed => return None,
+                NotReady::Invalid => State::Invalid,
+                NotReady::Waiting if closed => {
+                    for dep in &record.depends_on {
+                        if let Err(dep_err) = super::work_start::check_dependency(
+                            on.repo,
+                            on.records,
+                            &record.id,
+                            on.reference,
+                            dep,
+                        ) {
+                            if dep_err.not_ready() == NotReady::Invalid {
+                                return Some((State::Invalid, dep_err.to_string(), Vec::new()));
+                            }
+                        }
+                    }
+                    return None;
+                }
+                NotReady::Blocked if closed => return None,
                 NotReady::Blocked => State::Blocked,
                 NotReady::Waiting => State::Waiting,
-                NotReady::Invalid => State::Invalid,
             };
             Some((state, error.to_string(), Vec::new()))
         }
@@ -1110,10 +2173,11 @@ fn tasks_of_tip<'a>(
     here
 }
 
-/// The [`backlog`] for a caller that only shows it (`orient`, `work next` and
-/// `status`): the targets and the dependencies on other lines hold mostly the
-/// same records, so each blob is opened once for this one view. A caller that
-/// writes anything from the answer uses [`backlog`].
+/// The [`backlog`] for a caller that only shows it (`orient` and `status`):
+/// the targets and the dependencies on other lines hold mostly the same
+/// records, so each blob is opened once for this one view. Does not compute
+/// `work next` waiting counts. A caller that writes anything from the answer
+/// uses [`backlog`].
 ///
 /// # Errors
 ///
@@ -1121,6 +2185,18 @@ fn tasks_of_tip<'a>(
 pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
     let _view = super::work_start::records_once();
     backlog(repo_root)
+}
+
+/// The [`backlog`] for `work next`: shares one record view, counts how many
+/// open tasks wait on each ready task (with the same per-edge readiness rules),
+/// and orders ready tasks most-waited-on first then by id.
+///
+/// # Errors
+///
+/// Returns the reason when the repository or a target tip cannot be read.
+pub fn backlog_for_next(repo_root: &Path) -> Result<Backlog, String> {
+    let _view = super::work_start::records_once();
+    compute_backlog(repo_root, true)
 }
 
 /// Compute the backlog from the last-fetched refs. Makes no network call.
@@ -1132,6 +2208,64 @@ pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
 /// Returns the reason when the repository or a target tip cannot be read.
 #[allow(clippy::too_many_lines)]
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
+    compute_backlog(repo_root, false)
+}
+
+/// What `work next` reads per open task beyond its state, and the order it
+/// gives once every task is read.
+#[derive(Default)]
+struct NextOrder {
+    needs: Vec<TaskNeeds>,
+    inputs: Vec<OrderInput>,
+}
+
+impl NextOrder {
+    /// Read one open task's needs, outside waits, mark and feature place;
+    /// `states` holds its state before and after a claim makes it active.
+    fn read(
+        &mut self,
+        repo: &Repository,
+        records: &BTreeMap<String, Record>,
+        record: &Record,
+        reference: &str,
+        states: (State, State),
+    ) -> Order {
+        let (needs, outside) =
+            needs_for_open_task(repo, records, record, reference, states.0, states.1);
+        self.needs.push(needs);
+        self.inputs.push(OrderInput {
+            outside,
+            mark: record.first.clone(),
+        });
+        Order {
+            place: record
+                .epic_id
+                .as_deref()
+                .and_then(|epic| records.get(epic))
+                .filter(|epic| epic.kind == RecordKind::Epic)
+                .and_then(|epic| epic.place),
+            ..Order::default()
+        }
+    }
+
+    /// Count the waiting work, lift places and carry the mark.
+    fn apply(self, out: &mut Backlog) {
+        let graph = NeedGraph::new(&out.entries, &self.needs);
+        let (_, reached) = waiting_counts(&mut out.entries, &graph);
+        let (first, ignored, _) = apply_order(
+            &mut out.entries,
+            &self.needs,
+            &self.inputs,
+            &graph,
+            &reached,
+        );
+        out.first = first;
+        out.ignored_marks = ignored;
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     // Readiness reads only what is here. A partial clone may lack objects
@@ -1148,11 +2282,13 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     };
     // Each declared target resolved once, as `work start` resolves it.
     let mut resolved = Targets::new(repo_root, &repo);
+    let declared = declared_targets(repo_root, &mut out.skipped)?;
     let tips = read_tips(
         &repo,
         &mut resolved,
-        declared_targets(repo_root)?,
+        declared,
         &mut out.snapshots,
+        &mut out.skipped,
     )?;
     let mut resolve = |declared: &str| resolved.resolve(declared);
 
@@ -1179,16 +2315,12 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let mut landings = Landings::new(&repo, repo_root);
     landings.prepare_all(tip_claims(&tips, &planned, &scans));
     // Then each tip's tasks are judged one by one.
+    let mut next = with_waiting_counts.then(NextOrder::default);
     for ((_, reference, tip, records), (remotes, here)) in tips.iter().zip(planned) {
         let carried = &scans[&remotes];
         let land_line = LandLine::new();
         for (record, declared) in here {
-            if let Some(epic) = &record.epic_id {
-                let progress = out.epics.entry(epic.clone()).or_default();
-                progress.total += 1;
-                progress.complete += usize::from(record.status == "complete");
-                progress.cancelled += usize::from(record.status == "cancelled");
-            }
+            record_epic_progress(&mut out.epics, record);
             let claims = carried
                 .claims
                 .get(&record.id)
@@ -1212,7 +2344,7 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                 tip: *tip,
                 line: &land_line,
             };
-            let Some((state, reason, landed_work)) =
+            let Some((raw_state, reason, landed_work)) =
                 derive_state(&judged_on, record, claims, &done, names.is_empty())
             else {
                 continue;
@@ -1220,11 +2352,14 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
             // A claim on a waiting task makes it active; a Blocker or an
             // invalid record keeps precedence over any branch, which is still
             // listed with the entry.
-            let state = if state == State::Waiting && !names.is_empty() {
+            let state = if raw_state == State::Waiting && !names.is_empty() {
                 State::Active
             } else {
-                state
+                raw_state
             };
+            let order = next.as_mut().map_or_else(Order::default, |next| {
+                next.read(&repo, records, record, reference, (raw_state, state))
+            });
             out.entries.push(Entry {
                 task_id: record.id.clone(),
                 title: record.title.clone(),
@@ -1240,10 +2375,15 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                     .collect(),
                 landed_branch_names: landed_work.iter().map(exact_text).collect(),
                 informational_branches: carried.information(&record.id, reference),
+                waiting_tasks: None,
+                order,
             });
         }
     }
-    sort_by_state_then_id(&mut out);
+    if let Some(next) = next {
+        next.apply(&mut out);
+    }
+    sort_backlog(&mut out);
     out.landed.dedup();
     Ok(out)
 }
@@ -1658,7 +2798,14 @@ pub fn target_tasks(repo_root: &Path) -> Result<BTreeMap<String, TargetTask>, St
         is_recognised_landing(&branch, &lines)
             .then(|| (format!("refs/remotes/{remote}/{branch}"), branch))
     };
-    let landing: BTreeSet<(String, String)> = declared_targets(repo_root)?
+    // This reader still refuses on a record it cannot read; only the lists
+    // that show work leave such a record out.
+    let mut unreadable = Vec::new();
+    let declared = declared_targets(repo_root, &mut unreadable)?;
+    if let Some(record) = unreadable.first() {
+        return Err(format!("{}: {}", record.path, record.reason));
+    }
+    let landing: BTreeSet<(String, String)> = declared
         .iter()
         .chain(default.iter())
         .filter_map(|declared| tracking(declared))
@@ -4981,5 +6128,1448 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// TSK-1838 AC-1: `work next` lists Ready tasks by how many open tasks wait
+    /// on them directly or through others (most first, ties by id), counts work
+    /// freed on another line, ignores complete and cancelled tasks, never places
+    /// Blocked or Waiting tasks before Ready ones, and keeps non-Ready states in
+    /// id order.
+    #[test]
+    fn ready_work_that_frees_the_most_waiting_work_comes_first() {
+        let dir = repo();
+        let root = dir.path();
+        epic(root, "EPC-002", "in_progress");
+        let other_line = "integration/EPC-002-other";
+
+        // TSK-001: Ready, 0 open waiting (closed/cancelled dependents do not count).
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-010", "complete", "[TSK-001]", "");
+        task(root, "TSK-011", "cancelled", "[TSK-001]", "");
+
+        // TSK-002: Ready, 1 open task waits.
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-012", "todo", "[TSK-002]", "");
+
+        // TSK-003: Ready, 3 open tasks wait through a diamond (counted once each).
+        task(root, "TSK-003", "todo", "[]", "");
+        task(root, "TSK-013", "todo", "[TSK-003]", "");
+        task(root, "TSK-014", "todo", "[TSK-003]", "");
+        task(root, "TSK-015", "todo", "[TSK-013, TSK-014]", "");
+
+        // TSK-004: Ready, 1 open task waits (ties with TSK-002; id order wins).
+        task(root, "TSK-004", "todo", "[]", "");
+        task(root, "TSK-016", "todo", "[TSK-004]", "");
+
+        // Blocked tasks: TSK-006 has 4 open dependents, TSK-005 has 0; neither
+        // precedes Ready tasks and Blocked stays in id order.
+        task(root, "TSK-005", "blocked", "[]", "");
+        task(root, "TSK-006", "blocked", "[]", "");
+        task(root, "TSK-017", "todo", "[TSK-006]", "");
+        task(root, "TSK-018", "todo", "[TSK-017]", "");
+        task(root, "TSK-019", "todo", "[TSK-018]", "");
+        task(root, "TSK-020", "todo", "[TSK-019]", "");
+
+        // Cross-line: TSK-007 on EPC-002's line frees 2 open tasks on main.
+        task_in(
+            root,
+            "TSK-007",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[]",
+            "",
+        );
+        task(root, "TSK-021", "todo", "[TSK-007]", "");
+        task(root, "TSK-022", "todo", "[TSK-021]", "");
+
+        commit(root, "plan backlog");
+        run(root, &["branch", other_line]);
+
+        let view = backlog_for_next(root).unwrap();
+        let ready: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                ("TSK-003", Some(3)),
+                ("TSK-007", Some(2)),
+                ("TSK-002", Some(1)),
+                ("TSK-004", Some(1)),
+                ("TSK-001", Some(0)),
+            ]
+        );
+
+        // Waiting and Blocked never come before Ready and keep their id order.
+        let states: Vec<State> = view.entries.iter().map(|e| e.state).collect();
+        assert!(states.windows(2).all(|pair| pair[0] <= pair[1]));
+
+        let waiting: Vec<&str> = view
+            .in_state(State::Waiting)
+            .map(|e| e.task_id.as_str())
+            .collect();
+        assert_eq!(
+            waiting,
+            [
+                "TSK-012", "TSK-013", "TSK-014", "TSK-015", "TSK-016", "TSK-017", "TSK-018",
+                "TSK-019", "TSK-020", "TSK-021", "TSK-022",
+            ]
+        );
+
+        let blocked: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Blocked)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(blocked, [("TSK-005", None), ("TSK-006", None)]);
+    }
+
+    /// TSK-1838 failure boundary: a dependency cycle (multi-node or self-loop)
+    /// or an invalid record is skipped by the count, keeps its state, never
+    /// hangs, and lets involved ready tasks fall back to id order.
+    #[test]
+    fn waiting_count_skips_cycles_and_invalid_records_without_hanging() {
+        let dir = repo();
+        let root = dir.path();
+
+        task(root, "TSK-001", "todo", "[]", "");
+        // Two-node cycle plus a downstream task that depends only on the cycle.
+        task(root, "TSK-002", "todo", "[TSK-001, TSK-003]", "");
+        task(root, "TSK-003", "todo", "[TSK-002]", "");
+        task(root, "TSK-004", "todo", "[TSK-002]", "");
+        // Self-loop that also names TSK-001.
+        task(root, "TSK-005", "todo", "[TSK-001, TSK-005]", "");
+        // Invalid standalone record (missing standalone_reason) naming TSK-001,
+        // plus a task depending on it.
+        task_in(root, "TSK-006", None, "main", "todo", "[TSK-001]", "");
+        let invalid_text = fs::read_to_string(root.join("project-management/tasks/TSK-006.md"))
+            .unwrap()
+            .replace(
+                "standalone_reason: \"a one-off fix\"",
+                "standalone_reason: null",
+            );
+        fs::write(
+            root.join("project-management/tasks/TSK-006.md"),
+            invalid_text,
+        )
+        .unwrap();
+        task(root, "TSK-007", "todo", "[TSK-006]", "");
+        // Control ready tasks: TSK-008 has 1 valid dependent; TSK-010 has 0.
+        task(root, "TSK-008", "todo", "[]", "");
+        task(root, "TSK-009", "todo", "[TSK-008]", "");
+        task(root, "TSK-010", "todo", "[]", "");
+        commit(root, "cycles and invalid record");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(entry(&view, "TSK-006").state, State::Invalid);
+        assert_eq!(entry(&view, "TSK-006").waiting_tasks, None);
+        for cyclic in ["TSK-002", "TSK-003", "TSK-005"] {
+            assert_eq!(entry(&view, cyclic).state, State::Waiting);
+            assert_eq!(entry(&view, cyclic).waiting_tasks, None);
+        }
+        let ready: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                ("TSK-008", Some(1)),
+                ("TSK-001", Some(0)),
+                ("TSK-010", Some(0)),
+            ]
+        );
+    }
+
+    /// Review point 1: only edges that are actually unmet under readiness
+    /// (including research pins and target-relative status) contribute; a
+    /// satisfied research pin or a predecessor already complete on the waiter's
+    /// target adds nothing.
+    #[test]
+    fn satisfied_research_pin_and_target_needs_add_nothing_to_waiting_count() {
+        let dir = repo();
+        let root = dir.path();
+        epic(root, "EPC-002", "in_progress");
+        let other_line = "integration/EPC-002-other";
+
+        task(root, "TSK-001", "complete", "[]", "");
+        let done_sha = commit(root, "TSK-001 complete");
+
+        // On other_line, TSK-001 stays complete while TSK-004 is todo; TSK-005
+        // targets other_line with both dependencies, so only TSK-004 is unmet.
+        run(root, &["switch", "-q", "-c", other_line]);
+        task(root, "TSK-004", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-005",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[TSK-001, TSK-004]",
+            "",
+        );
+        commit(root, "other line with TSK-001 already complete");
+
+        // On main, reopen TSK-001 to todo (Ready). TSK-002 (blocked) and
+        // TSK-003 (waiting on TSK-004) hold a satisfied research pin to done_sha
+        // so neither waits on TSK-001; TSK-006 has an unpinned research edge,
+        // which finishing TSK-001 never meets, so it is a wait of its own and
+        // no task waits on TSK-001 (outside read point 2).
+        run(root, &["switch", "-q", "main"]);
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-004", "todo", "[]", "");
+        let met_pin = format!("[{{id: TSK-001, kind: research, pin: \"{done_sha}\"}}]");
+        let met_pin_and_open =
+            format!("[{{id: TSK-001, kind: research, pin: \"{done_sha}\"}}, TSK-004]");
+        task(root, "TSK-002", "blocked", &met_pin, "");
+        task(root, "TSK-003", "todo", &met_pin_and_open, "");
+        task(
+            root,
+            "TSK-006",
+            "todo",
+            "[{id: TSK-001, kind: research}]",
+            "",
+        );
+        task_in(
+            root,
+            "TSK-005",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[TSK-001, TSK-004]",
+            "",
+        );
+        commit(root, "main reopened TSK-001");
+
+        let view = backlog_for_next(root).unwrap();
+        let ready: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(ready, [("TSK-004", Some(2)), ("TSK-001", Some(0))]);
+    }
+
+    /// Review point 2: an open predecessor listed before a missing record in
+    /// `depends_on` must not hide that invalid record; both orders yield the
+    /// same count.
+    #[test]
+    fn depends_on_order_does_not_hide_a_later_missing_record() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-003", "todo", "[]", "");
+        task(root, "TSK-004", "todo", "[TSK-003]", "");
+        // Missing record first vs missing record after an open predecessor.
+        task(root, "TSK-005", "todo", "[TSK-999, TSK-001]", "");
+        task(root, "TSK-006", "todo", "[TSK-002, TSK-999]", "");
+        task(root, "TSK-007", "todo", "[TSK-006]", "");
+        commit(root, "missing predecessor in both orders");
+
+        let view = backlog_for_next(root).unwrap();
+        let ready: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                ("TSK-003", Some(1)),
+                ("TSK-001", Some(0)),
+                ("TSK-002", Some(0)),
+            ]
+        );
+    }
+
+    /// Review point 3: a damaged `complete` or `cancelled` record must still
+    /// appear as `State::Invalid` ("Record error"), while staying out of the
+    /// waiting count; a valid closed task with an open dependency stays closed.
+    #[test]
+    fn damaged_complete_or_cancelled_record_stays_invalid_and_is_not_counted() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        // Damaged complete standalone task (missing standalone_reason).
+        task_in(root, "TSK-002", None, "main", "complete", "[TSK-001]", "");
+        let damaged_complete = fs::read_to_string(root.join("project-management/tasks/TSK-002.md"))
+            .unwrap()
+            .replace(
+                "standalone_reason: \"a one-off fix\"",
+                "standalone_reason: null",
+            );
+        fs::write(
+            root.join("project-management/tasks/TSK-002.md"),
+            damaged_complete,
+        )
+        .unwrap();
+        // Damaged cancelled task whose missing dependency follows an open one.
+        task(root, "TSK-003", "cancelled", "[TSK-001, TSK-999]", "");
+        // Valid cancelled task depending on an open task: closed, not listed.
+        task(root, "TSK-004", "cancelled", "[TSK-001]", "");
+        commit(root, "damaged closed records");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(entry(&view, "TSK-002").state, State::Invalid);
+        assert_eq!(entry(&view, "TSK-002").waiting_tasks, None);
+        assert_eq!(entry(&view, "TSK-003").state, State::Invalid);
+        assert_eq!(entry(&view, "TSK-003").waiting_tasks, None);
+        assert!(
+            !view.entries.iter().any(|e| e.task_id == "TSK-004"),
+            "valid cancelled task stays out of open backlog"
+        );
+        assert_eq!(entry(&view, "TSK-001").waiting_tasks, Some(0));
+    }
+
+    /// Review point 4: tasks without needs and subgraphs disconnected from
+    /// Ready tasks incur no walk steps, and `backlog_to_show` (used by `orient`
+    /// and `status`) skips waiting counts altogether.
+    #[test]
+    fn waiting_count_skips_unrelated_work_and_orient_status_backlog() {
+        fn make_entry(id_num: usize, state: State) -> Entry {
+            Entry {
+                task_id: format!("TSK-{id_num:04}"),
+                title: format!("task {id_num}"),
+                epic_id: Some("EPC-001".to_string()),
+                target: "main".to_string(),
+                state,
+                reason: String::new(),
+                branches: Vec::new(),
+                landed_branches: Vec::new(),
+                landed_branch_names: Vec::new(),
+                branch_names: Vec::new(),
+                informational_branches: Vec::new(),
+                waiting_tasks: None,
+                order: Order::default(),
+            }
+        }
+
+        // 1,000 tasks with no needs: zero graph-walk steps.
+        let mut isolated: Vec<Entry> = (1..=1_000).map(|n| make_entry(n, State::Ready)).collect();
+        let no_needs: Vec<TaskNeeds> = (0..1_000).map(|_| TaskNeeds::Unmet(Vec::new())).collect();
+        assert_eq!(apply_waiting_counts(&mut isolated, &no_needs), 0);
+
+        // 990 isolated Ready tasks + 500 tasks behind a Blocked root + 10-task
+        // chain behind 1 Ready root: only the 10-task chain is walked.
+        let mut entries = Vec::new();
+        let mut needs = Vec::new();
+        for n in 1..=990 {
+            entries.push(make_entry(n, State::Ready));
+            needs.push(TaskNeeds::Unmet(Vec::new()));
+        }
+        entries.push(make_entry(991, State::Blocked));
+        needs.push(TaskNeeds::Unmet(Vec::new()));
+        for n in 992..=1_490 {
+            entries.push(make_entry(n, State::Waiting));
+            needs.push(TaskNeeds::Unmet(vec![format!("TSK-{:04}", n - 1)]));
+        }
+        entries.push(make_entry(1_491, State::Ready));
+        needs.push(TaskNeeds::Unmet(Vec::new()));
+        for n in 1_492..=1_500 {
+            entries.push(make_entry(n, State::Waiting));
+            needs.push(TaskNeeds::Unmet(vec![format!("TSK-{:04}", n - 1)]));
+        }
+        let steps = apply_waiting_counts(&mut entries, &needs);
+        assert!(
+            steps <= 80,
+            "walked outside the 10-node contributing subgraph: {steps} steps"
+        );
+        assert_eq!(entries[1_490].waiting_tasks, Some(9));
+        assert_eq!(entries[0].waiting_tasks, Some(0));
+        assert_eq!(entries[990].waiting_tasks, None);
+
+        // `backlog_to_show` (orient/status) does not compute waiting counts or
+        // reorder Ready tasks; `backlog_for_next` does.
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-003", "todo", "[TSK-002]", "");
+        task(root, "TSK-004", "todo", "[TSK-003]", "");
+        commit(root, "orient and status backlog");
+
+        let shown = backlog_to_show(root).unwrap();
+        let shown_ready: Vec<(&str, Option<usize>)> = shown
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(shown_ready, [("TSK-001", None), ("TSK-002", None)]);
+
+        let next = backlog_for_next(root).unwrap();
+        let next_ready: Vec<(&str, Option<usize>)> = next
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(next_ready, [("TSK-002", Some(2)), ("TSK-001", Some(0))]);
+    }
+
+    /// TSK-1838 scale check (review point 5): 1,000 invented tasks with deep
+    /// diamond chains (exponential path counts), a cycle and an invalid record
+    /// stay within a deterministic step budget and produce exact waiting counts
+    /// and Ready ordering.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn waiting_count_stays_fast_with_one_thousand_invented_tasks() {
+        fn push(
+            entries: &mut Vec<Entry>,
+            needs: &mut Vec<TaskNeeds>,
+            state: State,
+            task_needs: TaskNeeds,
+        ) -> String {
+            let id_num = entries.len() + 1;
+            let id = format!("TSK-{id_num:04}");
+            entries.push(Entry {
+                task_id: id.clone(),
+                title: format!("task {id_num}"),
+                epic_id: Some("EPC-001".to_string()),
+                target: "main".to_string(),
+                state,
+                reason: String::new(),
+                branches: Vec::new(),
+                landed_branches: Vec::new(),
+                landed_branch_names: Vec::new(),
+                branch_names: Vec::new(),
+                informational_branches: Vec::new(),
+                waiting_tasks: None,
+                order: Order::default(),
+            });
+            needs.push(task_needs);
+            id
+        }
+
+        let mut entries = Vec::with_capacity(1_000);
+        let mut needs: Vec<TaskNeeds> = Vec::with_capacity(1_000);
+
+        let root_zero = push(
+            &mut entries,
+            &mut needs,
+            State::Ready,
+            TaskNeeds::Unmet(Vec::new()),
+        );
+        let root_mid = push(
+            &mut entries,
+            &mut needs,
+            State::Ready,
+            TaskNeeds::Unmet(Vec::new()),
+        );
+        let root_top = push(
+            &mut entries,
+            &mut needs,
+            State::Ready,
+            TaskNeeds::Unmet(Vec::new()),
+        );
+
+        // 100 chained diamonds (300 waiting tasks) behind root_mid.
+        let mut prev = root_mid.clone();
+        for _ in 0..100 {
+            let left = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![prev.clone()]),
+            );
+            let right = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![prev]),
+            );
+            prev = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![left, right]),
+            );
+        }
+
+        // 200 chained diamonds (600 waiting tasks) plus an 86-task tail behind root_top.
+        let mut prev = root_top.clone();
+        for _ in 0..200 {
+            let left = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![prev.clone()]),
+            );
+            let right = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![prev]),
+            );
+            prev = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![left, right]),
+            );
+        }
+        for _ in 0..86 {
+            prev = push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(vec![prev]),
+            );
+        }
+
+        // 10-node cycle anchored at root_zero (must be skipped).
+        let cycle_start = entries.len() + 1;
+        for offset in 0..10 {
+            let next_in_cycle = cycle_start + ((offset + 1) % 10);
+            let mut task_deps = vec![format!("TSK-{next_in_cycle:04}")];
+            if offset == 0 {
+                task_deps.push(root_zero.clone());
+            }
+            push(
+                &mut entries,
+                &mut needs,
+                State::Waiting,
+                TaskNeeds::Unmet(task_deps),
+            );
+        }
+
+        // 1 invalid record pointing at root_zero (must be skipped).
+        let invalid_id = push(
+            &mut entries,
+            &mut needs,
+            State::Invalid,
+            TaskNeeds::Invalid("invented".into()),
+        );
+        assert_eq!(entries.len(), 1_000);
+
+        let mut view = Backlog {
+            entries,
+            ..Backlog::default()
+        };
+        let steps = apply_waiting_counts(&mut view.entries, &needs);
+        sort_backlog(&mut view);
+
+        assert!(
+            steps < 10_000,
+            "1,000-task waiting count took {steps} steps (expected linear in subgraph size)"
+        );
+        let ready: Vec<(&str, Option<usize>)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                (root_top.as_str(), Some(686)),
+                (root_mid.as_str(), Some(300)),
+                (root_zero.as_str(), Some(0)),
+            ]
+        );
+        assert_eq!(entry(&view, &invalid_id).state, State::Invalid);
+        assert_eq!(entry(&view, &invalid_id).waiting_tasks, None);
+        for offset in 0..10 {
+            let id = format!("TSK-{:04}", cycle_start + offset);
+            assert_eq!(entry(&view, &id).state, State::Waiting);
+            assert_eq!(entry(&view, &id).waiting_tasks, None);
+        }
+    }
+
+    fn epic_placed(root: &Path, id: &str, place: &str) {
+        fs::write(
+            root.join(format!("project-management/epics/{id}.md")),
+            format!("---\nid: {id}\ntitle: outcome\nstatus: in_progress\nwork_type: feat\nspecs: []\nplace: {place}\ncreated: 2026-09-27\n---\n"),
+        )
+        .unwrap();
+    }
+
+    fn mark(by: &str, at: &str) -> String {
+        format!("first: {{by: {by}, reason: \"outage {by}\", at: \"{at}\"}}\n")
+    }
+
+    fn ready_order(view: &Backlog) -> Vec<&str> {
+        view.in_state(State::Ready)
+            .map(|e| e.task_id.as_str())
+            .collect()
+    }
+
+    /// Order contract 2 and 4: a smaller place goes first; an epic without a
+    /// place and a standalone task come after every placed one, equal among
+    /// themselves; equal places fall to waiting work, then the number.
+    #[test]
+    fn ready_tasks_follow_the_feature_place_then_waiting_work_then_number() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "2");
+        epic_placed(root, "EPC-002", "1");
+        epic_placed(root, "EPC-003", "null");
+        epic_placed(root, "EPC-004", "2");
+        task_in(root, "TSK-001", Some("EPC-003"), "main", "todo", "[]", "");
+        task_in(root, "TSK-002", Some("EPC-003"), "main", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-003",
+            Some("EPC-003"),
+            "main",
+            "todo",
+            "[TSK-002]",
+            "",
+        );
+        task_in(root, "TSK-004", None, "main", "todo", "[]", "");
+        task(root, "TSK-005", "todo", "[]", "");
+        task_in(root, "TSK-006", Some("EPC-004"), "main", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-007",
+            Some("EPC-004"),
+            "main",
+            "todo",
+            "[TSK-006]",
+            "",
+        );
+        task_in(root, "TSK-008", Some("EPC-002"), "main", "todo", "[]", "");
+        commit(root, "placed features");
+
+        let view = backlog_for_next(root).unwrap();
+        // EPC-002 (1); EPC-001 and EPC-004 (2): TSK-006 has a waiter; then
+        // the unplaced: TSK-002 has a waiter, then TSK-001 and TSK-004.
+        assert_eq!(
+            ready_order(&view),
+            ["TSK-008", "TSK-006", "TSK-005", "TSK-002", "TSK-001", "TSK-004"]
+        );
+        assert_eq!(entry(&view, "TSK-008").order.place, Some(1));
+        assert_eq!(entry(&view, "TSK-004").order.place, None);
+        assert_eq!(entry(&view, "TSK-007").order.place, Some(2));
+        assert!(view.first.is_none() && view.ignored_marks.is_empty());
+    }
+
+    /// Order contract, lift: a ready task an open task of an earlier feature
+    /// needs, directly or through others, takes that place and names whose it
+    /// is; the lift stops at work that also waits on something outside.
+    #[test]
+    fn an_earlier_feature_lifts_the_ready_work_it_needs_only_through_inside_waits() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "5");
+        epic_placed(root, "EPC-002", "1");
+        epic_placed(root, "EPC-003", "3");
+        // TSK-001 (place 5) is needed by TSK-002 (5), which EPC-002's TSK-003
+        // needs: lifted to 1 through TSK-002.
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[TSK-001]", "");
+        task_in(
+            root,
+            "TSK-003",
+            Some("EPC-002"),
+            "main",
+            "todo",
+            "[TSK-002]",
+            "",
+        );
+        // TSK-004 (5) is needed by EPC-002's TSK-005, which is blocked: no
+        // lift. TSK-006 (5) is needed by EPC-002's TSK-007, which also needs a
+        // spec that is not approved: no lift.
+        task(root, "TSK-004", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-005",
+            Some("EPC-002"),
+            "main",
+            "blocked",
+            "[TSK-004]",
+            "",
+        );
+        task(root, "TSK-006", "todo", "[]", "");
+        fs::write(
+            root.join("project-management/specs/SPC-002.md"),
+            "---\nid: SPC-002\ntitle: draft contract\nstatus: draft\ncreated: 2026-09-27\n---\n",
+        )
+        .unwrap();
+        task_in(
+            root,
+            "TSK-007",
+            Some("EPC-002"),
+            "main",
+            "todo",
+            "[TSK-006]",
+            "",
+        );
+        let spec_task = fs::read_to_string(root.join("project-management/tasks/TSK-007.md"))
+            .unwrap()
+            .replace("specs: []", "specs: [SPC-002]");
+        fs::write(root.join("project-management/tasks/TSK-007.md"), spec_task).unwrap();
+        // TSK-008 (3) stays at its own place, earlier than 5.
+        task_in(root, "TSK-008", Some("EPC-003"), "main", "todo", "[]", "");
+        commit(root, "lifts");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(
+            ready_order(&view),
+            ["TSK-001", "TSK-008", "TSK-004", "TSK-006"]
+        );
+        let lifted = entry(&view, "TSK-001").order.lifted.clone().unwrap();
+        assert_eq!(
+            (
+                lifted.place,
+                lifted.task_id.as_str(),
+                lifted.epic_id.as_deref()
+            ),
+            (1, "TSK-003", Some("EPC-002"))
+        );
+        assert_eq!(entry(&view, "TSK-001").order.place, Some(5));
+        assert_eq!(entry(&view, "TSK-004").order.lifted, None);
+        assert_eq!(entry(&view, "TSK-006").order.lifted, None);
+    }
+
+    /// Order contract 1: the mark goes before every place; a marked task that
+    /// waits gives the mark to the ready tasks it needs, even through blocked
+    /// work, in place order among themselves; the outside wait is named.
+    #[test]
+    fn the_first_mark_lifts_the_ready_work_the_marked_task_needs() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "9");
+        epic_placed(root, "EPC-002", "1");
+        task_in(root, "TSK-001", Some("EPC-002"), "main", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-003", "todo", "[]", "");
+        task(root, "TSK-004", "blocked", "[TSK-003]", "");
+        task(
+            root,
+            "TSK-005",
+            "todo",
+            "[TSK-002, TSK-004]",
+            &mark("ana", "2026-12-27T15:00:00Z"),
+        );
+        commit(root, "marked waiting task");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(ready_order(&view), ["TSK-003", "TSK-002", "TSK-001"]);
+        let carried = entry(&view, "TSK-003").order.first.clone().unwrap();
+        assert_eq!(carried.task_id, "TSK-005");
+        assert_eq!(carried.mark.by, "ana");
+        assert_eq!(carried.mark.reason, "outage ana");
+        assert_eq!(entry(&view, "TSK-001").order.first, None);
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-005");
+        assert_eq!(first.state, State::Waiting);
+        assert_eq!(
+            first
+                .outside
+                .iter()
+                .map(|wait| wait.task_id.as_str())
+                .collect::<Vec<_>>(),
+            ["TSK-004"]
+        );
+    }
+
+    /// Mark rules: the later `at` wins, a larger number on equal times; the
+    /// others are named with why; a closed task's mark has ended and is
+    /// neither followed nor named; a malformed mark is named and not followed.
+    #[test]
+    fn the_later_mark_wins_and_ended_or_malformed_marks_give_no_order() {
+        let dir = repo();
+        let root = dir.path();
+        task(
+            root,
+            "TSK-001",
+            "todo",
+            "[]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-002",
+            "todo",
+            "[]",
+            &mark("bo", "2026-12-27T12:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-003",
+            "todo",
+            "[]",
+            &mark("cy", "2026-12-27T12:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-004",
+            "complete",
+            "[]",
+            &mark("di", "2026-12-28T00:00:00Z"),
+        );
+        task(root, "TSK-005", "todo", "[]", "first: {by: ed}\n");
+        task(root, "TSK-006", "todo", "[]", "");
+        commit(root, "marks");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(
+            (first.task_id.as_str(), first.mark.by.as_str()),
+            ("TSK-003", "cy")
+        );
+        assert_eq!(ready_order(&view)[0], "TSK-003");
+        let ignored: Vec<(&str, &str)> = view
+            .ignored_marks
+            .iter()
+            .map(|mark| (mark.task_id.as_str(), mark.why.as_str()))
+            .collect();
+        assert_eq!(ignored.len(), 3, "{ignored:?}");
+        assert_eq!(ignored[0].0, "TSK-001");
+        assert!(
+            ignored[0].1.contains("later mark on TSK-003"),
+            "{ignored:?}"
+        );
+        assert_eq!(ignored[1].0, "TSK-002");
+        assert!(ignored[1].1.contains("same time"), "{ignored:?}");
+        assert_eq!(ignored[2].0, "TSK-005");
+        assert!(ignored[2].1.contains("malformed"), "{ignored:?}");
+        for id in ["TSK-001", "TSK-002", "TSK-005", "TSK-006"] {
+            assert_eq!(entry(&view, id).order.first, None, "{id}");
+        }
+    }
+
+    /// Old records without `place` or `first` order exactly as before, and
+    /// the views for `orient` and `status` read no order at all.
+    #[test]
+    fn records_without_order_fields_keep_the_waiting_order() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "3");
+        task(
+            root,
+            "TSK-001",
+            "todo",
+            "[]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-003", "todo", "[TSK-002]", "");
+        commit(root, "order fields present");
+        let shown = backlog_to_show(root).unwrap();
+        assert!(shown.first.is_none());
+        assert!(shown.entries.iter().all(|e| e.order == Order::default()));
+        assert_eq!(ready_order(&shown), ["TSK-001", "TSK-002"]);
+    }
+
+    /// Review point 1: a marked task whose record has an error (a need that
+    /// does not exist, hidden behind an open one) or that stands in a circle
+    /// does not win; its mark is named with that reason and the next valid
+    /// mark counts.
+    #[test]
+    fn a_marked_task_with_a_record_error_or_in_a_circle_does_not_win() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-002", "todo", "[]", "");
+        task(
+            root,
+            "TSK-001",
+            "todo",
+            "[TSK-002, TSK-999]",
+            &mark("ana", "2026-12-27T12:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-004",
+            "todo",
+            "[TSK-005]",
+            &mark("bo", "2026-12-27T11:00:00Z"),
+        );
+        task(root, "TSK-005", "todo", "[TSK-004]", "");
+        task(
+            root,
+            "TSK-006",
+            "todo",
+            "[]",
+            &mark("cy", "2026-12-27T10:00:00Z"),
+        );
+        commit(root, "marks on damaged and circular tasks");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-006");
+        assert_eq!(ready_order(&view)[0], "TSK-006");
+        let ignored: Vec<(&str, &str)> = view
+            .ignored_marks
+            .iter()
+            .map(|mark| (mark.task_id.as_str(), mark.why.as_str()))
+            .collect();
+        assert_eq!(ignored.len(), 2, "{ignored:?}");
+        assert_eq!(ignored[0].0, "TSK-001");
+        assert!(ignored[0].1.contains("record has an error"), "{ignored:?}");
+        assert!(ignored[0].1.contains("TSK-999"), "{ignored:?}");
+        assert_eq!(ignored[1].0, "TSK-004");
+        assert!(ignored[1].1.contains("circle"), "{ignored:?}");
+    }
+
+    /// Review point 2: a task in a circle lifts nothing. A task that needs a
+    /// circle lends no place, and the mark does not pass through a circle to
+    /// the ready work behind it.
+    #[test]
+    fn a_circle_passes_on_neither_the_place_nor_the_mark() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "5");
+        epic_placed(root, "EPC-002", "1");
+        task(root, "TSK-010", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-011",
+            Some("EPC-002"),
+            "main",
+            "todo",
+            "[TSK-010, TSK-012]",
+            "",
+        );
+        task(root, "TSK-012", "todo", "[TSK-013]", "");
+        task(root, "TSK-013", "todo", "[TSK-012]", "");
+        task(
+            root,
+            "TSK-020",
+            "todo",
+            "[TSK-021]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        task(root, "TSK-021", "todo", "[TSK-022, TSK-023]", "");
+        task(root, "TSK-022", "todo", "[TSK-021]", "");
+        task(root, "TSK-023", "todo", "[]", "");
+        commit(root, "circles");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(entry(&view, "TSK-010").order.lifted, None);
+        // Only a circle stands between TSK-020 and ready work, so no ready
+        // task can carry its mark: it is named and hides nobody.
+        assert!(view.first.is_none());
+        let ignored = &view.ignored_marks;
+        assert_eq!(ignored.len(), 1, "{ignored:?}");
+        assert_eq!(ignored[0].task_id, "TSK-020");
+        assert!(
+            ignored[0].why.contains("no ready task can carry it"),
+            "{ignored:?}"
+        );
+        assert_eq!(entry(&view, "TSK-023").order.first, None);
+        assert_eq!(entry(&view, "TSK-010").order.first, None);
+    }
+
+    /// Review point 3: the outside wait names the need that waits on the
+    /// other line, not the task's first readiness reason.
+    #[test]
+    fn the_outside_wait_names_the_need_on_the_other_line() {
+        let dir = repo();
+        let root = dir.path();
+        let other_line = "integration/EPC-002-other";
+        epic(root, "EPC-002", "in_progress");
+        task_in(
+            root,
+            "TSK-031",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[]",
+            "",
+        );
+        commit(root, "plan");
+        run(root, &["switch", "-q", "-c", other_line]);
+        task_in(
+            root,
+            "TSK-031",
+            Some("EPC-002"),
+            other_line,
+            "complete",
+            "[]",
+            "",
+        );
+        commit(root, "TSK-031 complete on its line");
+        run(root, &["switch", "-q", "main"]);
+        task(root, "TSK-030", "todo", "[]", "");
+        task(
+            root,
+            "TSK-032",
+            "todo",
+            "[TSK-030, TSK-031]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        commit(root, "marked task needing work on another line");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-032");
+        assert!(
+            first.outside.iter().any(|wait| wait.task_id == "TSK-032"
+                && wait.reason.contains("TSK-031")
+                && wait.reason.contains(other_line)),
+            "{:?}",
+            first.outside
+        );
+        assert!(
+            !first
+                .outside
+                .iter()
+                .any(|wait| wait.reason.contains("TSK-030")),
+            "{:?}",
+            first.outside
+        );
+        assert_eq!(
+            entry(&view, "TSK-030").order.first.clone().unwrap().task_id,
+            "TSK-032"
+        );
+    }
+
+    /// Review point 4: no place sorts after every place, whatever its number.
+    #[test]
+    fn no_place_sorts_after_the_largest_place() {
+        let placed = |id: &str, place: Option<u64>, waiting: usize| Entry {
+            task_id: id.to_string(),
+            title: String::new(),
+            epic_id: None,
+            target: "main".to_string(),
+            state: State::Ready,
+            reason: String::new(),
+            branches: Vec::new(),
+            landed_branches: Vec::new(),
+            landed_branch_names: Vec::new(),
+            branch_names: Vec::new(),
+            informational_branches: Vec::new(),
+            waiting_tasks: Some(waiting),
+            order: Order {
+                place,
+                ..Order::default()
+            },
+        };
+        let mut view = Backlog {
+            entries: vec![
+                placed("TSK-001", None, 5),
+                placed("TSK-002", Some(u64::MAX), 0),
+            ],
+            ..Backlog::default()
+        };
+        sort_backlog(&mut view);
+        assert_eq!(ready_order(&view), ["TSK-002", "TSK-001"]);
+    }
+
+    /// Review point 8: the records of another line are read once per call,
+    /// not once per need: 1,000 tasks that each need a different task
+    /// finished on one other line, judged from real records.
+    #[test]
+    fn another_lines_records_are_read_once_per_call() {
+        let dir = repo();
+        let root = dir.path();
+        let other_line = "integration/EPC-002-other";
+        epic(root, "EPC-002", "in_progress");
+        for n in 0..1_000 {
+            task_in(
+                root,
+                &format!("TSK-{}", 2_000 + n),
+                Some("EPC-002"),
+                other_line,
+                "todo",
+                "[]",
+                "",
+            );
+        }
+        commit(root, "plan the line");
+        run(root, &["switch", "-q", "-c", other_line]);
+        for n in 0..1_000 {
+            task_in(
+                root,
+                &format!("TSK-{}", 2_000 + n),
+                Some("EPC-002"),
+                other_line,
+                "complete",
+                "[]",
+                "",
+            );
+        }
+        commit(root, "the line finished its tasks");
+        run(root, &["switch", "-q", "main"]);
+        for n in 0..1_000 {
+            task(
+                root,
+                &format!("TSK-{}", 4_000 + n),
+                "todo",
+                &format!("[TSK-{}]", 2_000 + n),
+                "",
+            );
+        }
+        commit(root, "work that needs the line");
+
+        let line_tree = Repository::open(root)
+            .unwrap()
+            .revparse_single(other_line)
+            .unwrap()
+            .peel_to_tree()
+            .unwrap()
+            .id();
+        crate::workgraph::work_start::TREE_READS.with(|reads| reads.borrow_mut().clear());
+        let view = backlog_for_next(root).unwrap();
+        let reads = crate::workgraph::work_start::TREE_READS.with(|reads| reads.borrow().clone());
+        assert_eq!(view.in_state(State::Waiting).count(), 1_000);
+        assert_eq!(reads.get(&line_tree), Some(&1), "{reads:?}");
+        assert!(reads.values().all(|&count| count == 1), "{reads:?}");
+    }
+
+    /// TSK-1838: the old `priority` field gives no order. Records with it
+    /// and the same records without it list ready work the same way.
+    #[test]
+    fn the_old_priority_field_gives_no_order() {
+        let order_of = |with_priority: bool| {
+            let dir = repo();
+            let root = dir.path();
+            for (id, priority, deps) in [
+                ("TSK-001", "low", "[]"),
+                ("TSK-002", "critical", "[]"),
+                ("TSK-003", "high", "[]"),
+                ("TSK-004", "normal", "[TSK-003]"),
+            ] {
+                let extra = if with_priority {
+                    format!("priority: {priority}\n")
+                } else {
+                    String::new()
+                };
+                task(root, id, "todo", deps, &extra);
+            }
+            commit(root, "records");
+            let view = backlog_for_next(root).unwrap();
+            view.entries
+                .iter()
+                .map(|e| (e.task_id.clone(), e.state, e.waiting_tasks))
+                .collect::<Vec<_>>()
+        };
+        let with = order_of(true);
+        assert_eq!(with, order_of(false));
+        let ready: Vec<&str> = with
+            .iter()
+            .filter(|(_, state, _)| *state == State::Ready)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        assert_eq!(ready, ["TSK-003", "TSK-001", "TSK-002"]);
+    }
+
+    /// Outside read point 1 (AC-1): a record that cannot be read, here one
+    /// cut off before its front matter closes, ends nothing. It is left out
+    /// and named with its file and reason, on the tip and in the working
+    /// tree, and the rest is listed and ordered as before.
+    #[test]
+    fn a_cut_off_record_is_left_out_and_named_and_the_rest_is_listed() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-003", "todo", "[TSK-001]", "");
+        fs::write(
+            root.join("project-management/tasks/TSK-002.md"),
+            "---\nid: TSK-002\nepic_id: EPC-001\nstatus: to",
+        )
+        .unwrap();
+        commit(root, "a record cut off");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(ready_order(&view), ["TSK-001"]);
+        assert_eq!(entry(&view, "TSK-001").waiting_tasks, Some(1));
+        assert!(!view.entries.iter().any(|e| e.task_id == "TSK-002"));
+        let places: Vec<(&str, &str)> = view
+            .skipped
+            .iter()
+            .map(|record| (record.path.as_str(), record.at.as_str()))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ("project-management/tasks/TSK-002.md", "main"),
+                ("project-management/tasks/TSK-002.md", "working tree"),
+            ],
+            "{:?}",
+            view.skipped
+        );
+        assert!(
+            view.skipped
+                .iter()
+                .all(|record| record.reason.contains("frontmatter")),
+            "{:?}",
+            view.skipped
+        );
+        let hides: Vec<bool> = view.skipped.iter().map(|r| r.may_hide_target).collect();
+        assert_eq!(hides, [false, true]);
+        // The views for orient and status leave it out the same way.
+        let shown = backlog_to_show(root).unwrap();
+        assert_eq!(shown.skipped.len(), 2);
+        assert_eq!(
+            shown.skipped_line().unwrap(),
+            "left out: 2 records that cannot be read; the list may be incomplete (`codeflow work next` names them)"
+        );
+        assert_eq!(backlog_to_show(root).map(|b| b.skipped.len()).unwrap(), 2);
+        assert_eq!(ready_order(&shown), ["TSK-001"]);
+    }
+
+    /// Outside read point 2: a research pin that fails is no need between
+    /// tasks. The named task gets no count, no place and no mark from it; it
+    /// is a wait of its own, named with its reason.
+    #[test]
+    fn a_failing_research_pin_lends_nothing_and_is_a_wait_of_its_own() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "5");
+        epic_placed(root, "EPC-002", "1");
+        task(root, "TSK-001", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-002",
+            Some("EPC-002"),
+            "main",
+            "todo",
+            "[{id: TSK-001, kind: research, pin: \"1234567890123456789012345678901234567890\"}]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        commit(root, "a pin that cannot be met");
+
+        let view = backlog_for_next(root).unwrap();
+        let ready = entry(&view, "TSK-001");
+        assert_eq!(ready.waiting_tasks, Some(0));
+        assert_eq!(ready.order.lifted, None);
+        assert_eq!(ready.order.first, None);
+        assert!(view.first.is_none());
+        let ignored = &view.ignored_marks;
+        assert_eq!(ignored.len(), 1, "{ignored:?}");
+        assert!(
+            ignored[0].why.contains("no ready task can carry it"),
+            "{ignored:?}"
+        );
+        assert!(
+            ignored[0].why.contains("TSK-002 waits:") && ignored[0].why.contains("TSK-001"),
+            "{ignored:?}"
+        );
+        assert_eq!(entry(&view, "TSK-002").state, State::Waiting);
+    }
+
+    /// Outside read point 3 (AC-3): a feature lends its place only through a
+    /// task that can really move. When another need of the waiting task
+    /// leads, also through others, to an outside hold or a circle, nothing
+    /// is lent; a need that leads to ready work does not stop the lift.
+    #[test]
+    fn a_feature_lends_no_place_through_a_task_whose_other_need_cannot_move() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "5");
+        epic_placed(root, "EPC-002", "1");
+        let urgent = |root: &Path, id: &str, deps: &str| {
+            task_in(root, id, Some("EPC-002"), "main", "todo", deps, "");
+        };
+        // TSK-002 needs TSK-001 and TSK-003; TSK-003 needs the blocked
+        // TSK-004.
+        task(root, "TSK-001", "todo", "[]", "");
+        urgent(root, "TSK-002", "[TSK-001, TSK-003]");
+        task(root, "TSK-003", "todo", "[TSK-004]", "");
+        task(root, "TSK-004", "blocked", "[]", "");
+        // TSK-012 needs TSK-010 and TSK-013; TSK-013 needs a circle.
+        task(root, "TSK-010", "todo", "[]", "");
+        urgent(root, "TSK-012", "[TSK-010, TSK-013]");
+        task(root, "TSK-013", "todo", "[TSK-014]", "");
+        task(root, "TSK-014", "todo", "[TSK-015]", "");
+        task(root, "TSK-015", "todo", "[TSK-014]", "");
+        // TSK-021 needs TSK-020 and TSK-022, which needs only ready work.
+        task(root, "TSK-020", "todo", "[]", "");
+        urgent(root, "TSK-021", "[TSK-020, TSK-022]");
+        task(root, "TSK-022", "todo", "[TSK-023]", "");
+        task(root, "TSK-023", "todo", "[]", "");
+        commit(root, "lifts through tasks that can and cannot move");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(entry(&view, "TSK-001").order.lifted, None);
+        assert_eq!(entry(&view, "TSK-010").order.lifted, None);
+        for id in ["TSK-020", "TSK-023"] {
+            let lifted = entry(&view, id).order.lifted.clone().expect(id);
+            assert_eq!(
+                (lifted.place, lifted.task_id.as_str()),
+                (1, "TSK-021"),
+                "{id}"
+            );
+        }
+        // Both at place 1; TSK-023 has two waiting tasks, TSK-020 one.
+        assert_eq!(&ready_order(&view)[..2], ["TSK-023", "TSK-020"]);
+    }
+
+    /// Outside read point 5 (paper 4.2): the newest mark that some ready
+    /// task can carry counts. A newer mark on a task that no ready task can
+    /// carry is named as such and hides nobody; the report says what decided.
+    #[test]
+    fn a_newer_mark_without_a_ready_carrier_hides_no_older_mark() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(
+            root,
+            "TSK-002",
+            "todo",
+            "[]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-003",
+            "blocked",
+            "[]",
+            &mark("bo", "2026-12-27T12:00:00Z"),
+        );
+        commit(root, "a newer mark on blocked work");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-002");
+        assert!(
+            first
+                .decided
+                .contains("newest mark that a ready task can carry"),
+            "{}",
+            first.decided
+        );
+        assert!(
+            first.decided.contains("TSK-003 has no ready task"),
+            "{}",
+            first.decided
+        );
+        assert_eq!(ready_order(&view), ["TSK-002", "TSK-001"]);
+        let ignored = &view.ignored_marks;
+        assert_eq!(ignored.len(), 1, "{ignored:?}");
+        assert_eq!(ignored[0].task_id, "TSK-003");
+        assert!(
+            ignored[0].why.contains("no ready task can carry it"),
+            "{ignored:?}"
+        );
+        assert!(ignored[0].why.contains("blocked"), "{ignored:?}");
+    }
+
+    fn marked_ready(id: &str, at: &str) -> (Entry, TaskNeeds, OrderInput) {
+        let entry = Entry {
+            task_id: id.to_string(),
+            title: String::new(),
+            epic_id: None,
+            target: "main".to_string(),
+            state: State::Ready,
+            reason: String::new(),
+            branches: Vec::new(),
+            landed_branches: Vec::new(),
+            landed_branch_names: Vec::new(),
+            branch_names: Vec::new(),
+            informational_branches: Vec::new(),
+            waiting_tasks: Some(0),
+            order: Order::default(),
+        };
+        let input = OrderInput {
+            outside: Vec::new(),
+            mark: Some(Ok(FirstMark {
+                by: "ana".into(),
+                reason: format!("outage {id}"),
+                at: at.into(),
+            })),
+        };
+        (entry, TaskNeeds::Unmet(Vec::new()), input)
+    }
+
+    /// Outside read point 4 (AC-5): on equal times the later id in the
+    /// repository's own id order wins, also against an old id with two
+    /// number groups, and the output names that this decided. Reading the
+    /// digits of `TSK-099-999` as one number (99999) would have put it after
+    /// `TSK-1000`.
+    #[test]
+    fn equal_times_follow_the_repository_id_order_and_say_so() {
+        let at = "2026-12-27T10:00:00Z";
+        let (mut entries, mut needs, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+        for id in ["TSK-099-999", "TSK-1000", "TSK-999"] {
+            let (entry, need, input) = marked_ready(id, at);
+            entries.push(entry);
+            needs.push(need);
+            inputs.push(input);
+        }
+        let graph = NeedGraph::new(&entries, &needs);
+        let circles = std::collections::HashSet::new();
+        let (first, ignored, _) =
+            choose_and_carry_mark(&mut entries, &needs, &inputs, &graph, &circles);
+        let first = first.unwrap();
+        assert_eq!(first.task_id, "TSK-1000");
+        assert!(
+            first.decided.contains("same time as the mark on"),
+            "{}",
+            first.decided
+        );
+        assert!(first.decided.contains("TSK-099-999"), "{}", first.decided);
+        assert!(
+            first
+                .decided
+                .contains("TSK-1000 comes later in the repository's id order"),
+            "{}",
+            first.decided
+        );
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
+        let ids: Vec<&str> = ignored.iter().map(|mark| mark.task_id.as_str()).collect();
+        assert_eq!(ids, ["TSK-099-999", "TSK-999"]);
+        assert!(
+            ignored.iter().all(|mark| mark
+                .why
+                .contains("comes later in the repository's id order")),
+            "{ignored:?}"
+        );
+    }
+
+    /// Outside read, last look point 2: the explanation credits only a mark
+    /// a ready task carries, and calls a mark without a carrier "newer" only
+    /// when its time is later.
+    #[test]
+    fn the_explanation_credits_only_carried_marks_and_says_same_time_when_equal() {
+        let at = "2026-12-27T10:00:00Z";
+        let (mut entries, mut needs, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, state) in [
+            ("TSK-001", State::Ready),
+            ("TSK-002", State::Waiting),
+            ("TSK-003", State::Ready),
+        ] {
+            let (mut entry, need, input) = marked_ready(id, at);
+            entry.state = state;
+            entries.push(entry);
+            needs.push(need);
+            inputs.push(input);
+        }
+        let graph = NeedGraph::new(&entries, &needs);
+        let circles = std::collections::HashSet::new();
+        let (first, ignored, _) =
+            choose_and_carry_mark(&mut entries, &needs, &inputs, &graph, &circles);
+        let first = first.unwrap();
+        // TSK-003 has the latest id and a carrier; TSK-002 has none.
+        assert_eq!(first.task_id, "TSK-003");
+        assert!(
+            first
+                .decided
+                .contains("the mark on TSK-001, which a ready task also carries"),
+            "{}",
+            first.decided
+        );
+        assert!(!first.decided.contains("TSK-002"), "{}", first.decided);
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
+        let why = |id: &str| {
+            ignored
+                .iter()
+                .find(|m| m.task_id == id)
+                .unwrap()
+                .why
+                .clone()
+        };
+        assert!(why("TSK-002").contains("no ready task can carry it"));
+        assert!(why("TSK-001").contains("same time"));
+
+        // A same-time mark with a later id and no carrier is named as such,
+        // never as newer.
+        let (mut entries, mut needs, mut inputs) = (Vec::new(), Vec::new(), Vec::new());
+        for (id, state) in [("TSK-001", State::Ready), ("TSK-002", State::Waiting)] {
+            let (mut entry, need, input) = marked_ready(id, at);
+            entry.state = state;
+            entries.push(entry);
+            needs.push(need);
+            inputs.push(input);
+        }
+        let graph = NeedGraph::new(&entries, &needs);
+        let (first, _, _) = choose_and_carry_mark(&mut entries, &needs, &inputs, &graph, &circles);
+        let first = first.unwrap();
+        assert_eq!(first.task_id, "TSK-001");
+        assert!(!first.decided.contains("newer"), "{}", first.decided);
+        assert!(
+            first
+                .decided
+                .contains("the mark on TSK-002 has the same time but no ready task to carry it"),
+            "{}",
+            first.decided
+        );
     }
 }

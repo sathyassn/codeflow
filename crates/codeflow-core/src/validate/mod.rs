@@ -518,8 +518,6 @@ const WORK_TYPE_VALUES: &[&str] = &[
     "experiment",
 ];
 
-const PRIORITY_VALUES: &[&str] = &["low", "normal", "high", "critical"];
-
 const ESTIMATE_VALUES: &[&str] = &["XS", "S", "M", "L", "XL"];
 
 pub(crate) fn get_string_field(data: &HashMap<String, serde_yaml::Value>, key: &str) -> String {
@@ -845,11 +843,11 @@ fn validate_task_frontmatter(
         });
     }
     errs.extend(task_parent_line_error(&data));
+    errs.extend(task_order_errors(&data));
 
     // Enum validations.
     errs.extend(validate_enum(&data, "status", TASK_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
-    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
     errs.extend(validate_optional_enum(&data, "estimate", ESTIMATE_VALUES));
     errs.extend(validate_optional_enum(
         &data,
@@ -1177,6 +1175,29 @@ fn task_parent_line_error(data: &HashMap<String, serde_yaml::Value>) -> Option<V
         })
 }
 
+/// The order fields of a task (TSK-1838): `place` belongs on the epic, and a
+/// `first` mark on an open task holds exactly `by`, `reason` and `at`. A mark
+/// on a complete or cancelled task has ended and is not judged.
+fn task_order_errors(data: &HashMap<String, serde_yaml::Value>) -> Vec<ValidationError> {
+    use crate::workgraph::first_mark::{is_closed, parse_first, FIRST_FIELD, PLACE_FIELD};
+    let mut errs = Vec::new();
+    if data.get(PLACE_FIELD).is_some_and(|value| !value.is_null()) {
+        errs.push(ValidationError {
+            field: PLACE_FIELD.into(),
+            message: "a place belongs to the feature; remove it from the task and set it on the task's epic".into(),
+        });
+    }
+    if !is_closed(&get_string_field(data, "status")) {
+        if let Err(message) = parse_first(data.get(FIRST_FIELD)) {
+            errs.push(ValidationError {
+                field: FIRST_FIELD.into(),
+                message,
+            });
+        }
+    }
+    errs
+}
+
 /// Validate an epic markdown file at the given path.
 ///
 /// Returns blocking validation errors and non-blocking warnings.
@@ -1251,7 +1272,6 @@ fn validate_epic_frontmatter(
     // Enum validations.
     errs.extend(validate_enum(&data, "status", EPIC_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
-    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
 
     // Section checks.
     presentation.report(
@@ -1277,6 +1297,13 @@ fn validate_epic_frontmatter(
     {
         errs.push(ValidationError {
             field: parent_line.into(),
+            message,
+        });
+    }
+    let place = crate::workgraph::first_mark::PLACE_FIELD;
+    if let Err(message) = crate::workgraph::first_mark::parse_place(data.get(place)) {
+        errs.push(ValidationError {
+            field: place.into(),
             message,
         });
     }
@@ -2183,6 +2210,101 @@ Criteria
                 errors.iter().any(|e| e.field == "parent_line"
                     && e.message.contains("only an epic record declares")),
                 refused,
+                "{value}: {errors:?}"
+            );
+        }
+    }
+
+    /// TSK-1838: an epic's `place` is a whole number or absent; a task never
+    /// carries `place`; an open task's `first` mark holds by, reason and a
+    /// UTC time; a closed task's mark has ended and is not judged.
+    #[test]
+    fn order_fields_validate_place_on_epics_and_the_first_mark_on_open_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let epic = dir.path().join("EPC-022.md");
+        for (value, refused) in [
+            ("1", false),
+            ("1000000", false),
+            ("null", false),
+            ("0", true),
+            ("1000001", true),
+            ("-1", true),
+            ("\"2\"", true),
+            ("1.5", true),
+        ] {
+            let content =
+                valid_epic_content().replacen("---\n", &format!("---\nplace: {value}\n"), 1);
+            std::fs::write(&epic, content).unwrap();
+            let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            assert_eq!(
+                errors.iter().any(|e| e.field == "place"),
+                refused,
+                "{value}: {errors:?}"
+            );
+        }
+        let task = dir.path().join("TSK-022.md");
+        let good = "{by: ana, reason: outage, at: \"2026-12-27T15:04:05Z\"}";
+        for (status, field, value, refused) in [
+            ("in_progress", "place", "2", true),
+            ("in_progress", "first", good, false),
+            (
+                "in_progress",
+                "first",
+                "{by: ana, at: \"2026-12-27T15:04:05Z\"}",
+                true,
+            ),
+            (
+                "in_progress",
+                "first",
+                "{by: ana, reason: outage, at: yesterday}",
+                true,
+            ),
+            ("complete", "first", "{by: ana}", false),
+            ("cancelled", "first", "{by: ana}", false),
+        ] {
+            let content = valid_task_content()
+                .replacen(
+                    "status: \"in_progress\"",
+                    &format!("status: \"{status}\""),
+                    1,
+                )
+                .replacen("---\n", &format!("---\n{field}: {value}\n"), 1);
+            std::fs::write(&task, content).unwrap();
+            let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert_eq!(
+                errors.iter().any(|e| e.field == field),
+                refused,
+                "{status} {field}: {value}: {errors:?}"
+            );
+        }
+    }
+
+    /// TSK-1838: the old `priority` field is out. An old record that still
+    /// has it, with any value, stays valid, and its value is not checked.
+    #[test]
+    fn an_old_priority_field_is_neither_required_nor_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = dir.path().join("TSK-022.md");
+        let epic = dir.path().join("EPC-022.md");
+        for value in ["\"high\"", "\"urgent-ish\"", "7"] {
+            std::fs::write(
+                &task,
+                valid_task_content().replace("priority: \"high\"", &format!("priority: {value}")),
+            )
+            .unwrap();
+            let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert!(
+                errors.iter().all(|e| e.field != "priority"),
+                "{value}: {errors:?}"
+            );
+            std::fs::write(
+                &epic,
+                valid_epic_content().replace("priority: \"high\"", &format!("priority: {value}")),
+            )
+            .unwrap();
+            let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            assert!(
+                errors.iter().all(|e| e.field != "priority"),
                 "{value}: {errors:?}"
             );
         }

@@ -3139,3 +3139,239 @@ fn a_claim_that_cannot_write_the_config_renames_nothing() {
     assert_eq!(git(root, &["branch", "--show-current"]), "fix/standalone");
     assert!(git(root, &["branch", "--list", "task/TSK-003*"]).is_empty());
 }
+
+#[test]
+fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.test"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    let task_record = |id: &str, status: &str, deps: &str| {
+        format!(
+            "---\nid: {id}\nepic_id: null\nstandalone_reason: bounded outcome\nintegration_target: main\ntitle: work {id}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-29\n---\n\n## Description\nWork.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n"
+        )
+    };
+    for (id, status, deps) in [
+        ("TSK-001", "todo", "[]"),
+        ("TSK-002", "todo", "[]"),
+        ("TSK-003", "todo", "[]"),
+        ("TSK-004", "blocked", "[]"),
+        ("TSK-005", "todo", "[TSK-002]"),
+        ("TSK-006", "todo", "[TSK-003]"),
+        ("TSK-007", "todo", "[TSK-006]"),
+        ("TSK-008", "todo", "[TSK-004]"),
+        ("TSK-009", "todo", "[TSK-008]"),
+        ("TSK-010", "todo", "[TSK-009]"),
+        ("TSK-011", "complete", "[TSK-001]"),
+    ] {
+        write(
+            root,
+            &format!("project-management/tasks/{id}.md"),
+            &task_record(id, status, deps),
+        );
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs: plan tasks"]);
+
+    let text_out = cli(root, &["work", "next"], None);
+    succeeds(&text_out);
+    let listing = String::from_utf8_lossy(&text_out.stdout).to_string();
+    let ready_lines: Vec<&str> = listing
+        .lines()
+        .filter(|line| line.starts_with("Ready: "))
+        .collect();
+    assert_eq!(
+        ready_lines,
+        [
+            "Ready: TSK-003 work TSK-003 (standalone -> main); 2 open tasks wait",
+            "Ready: TSK-002 work TSK-002 (standalone -> main); 1 open task waits",
+            "Ready: TSK-001 work TSK-001 (standalone -> main); 0 open tasks wait",
+        ],
+        "{listing}"
+    );
+    assert!(
+        listing.find("Ready: TSK-001").unwrap() < listing.find("Blocked: TSK-004").unwrap(),
+        "{listing}"
+    );
+
+    let json_out = cli(root, &["work", "next", "--json"], None);
+    succeeds(&json_out);
+    let json: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let tasks = json["tasks"].as_array().unwrap();
+    let ready_json: Vec<(&str, u64)> = tasks
+        .iter()
+        .filter(|task| task["state"] == "ready")
+        .map(|task| {
+            (
+                task["id"].as_str().unwrap(),
+                task["waiting_tasks"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(ready_json, [("TSK-003", 2), ("TSK-002", 1), ("TSK-001", 0)]);
+    let blocked = tasks.iter().find(|task| task["id"] == "TSK-004").unwrap();
+    assert!(blocked["waiting_tasks"].is_null(), "{blocked}");
+}
+
+/// TSK-1838 order contract, end to end: `work first` refuses a mark without
+/// a reason, on a closed task or with an empty name; sets and clears the mark
+/// in the record; `work next` orders the marked task's ready need first and
+/// names the place, the mark and the waiting count in text and JSON.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.test"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    for (id, place) in [("EPC-001", "2"), ("EPC-002", "1")] {
+        write(
+            root,
+            &format!("project-management/epics/{id}.md"),
+            &format!("---\nid: {id}\ntitle: feature {id}\nstatus: in_progress\nwork_type: feat\nspecs: []\nplace: {place}\ncreated: 2026-09-29\n---\n\n## Summary\nWork.\n"),
+        );
+    }
+    for (id, epic, status, deps) in [
+        ("TSK-001", "EPC-001", "todo", "[]"),
+        ("TSK-002", "EPC-002", "todo", "[]"),
+        ("TSK-003", "EPC-001", "todo", "[TSK-001]"),
+        ("TSK-004", "EPC-001", "complete", "[]"),
+    ] {
+        write(
+            root,
+            &format!("project-management/tasks/{id}.md"),
+            &format!("---\nid: {id}\nepic_id: {epic}\nstandalone_reason: null\nintegration_target: main\ntitle: work {id}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-29\n---\n\n## Description\nWork.\n"),
+        );
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs: plan tasks"]);
+    let record = |id: &str| {
+        std::fs::read_to_string(root.join(format!("project-management/tasks/{id}.md"))).unwrap()
+    };
+    let ready_lines = |out: &Output| -> Vec<String> {
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|line| line.starts_with("Ready: "))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    // Before any mark: the earlier place goes first.
+    let before = cli(root, &["work", "next"], None);
+    succeeds(&before);
+    assert_eq!(
+        ready_lines(&before),
+        [
+            "Ready: TSK-002 work TSK-002 (EPC-002 -> main); place 1; 0 open tasks wait",
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits",
+        ]
+    );
+
+    let untouched = record("TSK-003");
+    for args in [
+        &["work", "first", "TSK-003", "--by", "ana"][..],
+        &["work", "first", "TSK-003", "--reason", "outage"][..],
+        &["work", "first", "TSK-003", "--by", "ana", "--reason", "  "][..],
+        &[
+            "work", "first", "TSK-003", "--by", " ", "--reason", "outage",
+        ][..],
+        &[
+            "work", "first", "TSK-004", "--by", "ana", "--reason", "outage",
+        ][..],
+        &["work", "first", "TSK-003", "--clear"][..],
+    ] {
+        let out = cli(root, args, None);
+        assert!(!out.status.success(), "{args:?} should refuse");
+    }
+    assert_eq!(record("TSK-003"), untouched);
+
+    let marked = cli(
+        root,
+        &[
+            "work",
+            "first",
+            "TSK-003",
+            "--by",
+            "ana",
+            "--reason",
+            "outage in checkout",
+        ],
+        None,
+    );
+    succeeds(&marked);
+    let text = record("TSK-003");
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("first: "))
+        .unwrap();
+    assert!(line.contains("\"by\":\"ana\""), "{line}");
+    assert!(line.contains("\"at\":\"20"), "{line}");
+    assert!(line.contains("\"reason\":\"outage in checkout\""), "{line}");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs: mark TSK-003 first"]);
+
+    let after = cli(root, &["work", "next"], None);
+    succeeds(&after);
+    let listing = String::from_utf8_lossy(&after.stdout).to_string();
+    let lines = ready_lines(&after);
+    assert!(
+        lines[0].starts_with(
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits"
+        ),
+        "{listing}"
+    );
+    assert!(
+        listing.contains(
+            "\n         first: TSK-003, by ana (named by the caller): outage in checkout"
+        ),
+        "{listing}"
+    );
+    assert!(
+        listing.lines().any(|line| line
+            .starts_with("First: TSK-003, by ana (named by the caller), at 20")
+            && line.contains(": outage in checkout (TSK-003 is ")),
+        "{listing}"
+    );
+
+    let json_out = cli(root, &["work", "next", "--json"], None);
+    succeeds(&json_out);
+    let json: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let task = |id: &str| {
+        json["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(json["tasks"][0]["id"], "TSK-001", "{json}");
+    assert_eq!(task("TSK-001")["first"]["task"], "TSK-003");
+    assert_eq!(task("TSK-001")["first"]["by"], "ana");
+    assert_eq!(task("TSK-001")["place"], 2);
+    assert_eq!(task("TSK-001")["waiting_tasks"], 1);
+    assert!(task("TSK-002")["first"].is_null());
+    assert_eq!(task("TSK-002")["place"], 1);
+    assert_eq!(task("TSK-003")["place"], 2);
+    assert_eq!(json["first"]["task"], "TSK-003");
+    assert_eq!(json["first"]["reason"], "outage in checkout");
+    assert_eq!(json["ignored_marks"], serde_json::json!([]));
+    assert_eq!(json["skipped"], serde_json::json!([]));
+    assert_eq!(
+        json["first"]["decided"],
+        "the newest mark that a ready task can carry"
+    );
+
+    let cleared = cli(root, &["work", "first", "TSK-003", "--clear"], None);
+    succeeds(&cleared);
+    assert_eq!(record("TSK-003"), untouched);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs: clear the mark"]);
+    let last = cli(root, &["work", "next"], None);
+    succeeds(&last);
+    assert!(ready_lines(&last)[0].starts_with("Ready: TSK-002 "));
+}

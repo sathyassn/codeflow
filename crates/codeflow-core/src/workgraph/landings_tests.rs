@@ -611,7 +611,9 @@ fn a_record_blob_on_several_lines_is_opened_once() {
 }
 
 /// The first read of a blob is the check: a missing or damaged one is
-/// reported as before, whether `main` or one line alone holds it.
+/// named, whether `main` or one line alone holds it. On a tip the backlog
+/// lists, the record is left out and named with its reason, and the rest is
+/// listed (TSK-1838).
 #[test]
 fn a_record_blob_that_cannot_be_read_is_named_as_before() {
     let (f, own) = with_a_second_line();
@@ -629,9 +631,21 @@ fn a_record_blob_that_cannot_be_read_is_named_as_before() {
 
     let on_main = |why: &str| {
         f.assert_same(why);
-        let error = backlog(f.root()).unwrap_err();
-        let named = format!("project-management/tasks/TSK-005.md: {why}");
-        assert!(error.contains(&named), "{error}");
+        let backlog = backlog(f.root()).unwrap();
+        // Every tip that holds the shared blob names it; `main` among them.
+        assert!(
+            backlog.skipped.iter().any(|record| {
+                record.path == "project-management/tasks/TSK-005.md"
+                    && record.reason.contains(why)
+                    && record.at == "main"
+            }),
+            "{:?}",
+            backlog.skipped
+        );
+        assert!(!backlog
+            .entries
+            .iter()
+            .any(|entry| entry.task_id == "TSK-005"));
     };
     f.without_object(&shared, || {
         on_main(lost);
@@ -703,7 +717,8 @@ fn what_a_follow_up_saves_is_read_for_itself() {
     each_reads("inside an open view");
     let record = f.git(&["rev-parse", "main:project-management/tasks/TSK-005.md"]);
     f.without_object(&record, || {
-        assert!(backlog_to_show(root).is_ok(), "the view has the record");
+        let shown = backlog_to_show(root).unwrap();
+        assert!(shown.skipped.is_empty(), "the view has the record");
         assert!(target_tasks(root).is_err());
         assert_eq!(observe(), "unknown");
     });
@@ -723,7 +738,17 @@ fn the_records_of_one_backlog_stay_inside_it() {
     let _judgment = history::judgment();
     assert!(read());
     f.without_object(&record, || {
-        assert!(backlog_to_show(f.root()).is_err(), "read again at start");
+        // Read again at start: the missing blob is found and the record is
+        // left out and named, never taken from an earlier read (TSK-1838).
+        let shown = backlog_to_show(f.root()).unwrap();
+        assert!(
+            shown
+                .skipped
+                .iter()
+                .any(|left| left.path == "project-management/tasks/TSK-005.md"),
+            "read again at start: {:?}",
+            shown.skipped
+        );
     });
     assert_eq!(kept_records(), 0, "after an error");
     assert!(backlog_to_show(f.root()).is_ok());

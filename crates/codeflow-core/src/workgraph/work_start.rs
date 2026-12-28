@@ -306,6 +306,12 @@ pub(crate) struct Record {
     /// The epic line an epic declares its tasks land on (TSK-1286). It is read
     /// on every kind so a binding can refuse a task record that carries it.
     pub(crate) parent_line: Option<String>,
+    /// An epic's `place` (TSK-1838): `None` when absent or not a whole
+    /// number; `validate` reports the second.
+    pub(crate) place: Option<u64>,
+    /// A task's `first` mark (TSK-1838): `None` when absent, the reason when
+    /// malformed; a malformed mark gives no order.
+    pub(crate) first: Option<Result<super::first_mark::FirstMark, String>>,
 }
 
 /// The three durable record kinds.
@@ -3579,6 +3585,45 @@ fn validate_dependencies(
     Ok(())
 }
 
+/// What an open task waits on besides its `depends_on` edges, as the
+/// readiness error names it: a Blocker, a hold, an unready spec or a closed
+/// epic. Such a task waits for something outside the records' task graph
+/// (TSK-1838). `None` when it waits on nothing of that kind.
+pub(crate) fn outside_wait(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    task_id: &str,
+    target: &str,
+) -> Option<String> {
+    let Some(task) = records.get(task_id) else {
+        return Some(format!("{task_id} has no record here"));
+    };
+    if let Err(error) = start_gate(task, task_id) {
+        return Some(error.to_string());
+    }
+    validate_task_structure(repo, records, task_id, target, &[], &mut None, false)
+        .err()
+        .map(|error| error.to_string())
+}
+
+/// Judge one `depends_on` edge on `target` with the same readiness rules
+/// [`validate_anchored_task`] uses (`code_dependency` for code edges,
+/// `pinned_dependency` for research and decision edges).
+pub(crate) fn check_dependency(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    task_id: &str,
+    target: &str,
+    dependency: &Dependency,
+) -> Result<(), WorkStartError> {
+    match dependency.kind {
+        DependencyKind::Code => code_dependency(repo, records, task_id, target, &dependency.id),
+        DependencyKind::Research | DependencyKind::Decision => {
+            pinned_dependency(repo, records, task_id, target, dependency)
+        }
+    }
+}
+
 /// A code dependency is met only when the predecessor is complete in this
 /// base (R-42): complete on another line is reported as such, and a line
 /// that is not fetched is unknown, never satisfied.
@@ -3621,7 +3666,7 @@ fn code_dependency(
     let there = tip
         .tree()
         .map_err(|error| WorkStartError::Repository(error.to_string()))
-        .and_then(|tree| records_from_tree(repo, &tree))?;
+        .and_then(|tree| kept_tree_records(repo, &tree))?;
     if there
         .get(dependency)
         .is_some_and(|record| record.status == "complete")
@@ -3701,7 +3746,7 @@ fn pinned_dependency(
     let at_pin = commit
         .tree()
         .map_err(|error| WorkStartError::Repository(error.to_string()))
-        .and_then(|tree| records_from_tree(repo, &tree))?;
+        .and_then(|tree| kept_tree_records(repo, &tree))?;
     match at_pin
         .get(&dependency.id)
         .map(|record| record.status.as_str())
@@ -3949,13 +3994,25 @@ thread_local! {
     pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many record contents `records_from_tree` has parsed on this thread.
     pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `records_from_tree` has walked each tree on this thread.
+    pub(crate) static TREE_READS: std::cell::RefCell<std::collections::HashMap<Oid, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// The record blobs `records_from_tree` has opened on this thread.
     pub(crate) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Records by the blob that holds them and the kind they were read as.
-type ParsedRecords = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
+type ParsedBlobs = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
+
+/// What one scope keeps for one repository: each record blob as parsed, and
+/// the whole record set of each tree read for a dependency on another line or
+/// at a pin, so one call reads a tree once however many needs point there.
+#[derive(Default)]
+struct ParsedRecords {
+    blobs: ParsedBlobs,
+    trees: std::collections::HashMap<Oid, std::rc::Rc<BTreeMap<String, Record>>>,
+}
 
 thread_local! {
     /// What the current [`history::judgment`] or [`records_once`] scope has
@@ -4034,7 +4091,7 @@ impl Drop for OwnReads {
 /// Test only: how many parsed records this thread keeps.
 #[cfg(test)]
 pub(super) fn kept_records() -> usize {
-    PARSED_RECORDS.with(|parsed| parsed.borrow().values().map(ParsedRecords::len).sum())
+    PARSED_RECORDS.with(|parsed| parsed.borrow().values().map(|kept| kept.blobs.len()).sum())
 }
 
 /// Forget the parsed records once no judgment and no scope is open.
@@ -4056,7 +4113,11 @@ fn in_records_once() -> bool {
 fn parsed_before(repo: &Repository, blob: Oid, kind: RecordKind) -> Option<Result<Record, String>> {
     PARSED_RECORDS.with(|parsed| {
         let parsed = parsed.borrow();
-        parsed.get(repo.commondir())?.get(&(blob, kind)).cloned()
+        parsed
+            .get(repo.commondir())?
+            .blobs
+            .get(&(blob, kind))
+            .cloned()
     })
 }
 
@@ -4084,7 +4145,7 @@ fn record_in_blob(
         PARSED_RECORDS.with(|parsed| {
             let mut parsed = parsed.borrow_mut();
             let of_repo = parsed.entry(repo.commondir().to_path_buf()).or_default();
-            of_repo.insert((blob, kind), record.clone());
+            of_repo.blobs.insert((blob, kind), record.clone());
         });
     }
     record
@@ -4097,14 +4158,113 @@ pub(crate) fn records_from_tree(
     records_from_tree_matching(repo, tree, |_, _| true)
 }
 
+/// The records of `tree`, read once per [`records_once`] scope:
+/// a dependency on another line or at a pin asks for the same tree once per
+/// need, and inside a scope only the first ask walks it. Outside a scope
+/// every ask reads the tree anew.
+pub(crate) fn kept_tree_records(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+) -> Result<std::rc::Rc<BTreeMap<String, Record>>, WorkStartError> {
+    #[cfg(test)]
+    let one_by_one = super::landings::one_by_one();
+    #[cfg(not(test))]
+    let one_by_one = false;
+    // Only a showing call (`records_once`) keeps whole trees: a judgment
+    // alone opens every blob again on each read, as it always did.
+    if one_by_one || !in_records_once() {
+        return records_from_tree(repo, tree).map(std::rc::Rc::new);
+    }
+    let found = PARSED_RECORDS.with(|parsed| {
+        parsed
+            .borrow()
+            .get(repo.commondir())
+            .and_then(|kept| kept.trees.get(&tree.id()).cloned())
+    });
+    if let Some(records) = found {
+        return Ok(records);
+    }
+    let records = std::rc::Rc::new(records_from_tree(repo, tree)?);
+    PARSED_RECORDS.with(|parsed| {
+        parsed
+            .borrow_mut()
+            .entry(repo.commondir().to_path_buf())
+            .or_default()
+            .trees
+            .insert(tree.id(), std::rc::Rc::clone(&records));
+    });
+    Ok(records)
+}
+
 pub(crate) fn records_from_tree_matching(
     repo: &Repository,
     tree: &git2::Tree<'_>,
     include: impl Fn(&str, RecordKind) -> bool,
 ) -> Result<BTreeMap<String, Record>, WorkStartError> {
+    walk_records(repo, tree, include, None)
+}
+
+/// A record a reader left out: its path, and why it could not be read.
+pub(crate) type LeftOut = (String, String);
+
+/// The records of one tree, shared by every reader in one call.
+pub(crate) type SharedRecords = std::rc::Rc<BTreeMap<String, Record>>;
+
+/// The records of `tree` that can be read, and every record left out with
+/// its path and reason (TSK-1838): a cut-off or unreadable record, or two
+/// records with one id, which are both left out. Only a list that shows
+/// work reads this way; a judgment that writes reads with
+/// [`records_from_tree`], which refuses the whole tree. Inside a
+/// [`records_once`] scope a tree with nothing left out is kept as
+/// [`kept_tree_records`] keeps it.
+pub(crate) fn kept_tree_records_skipping(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+) -> Result<(SharedRecords, Vec<LeftOut>), WorkStartError> {
+    let keep = in_records_once();
+    if keep {
+        let found = PARSED_RECORDS.with(|parsed| {
+            parsed
+                .borrow()
+                .get(repo.commondir())
+                .and_then(|kept| kept.trees.get(&tree.id()).cloned())
+        });
+        if let Some(records) = found {
+            return Ok((records, Vec::new()));
+        }
+    }
+    let mut left_out = Vec::new();
+    let records = std::rc::Rc::new(walk_records(repo, tree, |_, _| true, Some(&mut left_out))?);
+    if keep && left_out.is_empty() {
+        PARSED_RECORDS.with(|parsed| {
+            parsed
+                .borrow_mut()
+                .entry(repo.commondir().to_path_buf())
+                .or_default()
+                .trees
+                .insert(tree.id(), std::rc::Rc::clone(&records));
+        });
+    }
+    Ok((records, left_out))
+}
+
+/// Walk the record paths of `tree`. Without `left_out`, the first record
+/// that cannot be read refuses the whole tree; with it, that record is left
+/// out and named, and the walk goes on.
+#[allow(clippy::too_many_lines)]
+fn walk_records(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+    include: impl Fn(&str, RecordKind) -> bool,
+    mut left_out: Option<&mut Vec<LeftOut>>,
+) -> Result<BTreeMap<String, Record>, WorkStartError> {
     #[cfg(test)]
     TREE_PARSES.with(|parses| parses.set(parses.get() + 1));
+    #[cfg(test)]
+    TREE_READS.with(|reads| *reads.borrow_mut().entry(tree.id()).or_default() += 1);
     let mut records = BTreeMap::new();
+    let mut paths: BTreeMap<String, String> = BTreeMap::new();
+    let mut doubled: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut failure = None;
     let odb = repo
         .odb()
@@ -4162,24 +4322,46 @@ pub(crate) fn records_from_tree_matching(
                 .map_err(|_| format!("{path}: record is not UTF-8"))?;
             Ok(record_in_blob(repo, entry.id(), kind, text))
         })();
-        let record = match record {
-            Ok(record) => record,
-            Err(error) => {
-                failure = Some(error);
-                return crate::git::Walk::Stop;
-            }
-        };
-        match record {
-            Ok(record) => {
-                if records.insert(record.id.clone(), record).is_some() {
-                    failure = Some(format!("{path}: duplicate work id"));
-                    crate::git::Walk::Stop
+        let reason = match record {
+            Ok(Ok(record)) => {
+                let id = record.id.clone();
+                if doubled.contains(&id) {
+                    Err(format!("another record also holds {id}"))
+                } else if records.insert(id.clone(), record).is_some() {
+                    if left_out.is_none() {
+                        failure = Some(format!("{path}: duplicate work id"));
+                        return crate::git::Walk::Stop;
+                    }
+                    // Neither record of a doubled id is read: which one
+                    // counts is not known.
+                    records.remove(&id);
+                    doubled.insert(id.clone());
+                    if let Some(left_out) = left_out.as_deref_mut() {
+                        left_out.push((
+                            paths.remove(&id).unwrap_or_default(),
+                            format!("another record also holds {id}"),
+                        ));
+                    }
+                    Err(format!("another record also holds {id}"))
                 } else {
-                    crate::git::Walk::Continue
+                    paths.insert(id, path.to_string());
+                    Ok(())
                 }
             }
-            Err(error) => {
-                failure = Some(format!("{path}: {error}"));
+            Ok(Err(reason)) => Err(reason),
+            Err(error) => Err(error
+                .strip_prefix(&format!("{path}: "))
+                .unwrap_or(&error)
+                .to_string()),
+        };
+        match (reason, left_out.as_deref_mut()) {
+            (Ok(()), _) => crate::git::Walk::Continue,
+            (Err(reason), Some(left_out)) => {
+                left_out.push((path.to_string(), reason));
+                crate::git::Walk::Continue
+            }
+            (Err(reason), None) => {
+                failure = Some(format!("{path}: {reason}"));
                 crate::git::Walk::Stop
             }
         }
@@ -4249,6 +4431,19 @@ pub(crate) fn parse_record(content: &str, kind: RecordKind) -> Result<Record, St
         parent_line: super::line_adoption::parse_parent_line(
             data.get(key(super::line_adoption::PARENT_LINE_FIELD)),
         )?,
+        place: if kind == RecordKind::Epic {
+            super::first_mark::parse_place(data.get(key(super::first_mark::PLACE_FIELD)))
+                .ok()
+                .flatten()
+        } else {
+            None
+        },
+        first: if kind == RecordKind::Task {
+            super::first_mark::parse_first(data.get(key(super::first_mark::FIRST_FIELD)))
+                .transpose()
+        } else {
+            None
+        },
     })
 }
 

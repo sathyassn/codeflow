@@ -256,12 +256,17 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--preflight` | Print the seat, sandbox and tool evidence the orchestrator preflight reads, each value marked configured, observed or unavailable; exit 1 when Codex refuses the builder launch or a builder write is refused; when the builder write probe gives no result, the line says builder readiness is not established and the exit stays 0. |
 | | `--builder-write-probe` | Print whether this process can write each folder a Codex builder seat writes outside its worktree, then whether it can open the shared git config file for writing (one line each, never changing it), and exit 1 when a folder is denied. The preflight runs it inside `codex sandbox` under the builder launch. |
 | | `--profile <PROFILE>` | With `--check remote-perimeter`: compare the rulesets `codeflow remote protect` owns with this profile (solo-administrator or independent-review). A non-empty bypass list on the authority or line checks fails with or without it. One of `solo-administrator`, `independent-review`. |
-| `codeflow work next` | | List ready tasks first, then merged but not closed, waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
+| `codeflow work next` | | List ready tasks first: the task marked first and the ready tasks it needs, then by the feature's place (an epic's `place`, lifted by an earlier feature that waits on the task), then most waited-on open tasks, then by id; then merged but not closed, waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints. A record that cannot be read is left out and named, the rest is listed, and the exit is 1 |
 | | `--epic <EPC-NNN>` | Only tasks of this epic. |
-| | `--json` | Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`. |
+| | `--json` | Print the same facts as JSON, each task with its `state` and `place`; a ready task adds `waiting_tasks`, `place_from` and `first`, and a landed task adds `landed_branches` and `suggested_command`; the mark that counts is `first` and the others are `ignored_marks`; records that cannot be read are `skipped`. |
 | `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |
+| `codeflow work first <TASK_ID>` | | Mark a task to go before everything else in this repository, or take the mark away. Writes `first: {by, reason, at}` into the task's record in the working tree; commit it like any record change. The mark ends by itself when the task is complete or cancelled. `--by` is the name the caller gives; nobody checks who that is |
+| | `<TASK_ID>` | Stable task id. |
+| | `--by <NAME>` | Who marks the task, as the caller names it; not checked. |
+| | `--reason <TEXT>` | Why the task goes first. |
+| | `--clear` | Take the mark away. |
 | `codeflow work start <TASK_ID>` | | Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base |
 | | `<TASK_ID>` | Stable task id. |
 | | `--into <REF>` | Non-task branch/ref this task will merge into. |

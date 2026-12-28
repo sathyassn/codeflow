@@ -68,6 +68,14 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         let _ = writeln!(out, "{line}");
     }
 
+    if let Some(line) = backlog
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(crate::workgraph::readiness::Backlog::skipped_line)
+    {
+        let _ = writeln!(out, "{line}");
+    }
     if let Some(line) = tasks_line(&backlog) {
         let _ = writeln!(out, "{line}");
     }
@@ -856,7 +864,6 @@ mod tests {
             summary: None,
             status: EpicStatus::InProgress,
             work_type: "feat".into(),
-            priority: "high".into(),
             pr_number: None,
             created_at: now.clone(),
             updated_at: now.clone(),
@@ -874,7 +881,6 @@ mod tests {
                     description: None,
                     status: *status,
                     work_type: "feat".into(),
-                    priority: "medium".into(),
                     estimate: None,
                     acceptance: Vec::new(),
                     tests: Vec::new(),

@@ -9,6 +9,7 @@ adrs: []                 # ADR ids consumed or produced
 specs: []                # SPC-### inputs consumed by this epic
 external_refs: []        # opaque links/ids only; never mirror external status
 parent_line: null        # optional: another epic's line this epic lands on, exactly integration/EPC-NNN-<slug>; trusted only from the line's tip or the protected branch's records, never a pushed branch
+place: null              # optional: this feature's place in the repository's order, a whole number typed by a person; smaller goes first in `codeflow work next`
 created: {{DATE}}
 ---
 

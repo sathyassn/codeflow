@@ -188,7 +188,12 @@ pub fn collect_status(repo_root: &Path) -> StatusView {
     let work = collect_work(repo_root, &mut notes);
     let derived = match durable_work_tracking_enabled(repo_root) {
         Ok(true) => match readiness::backlog_to_show(repo_root) {
-            Ok(backlog) => Some(backlog),
+            Ok(backlog) => {
+                // The same list as `work next`: a record it left out is
+                // counted in one line (TSK-1838).
+                notes.extend(backlog.skipped_line());
+                Some(backlog)
+            }
             Err(error) => {
                 notes.push(format!("derived task states unavailable: {error}"));
                 None
@@ -1144,7 +1149,6 @@ mod tests {
             description: None,
             status,
             work_type: "feat".into(),
-            priority: "normal".into(),
             estimate: None,
             acceptance: vec![],
             tests: vec![],
@@ -1289,7 +1293,6 @@ mod tests {
                 summary: None,
                 status: EpicStatus::InProgress,
                 work_type: "feat".into(),
-                priority: "high".into(),
                 pr_number: None,
                 created_at: "2026-06-11T00:00:00Z".into(),
                 updated_at: "2026-06-11T00:00:00Z".into(),
@@ -1306,7 +1309,6 @@ mod tests {
                 description: None,
                 status: TaskStatus::Todo,
                 work_type: "feat".into(),
-                priority: "normal".into(),
                 estimate: None,
                 acceptance: vec![],
                 tests: vec![],
@@ -1398,7 +1400,6 @@ mod tests {
             summary: None,
             status: EpicStatus::InProgress,
             work_type: "feat".into(),
-            priority: "high".into(),
             pr_number: None,
             created_at: "2026-07-05T00:00:00Z".into(),
             updated_at: "2026-07-05T00:00:00Z".into(),

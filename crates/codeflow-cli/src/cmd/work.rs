@@ -28,14 +28,18 @@ pub struct WorkArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkCommand {
-    /// List ready tasks first, then merged but not closed, waiting and blocked
+    /// List ready tasks first: the task marked first and the ready tasks it
+    /// needs, then by the feature's place (an epic's `place`, lifted by an
+    /// earlier feature that waits on the task), then most waited-on open
+    /// tasks, then by id; then merged but not closed, waiting and blocked
     /// ones with their reasons, from the refs as last fetched. Checks review
-    /// evidence for stack hints.
+    /// evidence for stack hints. A record that cannot be read is left out and
+    /// named, the rest is listed, and the exit is 1.
     Next {
         /// Only tasks of this epic.
         #[arg(long, value_name = "EPC-NNN")]
         epic: Option<String>,
-        /// Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`.
+        /// Print the same facts as JSON, each task with its `state` and `place`; a ready task adds `waiting_tasks`, `place_from` and `first`, and a landed task adds `landed_branches` and `suggested_command`; the mark that counts is `first` and the others are `ignored_marks`; records that cannot be read are `skipped`.
         #[arg(long)]
         json: bool,
     },
@@ -50,6 +54,34 @@ pub enum WorkCommand {
         /// Reviewed predecessor pin, repeat once per code dependency.
         #[arg(long, value_name = "TSK-NNN@SHA")]
         on: Vec<String>,
+    },
+    /// Mark a task to go before everything else in this repository, or take
+    /// the mark away. Writes `first: {by, reason, at}` into the task's record
+    /// in the working tree; commit it like any record change. The mark ends
+    /// by itself when the task is complete or cancelled. `--by` is the name
+    /// the caller gives; nobody checks who that is.
+    First {
+        /// Stable task id.
+        task_id: String,
+        /// Who marks the task, as the caller names it; not checked.
+        #[arg(
+            long,
+            value_name = "NAME",
+            required_unless_present = "clear",
+            conflicts_with = "clear"
+        )]
+        by: Option<String>,
+        /// Why the task goes first.
+        #[arg(
+            long,
+            value_name = "TEXT",
+            required_unless_present = "clear",
+            conflicts_with = "clear"
+        )]
+        reason: Option<String>,
+        /// Take the mark away.
+        #[arg(long)]
+        clear: bool,
     },
     /// Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base.
     Start {
@@ -128,6 +160,12 @@ pub fn run(args: &WorkArgs) -> i32 {
         WorkCommand::Settle { on, json, write } => {
             super::work_settle::settle(on.as_deref(), *json, *write)
         }
+        WorkCommand::First {
+            task_id,
+            by,
+            reason,
+            clear,
+        } => first(task_id, by.as_deref(), reason.as_deref(), *clear),
         WorkCommand::Release { task_id, remote } => release(task_id, *remote),
     }
 }
@@ -145,6 +183,44 @@ pub fn answer_without_folder(args: &WorkArgs, error: &std::io::Error) -> Option<
             ..
         } => Some(question::folder_gone(task_id, *no_fetch, error)),
         _ => None,
+    }
+}
+
+fn first(task_id: &str, by: Option<&str>, reason: Option<&str>, clear: bool) -> i32 {
+    let root = match super::repo_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("codeflow: {error}", error = crate::cmd::shown(&error));
+            return 2;
+        }
+    };
+    let result = if clear {
+        codeflow_core::workgraph::first_mark::clear(&root, task_id)
+            .map(|path| (path, "mark taken away".to_string()))
+    } else {
+        codeflow_core::workgraph::first_mark::set(
+            &root,
+            task_id,
+            by.unwrap_or_default(),
+            reason.unwrap_or_default(),
+        )
+        .map(|path| (path, "marked first".to_string()))
+    };
+    match result {
+        Ok((path, done)) => {
+            println!(
+                "work first: {task_id} {done} in {}; commit the record",
+                crate::cmd::shown(&path.display().to_string())
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!(
+                "work first: error: {error}",
+                error = crate::cmd::shown(&error)
+            );
+            1
+        }
     }
 }
 
@@ -275,7 +351,7 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
             return 2;
         }
     };
-    let mut backlog = match readiness::backlog_to_show(&root) {
+    let mut backlog = match readiness::backlog_for_next(&root) {
         Ok(backlog) => backlog,
         Err(error) => {
             eprintln!(
@@ -336,9 +412,15 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
         println_block!(codeflow_core::git::TextBlock::json(
             &next_json(&backlog).to_string()
         ));
-        return 0;
+        return skipped_exit(&backlog);
     }
     println!("{}", backlog.snapshot_line());
+    for line in skipped_lines(&backlog) {
+        println!("{line}");
+    }
+    for line in mark_lines(&backlog) {
+        println!("{line}");
+    }
     let listed = [
         State::Ready,
         State::Landed,
@@ -364,7 +446,36 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
             State::Active.label()
         );
     }
-    0
+    skipped_exit(&backlog)
+}
+
+/// Exit 1 when a record was left out of the list because it cannot be read
+/// (TSK-1838): the list shows the rest, and the exit says it is not whole.
+fn skipped_exit(backlog: &Backlog) -> i32 {
+    i32::from(!backlog.skipped.is_empty())
+}
+
+/// One line per record left out, with where it was read and why.
+fn skipped_lines(backlog: &Backlog) -> Vec<String> {
+    use codeflow_core::git::{display_message, display_text};
+    backlog
+        .skipped
+        .iter()
+        .map(|record| {
+            let mut line = format!(
+                "Left out: {} on {}: {}; the rest is listed",
+                display_text(&record.path),
+                display_text(&record.at),
+                display_message(&record.reason)
+            );
+            if record.may_hide_target {
+                line.push_str(
+                    "; the target it names is not known, so the list may be incomplete for a target only this record names",
+                );
+            }
+            line
+        })
+        .collect()
 }
 
 fn entry_line(entry: &Entry) -> String {
@@ -379,6 +490,41 @@ fn entry_line(entry: &Entry) -> String {
         display_message(&entry.title),
         display_text(&entry.target)
     );
+    // The task's own place, then the place lent to it and who lends it: the
+    // same three facts JSON gives as `place` and `place_from`.
+    match (entry.order.place, &entry.order.lifted) {
+        (own, Some(lifted)) => {
+            let own = own.map_or_else(|| "no place".to_string(), |own| format!("place {own}"));
+            let _ = write!(
+                line,
+                "; {own}, lent place {} by {} ({})",
+                lifted.place,
+                lifted.task_id,
+                lifted.epic_id.as_deref().unwrap_or("standalone")
+            );
+        }
+        (Some(place), None) => {
+            let _ = write!(line, "; place {place}");
+        }
+        (None, None) => {}
+    }
+    if let Some(waiting) = entry.waiting_tasks {
+        let noun = if waiting == 1 {
+            "open task waits"
+        } else {
+            "open tasks wait"
+        };
+        let _ = write!(line, "; {waiting} {noun}");
+    }
+    if let Some(carried) = &entry.order.first {
+        let _ = write!(
+            line,
+            "\n         first: {}, by {} (named by the caller): {}",
+            carried.task_id,
+            display_message(&carried.mark.by),
+            display_message(&carried.mark.reason)
+        );
+    }
     if !entry.reason.is_empty() {
         line.push_str("\n         ");
         line.push_str(&display_message(&entry.reason));
@@ -401,6 +547,57 @@ fn entry_line(entry: &Entry) -> String {
     line
 }
 
+/// The lines naming the `first` mark that counts, what it cannot lift, and
+/// every mark that does not count with why.
+fn mark_lines(backlog: &Backlog) -> Vec<String> {
+    use codeflow_core::git::display_message;
+    let mut lines = Vec::new();
+    if let Some(first) = &backlog.first {
+        let mut line = format!(
+            "First: {}, by {} (named by the caller), at {}: {}",
+            first.task_id,
+            display_message(&first.mark.by),
+            first.mark.at,
+            display_message(&first.mark.reason)
+        );
+        if first.state != State::Ready {
+            let _ = write!(line, " ({} is {})", first.task_id, first.state.label());
+        }
+        lines.push(line);
+        lines.push(format!(
+            "       chosen because: {}",
+            display_message(&first.decided)
+        ));
+        for wait in &first.outside {
+            lines.push(format!(
+                "       waits outside the records: {}: {}",
+                wait.task_id,
+                display_message(&wait.reason)
+            ));
+        }
+    }
+    for ignored in &backlog.ignored_marks {
+        let by = ignored.mark.as_ref().map_or_else(String::new, |mark| {
+            format!(
+                ", by {} (named by the caller), at {}: {}",
+                display_message(&mark.by),
+                mark.at,
+                display_message(&mark.reason)
+            )
+        });
+        lines.push(format!(
+            "Ignored mark: {}{by}; ignored because {}",
+            ignored.task_id,
+            display_message(&ignored.why)
+        ));
+    }
+    lines
+}
+
+fn mark_json(mark: &codeflow_core::workgraph::first_mark::FirstMark) -> serde_json::Value {
+    json!({"by": mark.by, "reason": mark.reason, "at": mark.at})
+}
+
 fn next_json(backlog: &Backlog) -> serde_json::Value {
     json!({
         "snapshot": backlog.snapshots.iter().map(|snapshot| json!({
@@ -416,6 +613,18 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
             "epic": entry.epic_id,
             "target": entry.target,
             "state": entry.state.as_str(),
+            "waiting_tasks": entry.waiting_tasks,
+            "place": entry.order.place,
+            "place_from": entry.order.lifted.as_ref().map(|lifted| json!({
+                "place": lifted.place,
+                "task": lifted.task_id,
+                "epic": lifted.epic_id,
+            })),
+            "first": entry.order.first.as_ref().map(|carried| {
+                let mut value = mark_json(&carried.mark);
+                value["task"] = json!(carried.task_id);
+                value
+            }),
             "reason": entry.reason,
             // The names git stores; `display_json` escapes them on output.
             "branches": entry.branch_names,
@@ -426,6 +635,30 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
                 .then(|| readiness::landed_status_command(&entry.task_id)),
             "informational_branches": entry.informational_branches,
         })).collect::<Vec<_>>(),
+        "first": backlog.first.as_ref().map(|first| {
+            let mut value = mark_json(&first.mark);
+            value["task"] = json!(first.task_id);
+            value["state"] = json!(first.state.as_str());
+            value["decided"] = json!(first.decided);
+            value["outside"] = first
+                .outside
+                .iter()
+                .map(|wait| json!({"task": wait.task_id, "reason": wait.reason}))
+                .collect::<serde_json::Value>();
+            value
+        }),
+        "skipped": backlog.skipped.iter().map(|record| json!({
+            "path": record.path,
+            "at": record.at,
+            "reason": record.reason,
+            "may_hide_target": record.may_hide_target,
+        })).collect::<Vec<_>>(),
+        "ignored_marks": backlog.ignored_marks.iter().map(|ignored| {
+            let mut value = ignored.mark.as_ref().map_or_else(|| json!({}), mark_json);
+            value["task"] = json!(ignored.task_id);
+            value["why"] = json!(ignored.why);
+            value
+        }).collect::<Vec<_>>(),
         "conflicts": backlog
             .conflicts
             .keys()
@@ -838,4 +1071,186 @@ fn pr_review(
     }
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("cannot parse predecessor review: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, state: State, waiting_tasks: Option<usize>) -> Entry {
+        Entry {
+            task_id: id.to_string(),
+            title: format!("work {id}"),
+            epic_id: Some("EPC-001".to_string()),
+            target: "main".to_string(),
+            state,
+            reason: String::new(),
+            branches: Vec::new(),
+            landed_branches: Vec::new(),
+            landed_branch_names: Vec::new(),
+            branch_names: Vec::new(),
+            informational_branches: Vec::new(),
+            waiting_tasks,
+            order: readiness::Order::default(),
+        }
+    }
+
+    /// Review point 7: the text names an ignored mark's own reason and why
+    /// it is ignored, as the JSON does.
+    #[test]
+    fn ignored_marks_show_their_reason_and_why_in_text_and_json() {
+        use codeflow_core::workgraph::first_mark::FirstMark;
+        let backlog = Backlog {
+            ignored_marks: vec![readiness::IgnoredMark {
+                task_id: "TSK-002".into(),
+                mark: Some(FirstMark {
+                    by: "bo".into(),
+                    reason: "release blocker".into(),
+                    at: "2026-12-27T10:00:00Z".into(),
+                }),
+                why: "the later mark on TSK-003 (2026-12-27T12:00:00Z) wins".into(),
+            }],
+            ..Backlog::default()
+        };
+        assert_eq!(
+            mark_lines(&backlog),
+            ["Ignored mark: TSK-002, by bo (named by the caller), at 2026-12-27T10:00:00Z: release blocker; ignored because the later mark on TSK-003 (2026-12-27T12:00:00Z) wins"]
+        );
+        let json = next_json(&backlog);
+        assert_eq!(json["ignored_marks"][0]["reason"], "release blocker");
+        assert_eq!(
+            json["ignored_marks"][0]["why"],
+            "the later mark on TSK-003 (2026-12-27T12:00:00Z) wins"
+        );
+    }
+
+    /// Outside read point 8: text and JSON give the same facts for a lifted
+    /// task: its own place, the lent place and who lends it.
+    #[test]
+    fn a_lifted_task_shows_its_own_place_the_lent_place_and_the_lender_in_text_and_json() {
+        let mut lifted = entry("TSK-001", State::Ready, Some(2));
+        lifted.order.place = Some(5);
+        lifted.order.lifted = Some(readiness::LiftedPlace {
+            place: 1,
+            task_id: "TSK-003".into(),
+            epic_id: Some("EPC-002".into()),
+        });
+        let mut unplaced = entry("TSK-002", State::Ready, Some(1));
+        unplaced.epic_id = None;
+        unplaced.order.lifted = Some(readiness::LiftedPlace {
+            place: 1,
+            task_id: "TSK-003".into(),
+            epic_id: Some("EPC-002".into()),
+        });
+        let backlog = Backlog {
+            entries: vec![lifted, unplaced],
+            ..Backlog::default()
+        };
+        let json = next_json(&backlog);
+        for (index, own) in [(0, "place 5"), (1, "no place")] {
+            let task = &json["tasks"][index];
+            let line = entry_line(&backlog.entries[index]);
+            let from = &task["place_from"];
+            let text = format!(
+                "; {own}, lent place {} by {} ({})",
+                from["place"],
+                from["task"].as_str().unwrap(),
+                from["epic"].as_str().unwrap()
+            );
+            assert!(line.contains(&text), "{line} / {text}");
+            match task["place"].as_u64() {
+                Some(place) => assert_eq!(own, format!("place {place}")),
+                None => assert_eq!(own, "no place"),
+            }
+        }
+        assert_eq!(
+            entry_line(&backlog.entries[0]),
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 5, lent place 1 by TSK-003 (EPC-002); 2 open tasks wait"
+        );
+    }
+
+    /// Outside read point 1: a record left out is named in text and JSON, and
+    /// the exit says the list is not whole.
+    #[test]
+    fn a_left_out_record_is_named_and_the_exit_says_so() {
+        let mut backlog = Backlog {
+            entries: vec![entry("TSK-001", State::Ready, Some(0))],
+            ..Backlog::default()
+        };
+        assert_eq!(skipped_exit(&backlog), 0);
+        backlog.skipped.push(readiness::SkippedRecord {
+            path: "project-management/tasks/TSK-002.md".into(),
+            at: "origin/main".into(),
+            reason: "missing frontmatter".into(),
+            may_hide_target: false,
+        });
+        backlog.skipped.push(readiness::SkippedRecord {
+            path: "project-management/tasks/TSK-002.md".into(),
+            at: "working tree".into(),
+            reason: "missing frontmatter".into(),
+            may_hide_target: true,
+        });
+        assert_eq!(skipped_exit(&backlog), 1);
+        assert_eq!(
+            skipped_lines(&backlog),
+            [
+                "Left out: project-management/tasks/TSK-002.md on origin/main: missing frontmatter; the rest is listed",
+                "Left out: project-management/tasks/TSK-002.md on working tree: missing frontmatter; the rest is listed; the target it names is not known, so the list may be incomplete for a target only this record names",
+            ]
+        );
+        let json = next_json(&backlog);
+        assert_eq!(json["skipped"][1]["may_hide_target"], true);
+        assert_eq!(json["skipped"][0]["may_hide_target"], false);
+        assert_eq!(
+            json["skipped"][0]["path"],
+            "project-management/tasks/TSK-002.md"
+        );
+        assert_eq!(json["skipped"][0]["reason"], "missing frontmatter");
+        assert_eq!(json["tasks"][0]["id"], "TSK-001");
+    }
+
+    #[test]
+    fn entry_line_and_json_report_waiting_task_counts() {
+        let backlog = Backlog {
+            entries: vec![
+                entry("TSK-003", State::Ready, Some(3)),
+                entry("TSK-002", State::Ready, Some(1)),
+                entry("TSK-001", State::Ready, Some(0)),
+                entry("TSK-004", State::Blocked, None),
+            ],
+            ..Backlog::default()
+        };
+        assert_eq!(
+            entry_line(&backlog.entries[0]),
+            "Ready: TSK-003 work TSK-003 (EPC-001 -> main); 3 open tasks wait"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[1]),
+            "Ready: TSK-002 work TSK-002 (EPC-001 -> main); 1 open task waits"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[2]),
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); 0 open tasks wait"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[3]),
+            "Blocked: TSK-004 work TSK-004 (EPC-001 -> main)"
+        );
+
+        let json = next_json(&backlog);
+        let tasks = json["tasks"].as_array().unwrap();
+        let pairs: Vec<(&str, Option<u64>)> = tasks
+            .iter()
+            .map(|task| (task["id"].as_str().unwrap(), task["waiting_tasks"].as_u64()))
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("TSK-003", Some(3)),
+                ("TSK-002", Some(1)),
+                ("TSK-001", Some(0)),
+                ("TSK-004", None),
+            ]
+        );
+    }
 }
