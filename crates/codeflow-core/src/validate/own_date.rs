@@ -139,27 +139,20 @@ fn outside_comments(line: &str, comment: &mut bool) -> (String, bool) {
     let mut rest = line;
     let started_inside = *comment;
     loop {
-        if *comment {
-            match rest.find("-->") {
-                Some(end) => {
-                    rest = &rest[end + 3..];
-                    *comment = false;
-                }
-                None => return (kept, started_inside && kept.trim().is_empty()),
+        let marker = if *comment { "-->" } else { "<!--" };
+        let Some(at) = rest.find(marker) else {
+            if *comment {
+                let whole = started_inside && kept.trim().is_empty();
+                return (kept, whole);
             }
-        } else {
-            match rest.find("<!--") {
-                Some(start) => {
-                    kept.push_str(&rest[..start]);
-                    rest = &rest[start + 4..];
-                    *comment = true;
-                }
-                None => {
-                    kept.push_str(rest);
-                    return (kept, false);
-                }
-            }
+            kept.push_str(rest);
+            return (kept, false);
+        };
+        if !*comment {
+            kept.push_str(&rest[..at]);
         }
+        rest = &rest[at + marker.len()..];
+        *comment = !*comment;
     }
 }
 
