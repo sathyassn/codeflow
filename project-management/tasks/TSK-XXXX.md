@@ -202,6 +202,9 @@ are until someone closes them by hand or runs the new version.
 - AC-6 (must) The landing hooks write and stage nothing; on the real default branch they name each open task the merge names in one line. Evidence: `a_landing_on_the_real_main_names_its_task_and_writes_nothing` and `work_settle_closes_only_on_the_real_default_branch`.
 - AC-7 (must) The listing reads git history once, reads no network, and adds under one second on a generated repository of 1,000 records. Evidence: the measurement in this record's Closeout.
 - AC-8 (must) A complete task with a valid open line opens again, and `codeflow validate` reports each wrong state as a note and never fails for it. Evidence: `a_complete_task_whose_work_goes_on_opens_again` and the command tests.
+- AC-9 (must) When a task's request was merged as one squashed commit on the target's first-parent line that names the request, changes only what the reviewed branch changed and has the reviewed content in each of those files, the acceptance binding holds; a squash of other content is refused naming the first file that differs or was not reviewed. Evidence: `squash_landing_tests.rs`.
+- AC-10 (must) When the review was made on the landed commit itself, the binding holds, and a later change by other work after the landed commit does not undo it; a direct change after it that names no request is refused. Evidence: `squash_landing_tests.rs`.
+- AC-11 (must) A change only to other planning records under `project-management/` after the review does not count against the binding; a changed program file still does. Evidence: `squash_landing_tests.rs`.
 
 Criteria changed on 28 December 2026: first by the owner's order (nothing
 is refused for a wrong state), then by the coordinator's decision after the
@@ -220,3 +223,6 @@ Open: AC-5: the tests have not run since the repairs; the coordinator's word sta
 Open: AC-6: the tests have not run since the repairs; the coordinator's word starts them
 Open: AC-7: the release-build timing on 1,000 records has not run yet
 Open: AC-8: the tests have not run since the repairs; the coordinator's word starts them
+Open: AC-9: the cross-family review of the squash binding has not run yet
+Open: AC-10: the cross-family review of the squash binding has not run yet
+Open: AC-11: the cross-family review of the squash binding has not run yet
