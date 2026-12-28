@@ -6,8 +6,11 @@
 //! record created before the rule is history and never warns, so no older
 //! record changes its result.
 //!
-//! Known limits: only a `YYYY-MM-DD` day and a `Milestone scenario` line are
-//! found. A weekday or a word such as "Friday" without a date is not found,
+//! Each day is judged by itself and passes when its own source stands with
+//! it. The finding is a warning: it informs and never refuses a record.
+//!
+//! Known limits: only a real calendar day written `YYYY-MM-DD`, with nothing
+//! glued to it, and a `Milestone scenario` line are found. A weekday or a word such as "Friday" without a date is not found,
 //! nor a day written another way. A day inside an HTML comment, in a heading
 //! or in a release note ("released in [X.Y.Z]") is not a plan and gives no
 //! warning. HTML comments are taken out first, so a heading inside one
@@ -23,9 +26,6 @@ pub(crate) const ORDER_RULE_SINCE: &str = "2026-12-27";
 
 /// The section the rule reads, written at the start of a line.
 const ESTIMATE_HEADING: &str = "## Estimate";
-
-/// The line that may name a day set by the user or an outside party.
-const OUTSIDE_DATES: &str = "- Outside dates:";
 
 /// The valid forms of who set an outside day: `set by <who>`, with at least
 /// one word after it, or `the user`.
@@ -58,16 +58,17 @@ pub(super) fn own_date_warning(
     })
 }
 
-/// Whether `created` is a `YYYY-MM-DD` day on or after the rule.
+/// Whether `created` is exactly a real `YYYY-MM-DD` day on or after the
+/// rule; anything else, a malformed value included, is history.
 fn created_since_rule(created: &str) -> bool {
-    let day = created.trim().get(..10).unwrap_or_default();
+    let day = created.trim();
     is_iso_day(day) && day >= ORDER_RULE_SINCE
 }
 
 /// The first line of the `## Estimate` section that plans by a day of its
-/// own: a milestone scenario, an outside date that names nobody who set it,
-/// or a `YYYY-MM-DD` day on any other line that plans.
-fn planned_day(body: &str) -> Option<&str> {
+/// own, as read with its HTML comments taken out: a milestone scenario, or a
+/// line holding a day that names nobody who set it.
+fn planned_day(body: &str) -> Option<String> {
     let mut inside = false;
     let mut comment = false;
     for line in body.lines() {
@@ -83,17 +84,27 @@ fn planned_day(body: &str) -> Option<&str> {
         if !inside || text.is_empty() || not_a_plan(text) {
             continue;
         }
-        if let Some(rest) = text.strip_prefix(OUTSIDE_DATES) {
-            if holds_iso_day(rest) && !names_who_set_it(rest) {
-                return Some(line.trim());
-            }
-            continue;
-        }
-        if text.starts_with("- Milestone scenario") || holds_iso_day(text) {
-            return Some(line.trim());
+        if text.starts_with("- Milestone scenario") || holds_unsourced_day(text) {
+            return Some(text.to_string());
         }
     }
     None
+}
+
+/// Whether `text` holds a day that names nobody who set it. Each day is
+/// judged by itself, inside its `;`-separated part: its source is the text
+/// after it up to the next day, or, for the first day of a part, the text
+/// before it. A source never covers another day.
+fn holds_unsourced_day(text: &str) -> bool {
+    text.split(';').any(|part| {
+        let days = day_starts(part);
+        days.iter().enumerate().any(|(index, &start)| {
+            let end = days.get(index + 1).copied().unwrap_or(part.len());
+            let after = &part[start + 10..end];
+            let before = if index == 0 { &part[..start] } else { "" };
+            !names_who_set_it(after) && !names_who_set_it(before)
+        })
+    })
 }
 
 /// A heading, a release note or an in-work note is no plan.
@@ -156,22 +167,52 @@ fn outside_comments(line: &str, comment: &mut bool) -> (String, bool) {
     }
 }
 
+#[cfg(test)]
 fn holds_iso_day(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    (0..bytes.len().saturating_sub(9)).any(|at| {
-        text.get(at..at + 10).is_some_and(is_iso_day)
-            && !bytes.get(at + 10).is_some_and(u8::is_ascii_digit)
-            && (at == 0 || !bytes[at - 1].is_ascii_digit())
-    })
+    !day_starts(text).is_empty()
 }
 
+/// Where each real day in `text` starts, with nothing glued to it: no letter,
+/// digit, `-`, `_`, `/` or `@` touches it, and a `.` or `:` before it, or one
+/// after it that a letter or digit follows, counts as glued too.
+fn day_starts(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let joins = |byte: u8| byte.is_ascii_alphanumeric() || b"-_/@".contains(&byte);
+    (0..bytes.len().saturating_sub(9))
+        .filter(|&at| {
+            let glued_before = at > 0 && (joins(bytes[at - 1]) || b".:".contains(&bytes[at - 1]));
+            let glued_after = bytes.get(at + 10).is_some_and(|&next| {
+                joins(next)
+                    || (b".:".contains(&next)
+                        && bytes.get(at + 11).is_some_and(u8::is_ascii_alphanumeric))
+            });
+            !glued_before && !glued_after && text.get(at..at + 10).is_some_and(is_iso_day)
+        })
+        .collect()
+}
+
+/// Whether `text` is exactly a real calendar day, `YYYY-MM-DD`.
 fn is_iso_day(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes.len() == 10
+    let shaped = bytes.len() == 10
         && bytes.iter().enumerate().all(|(at, byte)| match at {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
-        })
+        });
+    if !shaped {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| text[range].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let last = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    year > 0 && (1..=last).contains(&day)
 }
 
 #[cfg(test)]
