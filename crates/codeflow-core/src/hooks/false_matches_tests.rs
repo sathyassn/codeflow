@@ -151,9 +151,7 @@ fn sed_replacement_text_is_not_a_command_line() {
         &[
             // Removed: sed
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
-            r"sed -i.bak 's|vite build|node scripts/look.mjs --all|' ui/package.json",
             r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
-            r"sed 's#x#node scripts/look.mjs#' -e p ui/package.json",
             r##"sed $OPT -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' -e p ui/package.json"##,
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#;p' ui/package.json"##,

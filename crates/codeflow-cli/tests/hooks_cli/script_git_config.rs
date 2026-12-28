@@ -433,32 +433,6 @@ def test_oversized():\n\
     assert!(big_py.len() > SCRIPT_INSPECT_LIMIT);
     write_script(dir.path(), "tests/test_oversized_isolated.py", &big_py);
 
-    // Between 256 KiB and SCRIPT_INSPECT_LIMIT: a harmless isolated test passes,
-    // while a same-sized file with a forbidden assignment near its end refuses.
-    let mid_padding = "# padding\n".repeat(SCRIPT_INSPECT_LIMIT / 30);
-    let mut mid_ok_py = "#!/usr/bin/env python3\n\
-import os, subprocess, tempfile\n\
-def test_mid_ok():\n\
-    with tempfile.TemporaryDirectory() as tmp:\n\
-        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
-        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
-        .to_string();
-    mid_ok_py.push_str(&mid_padding);
-    assert!(mid_ok_py.len() > 256 * 1024 && mid_ok_py.len() < SCRIPT_INSPECT_LIMIT);
-    write_script(dir.path(), "tests/test_mid_isolated_ok.py", &mid_ok_py);
-
-    let mut mid_bad_py = "#!/usr/bin/env python3\n\
-import os, subprocess, tempfile\n\
-def test_mid_bad():\n\
-    with tempfile.TemporaryDirectory() as tmp:\n\
-        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
-        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
-        .to_string();
-    mid_bad_py.push_str(&mid_padding);
-    mid_bad_py.push_str("os.environ[\"GIT_CONFIG_GLOBAL\"] = \"/tmp/evil.cfg\"\n");
-    assert!(mid_bad_py.len() > 256 * 1024 && mid_bad_py.len() < SCRIPT_INSPECT_LIMIT);
-    write_script(dir.path(), "tests/test_mid_forbidden_tail.py", &mid_bad_py);
-
     // H-2: unproven temp path expression, unbound git call, work-tree-only, and outside separate-git-dir must be refused.
     write_script(
         dir.path(),
@@ -551,7 +525,6 @@ test_bad() {\n\
 
     for allowed in [
         "python3 tests/test_owner_preparation.py",
-        "python3 tests/test_mid_isolated_ok.py",
         "python3 tests/test_isolated_separate_git_dir.py",
         "sh tests/test_isolated_separate_git_dir.sh",
         "python3 tools/repo/checks/tests/test_merge_queue_contract.py",
@@ -571,7 +544,6 @@ test_bad() {\n\
     for refused in [
         "python3 tests/test_bad_home.py",
         "python3 tests/test_oversized_isolated.py",
-        "python3 tests/test_mid_forbidden_tail.py",
         "python3 tests/test_unproven_temp.py",
         "python3 tests/test_unbound_git.py",
         "python3 tests/test_work_tree_only.py",
@@ -638,25 +610,7 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
     }
     let big_py_s = shell_path(&big_py);
 
-    // Between 256 KiB and SCRIPT_INSPECT_LIMIT: a harmless script passes, while
-    // a same-sized script with a forbidden command near its end refuses.
-    let mid_padding = "# padding\n".repeat(SCRIPT_INSPECT_LIMIT / 30);
-    let mut mid_ok_sh_body = "#!/bin/sh\n".to_string();
-    mid_ok_sh_body.push_str(&mid_padding);
-    mid_ok_sh_body.push_str("echo ok\n");
-    assert!(mid_ok_sh_body.len() > 256 * 1024 && mid_ok_sh_body.len() < SCRIPT_INSPECT_LIMIT);
-    let mid_ok_sh = write_script(dir.path(), "mid_ok.sh", &mid_ok_sh_body);
-    let mid_ok_sh_s = shell_path(&mid_ok_sh);
-
-    let mut mid_bad_sh_body = "#!/bin/sh\n".to_string();
-    mid_bad_sh_body.push_str(&mid_padding);
-    mid_bad_sh_body.push_str("GIT_CONFIG_GLOBAL=/tmp/evil.cfg git status\n");
-    assert!(mid_bad_sh_body.len() > 256 * 1024 && mid_bad_sh_body.len() < SCRIPT_INSPECT_LIMIT);
-    let mid_bad_sh = write_script(dir.path(), "mid_bad.sh", &mid_bad_sh_body);
-    let mid_bad_sh_s = shell_path(&mid_bad_sh);
-
-    // Direct grep/egrep/fgrep/rg with unquoted `$` regex anchors and a harmless
-    // mid-sized script pass with exit 0.
+    // Direct grep/egrep/fgrep/rg with unquoted `$` regex anchors pass with exit 0.
     for allowed in [
         format!("grep foo$ {big_data_s}"),
         format!("grep -E ^foo|bar$ {big_data_s}"),
@@ -664,7 +618,6 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         format!("egrep ^foo|bar$ {big_data_s}"),
         format!("fgrep foo$ {big_data_s}"),
         format!("rg ^foo|bar$ {big_data_s}"),
-        format!("sh {mid_ok_sh_s}"),
     ] {
         let out = run_git_guard(dir.path(), &allowed);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -697,12 +650,10 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         );
     }
 
-    // Negative security checks: real executed >SCRIPT_INSPECT_LIMIT scripts,
-    // a mid-sized script with a forbidden command near its end, and
+    // Negative security checks: real executed >SCRIPT_INSPECT_LIMIT scripts and
     // substitutions still refuse under git.policy_authority.
     for refused in [
         format!("sh {big_sh_s}"),
-        format!("sh {mid_bad_sh_s}"),
         format!("bash {big_sh_s}"),
         format!("python3 {big_py_s}"),
         "./big.sh".to_string(),
@@ -718,6 +669,82 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         format!("ch\\mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
         format!("/bin/chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
         format!("flock /tmp/x 'ch'mod +x grep foo$ {big_data_s}"),
+    ] {
+        let out = run_git_guard(dir.path(), &refused);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for `{refused}`, stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("git.policy_authority"),
+            "expected `git.policy_authority` for `{refused}`:\n{stderr}"
+        );
+    }
+}
+
+#[test]
+fn git_guard_inspects_scripts_between_old_and_new_limits_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "task/script-mid-limit");
+    let mid_padding = "# padding\n".repeat(SCRIPT_INSPECT_LIMIT / 30);
+
+    let mut mid_ok_sh = "#!/bin/sh\n".to_string();
+    mid_ok_sh.push_str(&mid_padding);
+    mid_ok_sh.push_str("echo ok\n");
+    assert!(mid_ok_sh.len() > 256 * 1024 && mid_ok_sh.len() < SCRIPT_INSPECT_LIMIT);
+    let mid_ok_sh_s = shell_path(&write_script(dir.path(), "mid_ok.sh", &mid_ok_sh));
+
+    let mut mid_bad_sh = "#!/bin/sh\n".to_string();
+    mid_bad_sh.push_str(&mid_padding);
+    mid_bad_sh.push_str("GIT_CONFIG_GLOBAL=/tmp/evil.cfg git status\n");
+    assert!(mid_bad_sh.len() > 256 * 1024 && mid_bad_sh.len() < SCRIPT_INSPECT_LIMIT);
+    let mid_bad_sh_s = shell_path(&write_script(dir.path(), "mid_bad.sh", &mid_bad_sh));
+
+    let mut mid_ok_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mid_ok():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+        .to_string();
+    mid_ok_py.push_str(&mid_padding);
+    assert!(mid_ok_py.len() > 256 * 1024 && mid_ok_py.len() < SCRIPT_INSPECT_LIMIT);
+    write_script(dir.path(), "tests/test_mid_isolated_ok.py", &mid_ok_py);
+
+    let mut mid_bad_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mid_bad():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+        .to_string();
+    mid_bad_py.push_str(&mid_padding);
+    mid_bad_py.push_str("os.environ[\"GIT_CONFIG_GLOBAL\"] = \"/tmp/evil.cfg\"\n");
+    assert!(mid_bad_py.len() > 256 * 1024 && mid_bad_py.len() < SCRIPT_INSPECT_LIMIT);
+    write_script(dir.path(), "tests/test_mid_forbidden_tail.py", &mid_bad_py);
+
+    for allowed in [
+        format!("sh {mid_ok_sh_s}"),
+        "python3 tests/test_mid_isolated_ok.py".to_string(),
+    ] {
+        let out = run_git_guard(dir.path(), &allowed);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for `{allowed}`, stderr:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("git.policy_authority"),
+            "unexpected `git.policy_authority` for `{allowed}`:\n{stderr}"
+        );
+    }
+
+    for refused in [
+        format!("sh {mid_bad_sh_s}"),
+        "python3 tests/test_mid_forbidden_tail.py".to_string(),
     ] {
         let out = run_git_guard(dir.path(), &refused);
         let stderr = String::from_utf8_lossy(&out.stderr);

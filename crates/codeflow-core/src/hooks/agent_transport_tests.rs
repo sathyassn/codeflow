@@ -2735,13 +2735,13 @@ fn a_local_archive_runs_no_credential_helper() {
                 "git archive --remote origin -o x.tar HEAD",
                 "git archive --rem=origin HEAD > x.tar",
                 "git archive -o x.tar --remote=https://localhost/example/project.git HEAD",
-                "git archive \"$OPT\" HEAD > x.tar",
             ]),
             &mut wrong,
         );
         expect_refused(
             &f.root,
             &rows(&[
+                "git archive \"$OPT\" HEAD > x.tar",
                 "gh repo archive o/r --yes",
                 "git archive -o .git/hooks/pre-commit HEAD",
             ]),
