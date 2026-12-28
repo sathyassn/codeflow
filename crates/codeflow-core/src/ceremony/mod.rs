@@ -303,7 +303,8 @@ impl Report {
                 "  no merged pull request in this clone's refs is in the window"
             )?;
             writeln!(f)?;
-            return self.fmt_measures(f, style);
+            self.fmt_measures(f, style);
+            return Ok(());
         };
         writeln!(
             f,
@@ -346,16 +347,13 @@ impl Report {
             writeln!(f, "  Record status pull requests: {}", numbers.join(", "))?;
         }
         writeln!(f)?;
-        self.fmt_measures(f, style)
+        self.fmt_measures(f, style);
+        Ok(())
     }
 }
 
 impl Report {
-    fn fmt_measures(
-        &self,
-        f: &mut crate::terminal::StyledBlock,
-        style: crate::terminal::Style,
-    ) -> fmt::Result {
+    fn fmt_measures(&self, f: &mut crate::terminal::StyledBlock, style: crate::terminal::Style) {
         let unknown_tok = crate::terminal::Sign::Unknown.token(style);
         f.line(|line| {
             line.text("Review rounds per pull request: ");
@@ -414,7 +412,6 @@ impl Report {
                 }
             }
         });
-        Ok(())
     }
 }
 

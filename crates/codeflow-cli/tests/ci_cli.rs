@@ -824,6 +824,76 @@ fn ci_long_body_warns_without_blocking() {
     }
 }
 
+/// The hosted policy check reads the pull request body itself and passes it
+/// to `codeflow ci --pr-body-file`. A body file the run cannot read fails it
+/// (exit 2) whatever the levels, with every body check at `warn` too; the
+/// guard's fallback to the strongest active check is for a local
+/// `--body-file` only. Emoji in a body it can read follows the level: it
+/// only warns at `warn` and refuses at `block`.
+#[test]
+fn ci_fails_on_an_unreadable_body_file_at_any_level_and_judges_a_readable_one_by_level() {
+    let dir = tempfile::tempdir().unwrap();
+    repo_with_range(dir.path(), "code");
+    let cf = dir.path().join(".codeflow");
+    std::fs::create_dir_all(&cf).unwrap();
+    let set_levels = |level: &str| {
+        std::fs::write(
+            cf.join("policy.json"),
+            format!(
+                r#"{{"schema_version":1,"git":{{"ai_attribution":"{level}","commit_emoji":"{level}","policy_characters":"{level}"}}}}"#
+            ),
+        )
+        .unwrap();
+        land_policy(dir.path());
+    };
+    let ci_with_file = |file: &Path| {
+        run_in(
+            dir.path(),
+            &[
+                "ci",
+                "--base",
+                "main",
+                "--head",
+                "HEAD",
+                "--branch",
+                "feat/x",
+                "--pr-body-file",
+                file.to_str().unwrap(),
+            ],
+        )
+    };
+    let missing = dir.path().join("no-such-body.md");
+    let readable = dir.path().join("emoji-body.md");
+    std::fs::write(
+        &readable,
+        format!("Task: TSK-001\n{FULL_BODY}\nShipped \u{1F680}\n"),
+    )
+    .unwrap();
+
+    for level in ["warn", "block"] {
+        set_levels(level);
+        let out = ci_with_file(&missing);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{level}: {stderr}");
+        assert!(
+            stderr.contains("could not read --pr-body-file"),
+            "{level}: {stderr}"
+        );
+    }
+
+    set_levels("warn");
+    let out = ci_with_file(&readable);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("git.commit_emoji"), "{stderr}");
+
+    set_levels("block");
+    let out = ci_with_file(&readable);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("git.commit_emoji"), "{stderr}");
+}
+
 /// TSK-1040: the policy workflow's log must carry the pull request body only
 /// as a digest, so the real `codeflow ci` prints no text from the body, even
 /// for an over-long one: a heading the template does not define is counted

@@ -173,7 +173,7 @@ never put in place of another one.
 | `approved_commit.time`, host review | The time the host gives for the review's submission |
 | `approved_commit.time`, record | The committer time of the oldest commit on the task branch whose record names the reviewed commit, which is the commit that wrote the review. A review that only `main`'s record names has no time. When the record cannot be read at one of these commits, the time is `null`, so a later commit never stands for the first one |
 | `last_full_test.time`, hosted checks | The completion time of the named full test check on the head |
-| `last_full_test.time`, local run | The time `run.json` was written on this machine, since the file holds no time of its own; `null` with `no_time` when it cannot be read |
+| `last_full_test.time`, local run | The time `run.json` was written on this machine; the board does not read the `started_at` that records from 4.4.0 on hold; `null` with `no_time` when it cannot be read |
 | `pull_requests[].last_fix_at` | The time of the oldest push to the head branch whose new tip is the newest commit of the pull request that is not a merge, or a later one. The time comes from the host's list of pushes, because a commit's own time can be older than its push. It is never before the pull request was opened. A pull request from a fork has no time, because the host lists pushes only for branches of this repository |
 
 When a review or a test covers the head through records-only commits, its
