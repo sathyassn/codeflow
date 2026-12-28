@@ -33,7 +33,7 @@ pub(crate) mod line_home;
 mod path_writers;
 mod runners;
 mod script_env;
-pub(crate) use script_env::{inline_code_sets_git_config, joined_texts};
+pub(crate) use script_env::joined_texts;
 
 /// Resolves a `gh pr merge <target>` argument (a PR number, URL, or branch;
 /// empty means the current branch's PR) to its base branch name, when it can

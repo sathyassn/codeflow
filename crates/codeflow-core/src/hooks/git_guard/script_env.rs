@@ -1173,22 +1173,6 @@ impl LandedTree {
     }
 }
 
-/// Whether inline program text in `language` (`python`, `node` or `ruby`)
-/// sets a `GIT_CONFIG*` variable, read as an executed script of that
-/// language is read: an environment write, a mapping entry or a command
-/// it runs counts, a name only in a string written as data or in a comment
-/// does not (false match of 28 December 2026). Another language counts.
-pub(crate) fn inline_code_sets_git_config(code: &str, language: &str) -> bool {
-    let lang = match language {
-        "python" => analysis::NonShellLang::Python,
-        "node" => analysis::NonShellLang::JavaScript,
-        "ruby" => analysis::NonShellLang::Ruby,
-        _ => return true,
-    };
-    let tokens = analysis::tokenize_non_shell(code, lang);
-    !analysis::extract_non_shell_overrides(&tokens, lang).is_empty()
-}
-
 fn push_unique(violations: &mut Vec<Violation>, violation: Violation) {
     if !violations
         .iter()
