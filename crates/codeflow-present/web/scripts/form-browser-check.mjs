@@ -532,7 +532,7 @@ try {
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     // The restore notice waits in the notes panel until Comment opens (TSK-443 AC-8).
     await page.getByTestId("restore-notice").waitFor({ state: "attached", timeout: 20_000 });
-    assert.match(await page.getByTestId("restore-notice").textContent(), /Restored 1 unsent note/u);
+    assert.match(await page.getByTestId("restore-notice").textContent(), /Restored 1 note from your draft/u);
     // The reload shows the stored decline and its reason, read only. Amend
     // corrects the decline: the reason is editable and the main action sends
     // it as a decline naming the original. Answering instead is its own

@@ -607,7 +607,7 @@ try {
   await armComment(page);
   // The restore notice sits in the notes panel, never over the page (TSK-443 AC-8).
   const restored = await page.getByTestId("restore-notice").innerText();
-  assert.match(restored, /Restored 3 unsent notes from revision 1\./u, "lifecycle, draft: no restore notice");
+  assert.match(restored, /Restored 3 notes from your draft of revision 1\./u, "lifecycle, draft: no restore notice");
   await armComment(page);
   assert.equal(await page.getByTestId("note-row").count(), 3, "lifecycle, draft: an unsent note is gone");
   await page.getByLabel("Verdict").selectOption("approve_with_notes");

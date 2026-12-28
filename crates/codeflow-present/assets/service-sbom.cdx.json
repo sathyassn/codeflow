@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-UGOQE3BZ.js.br",
-      "name": "service/app-UGOQE3BZ.js.br",
+      "bom-ref": "service/app-PH2X244S.js.br",
+      "name": "service/app-PH2X244S.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "395b7ac84c365611435d438834abc0e3ec7e6340fe4822e2c58f537922b6ba75"
+          "content": "0fa548b81545c949a9243579f25847df2605916e7f1720c49a018029fca3afc3"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-UGOQE3BZ.js.gz",
-      "name": "service/app-UGOQE3BZ.js.gz",
+      "bom-ref": "service/app-PH2X244S.js.gz",
+      "name": "service/app-PH2X244S.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "cd55fd284e838c0d450afe6be487afbce200a2b588f7f749021648c122f42c49"
+          "content": "a510746f19397cb16fac724c1511dbc4c11dbc7b7eefabaf5070fd8a26846fbd"
         }
       ]
     },
