@@ -135,7 +135,9 @@ pub(super) fn tokenize_non_shell(body: &str, lang: NonShellLang) -> Vec<NsToken>
         let b = bytes[at];
         match b {
             b'\n' => {
-                tokens.push(NsToken::Newline);
+                if tokens.last() != Some(&NsToken::Newline) {
+                    tokens.push(NsToken::Newline);
+                }
                 at += 1;
             }
             b' ' | b'\t' | b'\r' => {
@@ -156,7 +158,7 @@ pub(super) fn tokenize_non_shell(body: &str, lang: NonShellLang) -> Vec<NsToken>
             b'/' if lang == NonShellLang::JavaScript && bytes.get(at + 1) == Some(&b'*') => {
                 at += 2;
                 while at + 1 < bytes.len() && !(bytes[at] == b'*' && bytes[at + 1] == b'/') {
-                    if bytes[at] == b'\n' {
+                    if bytes[at] == b'\n' && tokens.last() != Some(&NsToken::Newline) {
                         tokens.push(NsToken::Newline);
                     }
                     at += 1;
@@ -593,9 +595,10 @@ fn extract_non_shell_overrides_inner(
                     });
                 }
             }
-            _ => {
+            NsToken::Ident(_) | NsToken::Str { .. } => {
                 collect_kv_or_kwarg_override(tokens, idx, &stack, &aliases.keys, &mut overrides);
             }
+            _ => {}
         }
     }
 

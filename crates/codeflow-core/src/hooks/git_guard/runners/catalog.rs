@@ -31,9 +31,30 @@ pub(super) const REMOTE: &str = "clone fetch pull push ls-remote fetch-pack send
 pub(super) fn source_verb<'a>(verb: &'a str, rest: &[String]) -> &'a str {
     if verb == "remote" && remote_stays_local(rest) {
         "remote --local"
+    } else if verb == "archive" && archive_stays_local(rest) {
+        LOCAL_ARCHIVE
     } else {
         verb
     }
+}
+
+/// The verb of a `git archive` that writes a local tree and contacts no
+/// remote, so no transport program or credential helper runs; its
+/// `tar.<format>.command` filters still do.
+const LOCAL_ARCHIVE: &str = "archive:local";
+
+/// Whether the `git archive` arguments `rest` contact no remote: no word
+/// is `--remote` or a prefix of it Git accepts (`--r`, `--rem=URL`), so
+/// the archive is made from the local repository (false match of 28
+/// December 2026). Anything else reads as contacting.
+fn archive_stays_local(rest: &[String]) -> bool {
+    !rest.iter().any(|word| {
+        if crate::hooks::git_guard::unresolved_word(word) {
+            return true;
+        }
+        let option = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
+        option.len() > 2 && ("--remote".starts_with(option) || "--exec".starts_with(option))
+    })
 }
 
 /// Whether the `git remote` arguments `rest` name a subcommand that never
@@ -219,7 +240,7 @@ pub(super) const SOURCES: &[Source] = &[
     Config("imap.tunnel", "imap-send"),
     Config("instaweb.httpd", "instaweb"),
     Config("submodule.*.update", "submodule"),
-    Config("tar.*.command", "archive"),
+    Config("tar.*.command", "archive archive:local"),
     Config("interactive.difffilter", "add reset checkout restore stash"),
     Environment("GIT_SSH", REMOTE),
     Environment("GIT_SSH_COMMAND", REMOTE),

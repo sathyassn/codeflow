@@ -37,10 +37,10 @@ export async function checkUnsentReview(browser, origin) {
   };
 
   for (const { name, entered, notice } of [
-    { name: "a verdict and a summary", entered: { verdict: "request_changes", summary: "Name the owner.", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a verdict alone", entered: { verdict: "approve", summary: "", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a summary alone", entered: { verdict: "", summary: "Only a summary.", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a note, a verdict and a summary", entered: { verdict: "approve_with_notes", summary: "All three.", notes: ["A saved note."] }, notice: "Restored 1 unsent note." },
+    { name: "a verdict and a summary", entered: { verdict: "request_changes", summary: "Name the owner.", notes: [] }, notice: "Restored your draft." },
+    { name: "a verdict alone", entered: { verdict: "approve", summary: "", notes: [] }, notice: "Restored your draft." },
+    { name: "a summary alone", entered: { verdict: "", summary: "Only a summary.", notes: [] }, notice: "Restored your draft." },
+    { name: "a note, a verdict and a summary", entered: { verdict: "approve_with_notes", summary: "All three.", notes: ["A saved note."] }, notice: "Restored 1 note from your draft." },
   ]) {
     await run(`${name} come back after a reload, and not once sent or cleared`, async (page, sent) => {
       for (const body of entered.notes) await saveDocumentNote(page, body);
@@ -91,22 +91,257 @@ export async function checkUnsentReview(browser, origin) {
       );
       assert.deepEqual(early, { questions: 0, sent: 0 }, "the page went on before the note was saved");
       assert.equal(Boolean(reviews[0].notes[0].excerpt?.image), !pictureFails, "the note's picture");
-      assert.deepEqual(questions, button === "end-review" ? ["End this review? Your 1 draft note is sent first, then this window closes."] : []);
+      assert.deepEqual(questions, button === "end-review" ? ["End this review? Your 1 draft note and your verdict, Approve with notes, are sent first, then this window closes."] : []);
       assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
     });
   }
 
-  // A2: before the repair End review sent nothing for a verdict alone and
-  // ended the session, so the verdict was lost without a word.
-  await run("End review sends a verdict alone and names it first", async (page, sent) => {
+  // A chosen verdict is part of the review like a note: End review sends it,
+  // and ends the session only once the service has it.
+  await run("End review sends a chosen verdict that has no note, and ends only once the service has it", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    // The answer to the review waits until the case releases it.
+    let release;
+    const released = new Promise((done) => { release = done; });
+    let posted;
+    const reached = new Promise((done) => { posted = () => done("review"); });
+    let endedFirst;
+    const ended = new Promise((done) => { endedFirst = () => done("end"); });
+    await page.route("**/app/api/reviews", async (route) => {
+      sent.push({ step: "review", body: route.request().postDataJSON() });
+      posted();
+      await released;
+      await route.fulfill({ status: 200, contentType: "application/json", body: '{"event_id":"evt-unsent-review","state":"received"}' });
+    });
+    await page.route("**/app/api/session/end", async (route) => {
+      sent.push({ step: "end" });
+      endedFirst();
+      await route.fulfill({ status: 200, contentType: "application/json", body: '{"state":"closed"}' });
+    });
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.getByTestId("end-review").click();
+    // An end request with no review before it fails here, not at the time limit.
+    assert.equal(await Promise.race([reached, ended]), "review", "End review sent the end request without the review");
+    // Long enough for an end request the page should not send yet.
+    await page.waitForTimeout(500);
+    assert.deepEqual(sent.map(({ step }) => step), ["review"], "the end request went out before the review was answered");
+    release();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(sent.map(({ step, body }) => [step, body?.verdict, body?.notes.length]), [["review", "approve", 0], ["end", undefined, undefined]],
+      "the verdict did not reach the service before the session ended");
+    assert.deepEqual(questions, ["End this review? Your verdict, Approve, is sent first, then this window closes."]);
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+  });
+
+  for (const { name, note, question } of [
+    { name: "a verdict and a summary", note: false, question: "End this review? Your verdict, Approve, and your summary are sent first, then this window closes." },
+    { name: "a note, a verdict and a summary", note: true, question: "End this review? Your 1 draft note, your verdict, Approve, and your summary are sent first, then this window closes." },
+  ]) {
+    await run(`the question before the end names ${name}`, async (page, sent) => {
+      const questions = [];
+      page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+      if (note) await saveDocumentNote(page, "A saved note.");
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await page.locator("#cf-review-instruction").fill("The summary.");
+      await page.getByTestId("end-review").click();
+      await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+      assert.deepEqual(questions, [question]);
+      assert.deepEqual(sent.map(({ step, body }) => [step, body?.instruction]), [["review", "The summary."], ["end", undefined]]);
+    });
+  }
+
+  await run("a verdict chosen by mistake can be taken back, and End review then ends alone", async (page, sent) => {
     const questions = [];
     page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
     await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.locator("#cf-review-verdict").selectOption("");
+    assert.equal(await page.locator("#cf-review-verdict").inputValue(), "");
     await page.getByTestId("end-review").click();
     await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
-    assert.deepEqual(questions, ["End this review? Your verdict is sent first, then this window closes."]);
-    assert.deepEqual(sent.map(({ step, body }) => [step, body?.verdict ?? null]), [["review", "approve"], ["end", null]],
-      "the verdict was not sent before the review ended");
+    assert.deepEqual(sent.map(({ step }) => step), ["end"]);
+    assert.deepEqual(questions, ["End this review? This window closes and the session ends."]);
+  });
+
+  await run("End review refuses Approve with notes without a note, as Submit review does", async (page, sent) => {
+    let asked = false;
+    page.on("dialog", (dialog) => { asked = true; void dialog.dismiss(); });
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    assert.equal(await page.getByTestId("submit-all").isDisabled(), true, "Submit review took Approve with notes without a note");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("verdict-error").waitFor();
+    assert.equal(await page.getByTestId("verdict-error").innerText(), "Add a note, or choose another verdict.");
+    assert.equal(asked, false, "End review asked to end");
+    assert.deepEqual(sent, []);
+    assert.equal(await page.locator("#cf-review-verdict").inputValue(), "approve_with_notes");
+  });
+
+  // The page is at revision 1; a draft from revision 0, or one that names no
+  // revision, was written for an older document.
+  for (const { name, revision, notice } of [
+    { name: "an older revision", revision: 0, notice: "Restored your draft of revision 0. Your verdict for the earlier version does not count for this one. Choose it again." },
+    { name: "no revision", revision: undefined, notice: "Restored your draft. Your verdict for the earlier version does not count for this one. Choose it again." },
+  ]) {
+    await run(`a verdict from a draft of ${name} is chosen again, and the summary stays`, async (page) => {
+      await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+        key: DRAFT_KEY,
+        value: JSON.stringify({ ...(revision === undefined ? {} : { revision }), notes: [], verdict: "approve", instruction: "Keep this." }),
+      });
+      await reload(page);
+      assert.deepEqual(await shownReview(page), { verdict: "", summary: "Keep this.", notes: [] });
+      assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), notice);
+    });
+  }
+
+  // A reviewer who chose only a verdict learns that it was cleared without
+  // opening Comment, and again before the session ends unsent.
+  const CLEARED = "Your verdict for the earlier version does not count for this one.";
+  const AGAIN = `${CLEARED} Choose it again.`;
+  const storedDraft = async (page) => JSON.parse(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY) ?? "null");
+
+  // The mark of a cleared verdict is stored with the draft, never the old
+  // verdict, so a second reload still names it.
+  await run("a verdict cleared for a draft with only a verdict is named after two reloads", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" }),
+    });
+    await reload(page);
+    await reload(page);
+    assert.equal((await shownReview(page)).verdict, "", "the old verdict came back as chosen");
+    assert.equal(await page.locator("[data-testid=verdict-cleared] span").first().textContent(), CLEARED);
+    const kept = await storedDraft(page);
+    assert.deepEqual({ verdict: kept?.verdict, mark: kept?.verdictCleared }, { verdict: "", mark: true }, "the draft lost the mark or kept the old verdict");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
+    assert.deepEqual(sent.map(({ step }) => step), ["end"]);
+    assert.equal(await storedDraft(page), null, "the mark outlived the session");
+  });
+
+  await run("a verdict cleared for a draft with notes is named after two reloads, until one is chosen", async (page) => {
+    await saveDocumentNote(page, "A saved note.");
+    const draft = await storedDraft(page);
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ ...draft, revision: 0, verdict: "approve" }),
+    });
+    await reload(page);
+    await reload(page);
+    assert.deepEqual(await shownReview(page), { verdict: "", summary: "", notes: ["A saved note."] });
+    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), `Restored 1 note from your draft. ${AGAIN}`);
+    assert.equal((await storedDraft(page))?.verdictCleared, true);
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    assert.equal((await storedDraft(page))?.verdictCleared, undefined, "a chosen verdict kept the mark");
+    await reload(page);
+    assert.equal(await page.locator("[data-testid=verdict-cleared]").count(), 0, "the notice came back after a verdict was chosen");
+  });
+
+  await run("a cleared verdict is named at once and in the question before the end", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" }),
+    });
+    const stale = JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" });
+    const notice = page.getByTestId("verdict-cleared");
+    // A new verdict takes the notice away.
+    await reload(page);
+    assert.equal(await notice.locator("span").textContent(), CLEARED);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // No other text still asks for it, also once the review is sent.
+    const asks = async () => (await page.locator("body").innerText()).includes(CLEARED);
+    assert.equal(await asks(), false, "a text still names the cleared verdict after a new one");
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").first().waitFor();
+    assert.equal(await asks(), false, "a text beside Review sent names the cleared verdict");
+    // With the notes closed, the notice shows at once, and Dismiss closes it.
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
+    await page.reload({ waitUntil: "networkidle" });
+    await notice.waitFor({ timeout: 5_000 });
+    assert.equal(await notice.locator("span").textContent(), CLEARED);
+    assert.equal(await page.locator("#cf-feedback-panel[data-open='true']").count(), 0, "the notice needed Comment open");
+    await notice.getByRole("button", { name: "Dismiss cleared verdict notice" }).click();
+    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // On a short phone screen with Comment open, the panel names the cleared
+    // verdict and nothing floats; with Comment closed the notice floats, and
+    // a message that stays never lies over it.
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
+    await reload(page);
+    if (await page.getByTestId("notes-expand").isVisible() && (await page.getByTestId("notes-dock").getAttribute("data-expanded")) !== "true") {
+      await page.getByTestId("notes-expand").click();
+    }
+    const inPanel = page.locator("#cf-feedback-panel [data-testid=verdict-cleared]");
+    const floating = page.locator(".cf-review-sent:not(.in-rail)[data-testid=verdict-cleared]");
+    await inPanel.waitFor({ timeout: 5_000 });
+    assert.equal(await inPanel.locator("span").textContent(), CLEARED);
+    assert.equal(await floating.count(), 0, "a notice floated over the open panel");
+    // It stays in the panel, not for a few seconds only.
+    await page.waitForTimeout(9_000);
+    assert.equal(await inPanel.count(), 1, "the panel lost the cleared verdict while open");
+    await page.getByTestId("comment-leave").click();
+    await floating.waitFor({ timeout: 5_000 });
+    assert.equal(await inPanel.count(), 0);
+    // A failed End review leaves a message that stays; the notice stays too,
+    // in a box apart from it.
+    await page.route("**/app/api/session/end", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the end failed" }));
+    await page.getByTestId("end-review").click();
+    const message = page.getByTestId("toast");
+    await message.getByText(/^The review was not ended: .*the end failed/u).waitFor();
+    assert.equal(await floating.count(), 1, "the notice went away under the message");
+    const [a, b] = [await floating.boundingBox(), await message.boundingBox()];
+    const apart = a.y + a.height <= b.y || b.y + b.height <= a.y || a.x + a.width <= b.x || b.x + b.width <= a.x;
+    assert.ok(apart, `the message lies over the notice: notice ${JSON.stringify(a)}, message ${JSON.stringify(b)}`);
+    // The question before the end still names the cleared verdict.
+    assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
+    assert.deepEqual(sent.map(({ step }) => step), ["review"]);
+  });
+
+  await run("a new verdict after a cleared one leaves the question as it is", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" }),
+    });
+    await reload(page);
+    await page.locator("#cf-review-verdict").selectOption("request_changes");
+    await page.locator("#cf-review-instruction").fill("Name the owner.");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(questions, ["End this review? Your verdict, Request changes, and your summary are sent first, then this window closes."]);
+    assert.deepEqual(sent.map(({ step }) => step), ["review", "end"]);
+  });
+
+  for (const { name, answer, notice } of [
+    { name: "the answer is lost", answer: (route) => route.abort("connectionreset"), notice: "Receipt could not be confirmed. Your draft is kept; submit it again." },
+    { name: "the service refuses it", answer: (route) => route.fulfill({ status: 422, contentType: "text/plain", body: "the review was refused" }), notice: /^Review was not submitted: .*the review was refused.* Your draft notes are unchanged\.$/u },
+  ]) {
+    await run(`End review keeps the session and the verdict when ${name}`, async (page, sent) => {
+      page.on("dialog", (dialog) => { void dialog.accept(); });
+      await page.route("**/app/api/reviews", answer);
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await page.getByTestId("end-review").click();
+      await page.getByTestId("toast").getByText(notice).waitFor();
+      await page.locator("[data-testid=submit-all]:not([disabled])").waitFor();
+      assert.deepEqual(sent.map(({ step }) => step), [], "the session ended with the verdict unsent");
+      assert.equal(await page.locator("#cf-review-verdict").inputValue(), "approve");
+      assert.equal(JSON.parse(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY) ?? "{}").verdict, "approve", "the draft lost the verdict");
+    });
+  }
+
+  await run("End review with neither verdict nor note ends the session alone", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(sent.map(({ step }) => step), ["end"]);
+    assert.deepEqual(questions, ["End this review? This window closes and the session ends."]);
   });
 
   await run("End review without a verdict keeps the session and the note that was being saved", async (page, sent) => {
@@ -470,6 +705,16 @@ export async function checkUnsentReview(browser, origin) {
     });
     await reload(page);
     assert.match(await page.locator(".cf-revision").innerText(), /2$/, "the page did not load the newer revision");
+    // The service may hold the earlier review: the words claim nothing about it.
+    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(),
+      "Restored your draft of revision 1. Your verdict for the earlier version does not count for this one. Choose it again.");
+    assert.equal((await page.locator("body").innerText()).includes("not sent"), false, "the page says the earlier review was not sent");
+    // The verdict was cleared with the newer revision: Submit asks for it.
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("verdict-error").waitFor();
+    assert.equal(await page.getByTestId("verdict-error").innerText(), "Choose a verdict first.");
+    assert.equal(stored().length, 1, "Submit sent a review without a verdict");
+    await page.locator("#cf-review-verdict").selectOption("approve");
     await page.getByTestId("submit-all").click();
     await page.getByTestId("review-sent").waitFor();
     assert.deepEqual(stored().map(({ revision, instruction }) => [revision, instruction]), [[1, "The summary."], [2, "The summary."]],

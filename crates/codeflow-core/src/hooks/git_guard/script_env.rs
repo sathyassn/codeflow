@@ -49,10 +49,11 @@ use super::{
     strip_reserved_words, word_readings,
 };
 
-/// Maximum script file size inspected (256 KiB). Non-binary text scripts larger
-/// than this cap have their prefix scanned first and fail closed if no
-/// violation is found in the prefix.
-const SCRIPT_INSPECT_LIMIT: usize = 256 * 1024;
+/// Maximum script file size inspected (1 MiB, raised from 256 KiB for test
+/// scripts of up to about 900 KB). Non-binary text scripts larger than this
+/// cap have their prefix scanned first and fail closed if no violation is
+/// found in the prefix.
+pub const SCRIPT_INSPECT_LIMIT: usize = 1024 * 1024;
 
 /// Maximum nested script recursion depth (`a.sh` invoking/sourcing `b.sh`).
 /// Unvisited non-binary scripts beyond this depth fail closed.
@@ -1198,7 +1199,10 @@ fn script_size_violation(shown: &str) -> Violation {
             "cannot verify script exceeding size limit: executed script `{shown}` exceeds {} KiB inspection cap",
             SCRIPT_INSPECT_LIMIT / 1024
         ),
-        "keep executed scripts within the 256 KiB inspection limit or run the Git operation directly",
+        &format!(
+            "keep executed scripts within the {} KiB inspection limit or run the Git operation directly",
+            SCRIPT_INSPECT_LIMIT / 1024
+        ),
     )
 }
 
@@ -2221,6 +2225,56 @@ mod tests {
         )
         .unwrap();
         dir
+    }
+
+    /// 28 December 2026, case 11: a script of up to 1 MiB is read whole. The
+    /// time of the largest is measured on this (debug) build and must stay
+    /// well inside the guard's 20 second deadline; one byte over the limit is
+    /// refused, naming the limit.
+    #[test]
+    fn scripts_up_to_one_mebibyte_are_read_within_the_deadline() {
+        let policy = GitPolicy::default();
+        let dir = tempfile::tempdir().unwrap();
+        let shell_line = "if [ -n \"$x\" ]; then git -C \"$tmp\" status --short; fi # padding\n";
+        let python_line = "subprocess.run([\"git\", \"status\"], cwd=tmp, check=True)  # padding\n";
+        for (name, head, line, runner) in [
+            ("big/run.sh", "#!/bin/sh\ntmp=fixture\n", shell_line, "sh"),
+            (
+                "big/run.py",
+                "import subprocess\ntmp = 'fixture'\n",
+                python_line,
+                "python3",
+            ),
+        ] {
+            let mut body = head.to_string();
+            while body.len() + line.len() <= SCRIPT_INSPECT_LIMIT {
+                body.push_str(line);
+            }
+            write_script(dir.path(), name, &body);
+            let cmd = format!("{runner} {name}");
+            let started = std::time::Instant::now();
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            let elapsed = started.elapsed();
+            eprintln!("{cmd}: {} bytes judged in {elapsed:?}", body.len());
+            assert!(
+                report.violations.is_empty(),
+                "{cmd}: {:?}",
+                report.violations
+            );
+            assert!(elapsed.as_secs() < 10, "{cmd} took {elapsed:?}");
+            body.push_str(&"#".repeat(SCRIPT_INSPECT_LIMIT + 1 - body.len()));
+            body.push('\n');
+            write_script(dir.path(), name, &body);
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.message.contains("exceeds 1024 KiB inspection cap")),
+                "{cmd}: {:?}",
+                report.violations
+            );
+        }
     }
 
     fn policy_authority_blocks(violations: &[crate::hooks::Violation]) -> bool {

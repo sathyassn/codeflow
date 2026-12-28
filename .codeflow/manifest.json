@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "scaffold_version": "4.3.0",
+  "scaffold_version": "4.3.1",
   "files": {
     ".agents/skills/cf-consult/SKILL.md": {
       "src": "agents/skills/cf-consult/SKILL.md",
@@ -3053,13 +3053,13 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "9d58dccb2a02fca08e2d73a1bcc52c4eacfa0849f98569525714fddbaa83fbe7",
+      "sha256": "bc94d0bd9d070b022ff4e74b803b0669fa9f7eff97ea419e7bd1bcd693746224",
       "exec": false
     },
     "CLAUDE.md": {
       "src": "CLAUDE.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "74e486f621ecf244b4221409b7e0bcf180ec208a5a0a806a0fb08fa15713370d",
+      "sha256": "90e0ad437a509c36433af7c24a2800128b48daeec36d53f6e31cc3ec3189e612",
       "exec": false
     },
     "docs/architecture.md": {
