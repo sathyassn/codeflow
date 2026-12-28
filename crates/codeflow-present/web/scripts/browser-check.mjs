@@ -31,26 +31,32 @@ const exportFallback = await readFile(join(webRoot, "src/export-fallback.css"), 
 const projectUtilityCss = ":root[data-cf-theme]{--cf-reading-measure:68ch;}";
 const applicationCsp = `default-src 'none'; script-src 'self' '${manifest.service.inline["present.prepaint"].csp_sha256}'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 const reviewPosts = [];
+// Faults of the fixture server while it answers; the check fails on any.
+const fixtureFaults = [];
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Each body is made before its headers are written, so a fault while
+    // making it is answered once, by the catch below.
     if (url.pathname === "/app") {
-      response.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Security-Policy": applicationCsp,
-      });
       const fixture = url.searchParams.get("case");
       // The submit race needs room for four short notes and a body limit a
       // crop does not fit in, so fitting re-encodes it.
       const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 }
         : fixture === "unsent" ? { max_text_utf16: 200 } : {};
-      response.end(fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits));
+      const html = fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits);
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": applicationCsp,
+      });
+      response.end(html);
       return;
     }
     if (url.pathname === "/export") {
+      const html = exportFixture(url.searchParams.get("mode") ?? "system");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      response.end(exportFixture(url.searchParams.get("mode") ?? "system"));
+      response.end(html);
       return;
     }
     if (url.pathname === "/sandbox/1/fixture") {
@@ -74,6 +80,7 @@ const server = createServer(async (request, response) => {
     }
     const asset = assets.get(url.pathname);
     if (asset) {
+      const body = await readFile(join(assetsRoot, asset.stored_path));
       response.writeHead(200, {
         "Content-Type": asset.media_type,
         "Content-Encoding": "br",
@@ -82,14 +89,15 @@ const server = createServer(async (request, response) => {
         Vary: "Accept-Encoding",
         "X-Content-Type-Options": "nosniff",
       });
-      response.end(await readFile(join(assetsRoot, asset.stored_path)));
+      response.end(body);
       return;
     }
     if (url.pathname === "/app/api/threads/list" && request.method === "POST") {
       const fixture = new URL(request.headers.referer ?? "/app", "http://127.0.0.1").searchParams.get("case");
       const feedback = JSON.parse(fixtureConfig(["prose","selection","iframe"].includes(fixture))).feedback;
+      const json = JSON.stringify({feedback,answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0});
       response.writeHead(200, {"Content-Type":"application/json"});
-      response.end(JSON.stringify({feedback,answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0}));
+      response.end(json);
       return;
     }
     if (url.pathname === "/app/api/events/poll" && request.method === "POST") {
@@ -108,8 +116,17 @@ const server = createServer(async (request, response) => {
     response.writeHead(404, { "Content-Type": "text/plain" });
     response.end("not found");
   } catch (error) {
+    // A page that went away while it sent its request is no fault.
+    if (request.destroyed && error?.code === "ECONNRESET") return;
+    // Every other fault fails the check at its end, with its message.
+    const message = error instanceof Error ? error.message : String(error);
+    fixtureFaults.push(`${request.method} ${request.url}: ${message}`);
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
     response.writeHead(500, { "Content-Type": "text/plain" });
-    response.end(error instanceof Error ? error.message : "fixture error");
+    response.end(message);
   }
 });
 
@@ -186,6 +203,7 @@ try {
     } finally { await closeOwned(name, other); }
   }
   await checkStaticExportModes(browser, origin);
+  if (fixtureFaults.length) throw new Error(`The fixture server failed to answer: ${fixtureFaults.join("; ")}`);
   process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
 } catch (error) {
   checkOutcome.failed = true;
