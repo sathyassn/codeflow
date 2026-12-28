@@ -127,6 +127,44 @@ pub fn set_status(
     id: &str,
     change: &StatusChange,
 ) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, None)
+}
+
+/// The record file a caller read and decided from: its path from the
+/// repository root and the SHA-256 digest of its bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Expected<'a> {
+    /// The record's path from the repository root.
+    pub path: &'a str,
+    /// The digest of the bytes the caller read.
+    pub digest: &'a [u8],
+}
+
+/// [`set_status`], only when the record the verb reads is the file the
+/// caller read and decided from (TSK-XXXX): the same path and the same
+/// bytes. Otherwise nothing is written.
+///
+/// # Errors
+///
+/// [`VerbError::Concurrent`] when the record read is not `expected`; else
+/// as [`set_status`].
+pub fn set_status_expecting(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: &Expected<'_>,
+) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, Some(expected))
+}
+
+fn change_status(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: Option<&Expected<'_>>,
+) -> Result<VerbOutcome, VerbError> {
     let (verb, allowed, allowed_text) = vocabulary(kind);
     let vocabulary_error = || VerbError::Vocabulary {
         verb,
@@ -150,6 +188,9 @@ pub fn set_status(
         .ok_or_else(|| VerbError::NotFound(id.to_string()))?;
     let path = repo_root.join(&record.path);
     let digest = Sha256::digest(record.content.as_bytes());
+    if expected.is_some_and(|e| e.path != record.path || e.digest != digest.as_slice()) {
+        return Err(VerbError::Concurrent(path));
+    }
     if record.status == change.target {
         return Err(VerbError::NoChange {
             id: id.to_string(),
@@ -811,11 +852,25 @@ pub fn replace_if_unchanged(
 ) -> Result<(), VerbError> {
     let path = repo_root.join(relative);
     let tree = crate::contained::Tree::open(repo_root).map_err(io(&path))?;
-    let current = tree.read(relative, u64::MAX).map_err(io(&path))?;
-    if Sha256::digest(&current).as_slice() != expected {
-        return Err(VerbError::Concurrent(path));
+    // The file is compared once the new bytes are on disk, directly before
+    // the rename (TSK-XXXX): an edit made while they were written is seen.
+    let changed = std::cell::Cell::new(false);
+    let written = tree.write_checked(relative, content.as_bytes(), || {
+        let current = tree.read(relative, u64::MAX)?;
+        if Sha256::digest(&current).as_slice() == expected {
+            Ok(())
+        } else {
+            changed.set(true);
+            Err(std::io::Error::other(
+                "the record changed since it was read",
+            ))
+        }
+    });
+    match written {
+        Ok(()) => Ok(()),
+        Err(_) if changed.get() => Err(VerbError::Concurrent(path)),
+        Err(error) => Err(io(&path)(error)),
     }
-    tree.write(relative, content.as_bytes()).map_err(io(&path))
 }
 
 fn required<'a>(value: Option<&'a String>, flag: &str, why: &str) -> Result<&'a str, String> {

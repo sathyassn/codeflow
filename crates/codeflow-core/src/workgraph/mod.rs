@@ -26,6 +26,9 @@ pub mod line_adoption;
 pub mod line_drift;
 pub mod outcome;
 pub mod readiness;
+pub mod record_match;
+#[cfg(test)]
+mod record_match_tests;
 pub mod record_template;
 pub mod record_text;
 pub(crate) mod redaction;
