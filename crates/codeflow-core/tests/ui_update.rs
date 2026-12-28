@@ -1,9 +1,12 @@
 //! Finish tests for `codeflow update` shipping the shared design module `cf-ui`
-//! (TSK-1842): part selection via `[ui] parts`, unknown part refusal, removing
-//! parts, keeping local edits, binary font survival without 3-way merge,
+//! (TSK-1842): part selection via `[ui] parts`, empty default when absent,
+//! unknown part refusal, removing parts, shared `.codeflow/ui/look/` staying
+//! while any needing part remains, keeping local edits without baseline copy or
+//! 3-way line merge (`merge = false`), binary font byte-for-byte survival,
 //! interrupted update recovery, checksum parity with `ui/MANIFEST.json`, and
 //! upgrading a repository initialized at 4.3.0.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use codeflow_core::scaffold::state::{InstalledManifest, ProjectState};
@@ -29,13 +32,14 @@ fn real_font_bytes() -> Vec<u8> {
 }
 
 const FIXTURE_SKILL_DEST: &str = ".claude/skills/cf-ui/SKILL.md";
-const FIXTURE_TERMINAL_DEST: &str = ".codeflow/ui/cf-ui/look/terminal.json";
-const FIXTURE_STATES_DEST: &str = ".codeflow/ui/cf-ui/look/states.json";
-const FIXTURE_WEB_CSS_DEST: &str = ".codeflow/ui/cf-ui/look/parts.css";
-const FIXTURE_FONT_DEST: &str = ".codeflow/ui/cf-ui/look/fonts/geist-latin-wght-normal.woff2";
-const FIXTURE_FONT_LICENCE_DEST: &str = ".codeflow/ui/cf-ui/look/licences/geist.txt";
-const FIXTURE_ICON_DEST: &str = ".codeflow/ui/cf-ui/look/icon/docs.svg";
-const FIXTURE_ICON_LICENCE_DEST: &str = ".codeflow/ui/cf-ui/look/licences/lucide-icons.txt";
+const FIXTURE_TERMINAL_DEST: &str = ".codeflow/ui/look/terminal.json";
+const FIXTURE_STATES_DEST: &str = ".codeflow/ui/look/states.json";
+const FIXTURE_LOOK_CSS_DEST: &str = ".codeflow/ui/look/parts.css";
+const FIXTURE_FONT_DEST: &str = ".codeflow/ui/look/fonts/geist-latin-wght-normal.woff2";
+const FIXTURE_FONT_LICENCE_DEST: &str = ".codeflow/ui/look/licences/geist.txt";
+const FIXTURE_ICON_DEST: &str = ".codeflow/ui/look/icon/docs.svg";
+const FIXTURE_ICON_LICENCE_DEST: &str = ".codeflow/ui/look/licences/lucide-icons.txt";
+const FIXTURE_WEB_ONLY_DEST: &str = ".codeflow/ui/parts/parts.css";
 const FIXTURE_PLAIN_DEST: &str = ".codeflow/rules/plain.md";
 
 const FIXTURE_MANIFEST: &str = r#"
@@ -55,56 +59,73 @@ tiers = ["standard", "full"]
 ui_parts = ["skill"]
 
 [[entry]]
-src = "ui/look/terminal.json"
-dest = ".codeflow/ui/cf-ui/look/terminal.json"
+source = "ui"
+src = "look/terminal.json"
+dest = ".codeflow/ui/look/terminal.json"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["terminal"]
+ui_parts = ["skill", "terminal", "web"]
 merge = false
 
 [[entry]]
-src = "ui/look/states.json"
-dest = ".codeflow/ui/cf-ui/look/states.json"
+source = "ui"
+src = "look/states.json"
+dest = ".codeflow/ui/look/states.json"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["terminal", "web"]
+ui_parts = ["skill", "terminal", "web"]
 merge = false
 
 [[entry]]
-src = "ui/look/parts.css"
-dest = ".codeflow/ui/cf-ui/look/parts.css"
+source = "ui"
+src = "look/parts.css"
+dest = ".codeflow/ui/look/parts.css"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["web"]
+ui_parts = ["skill", "web"]
 merge = false
 
 [[entry]]
-src = "ui/look/fonts/geist-latin-wght-normal.woff2"
-dest = ".codeflow/ui/cf-ui/look/fonts/geist-latin-wght-normal.woff2"
+source = "ui"
+src = "look/fonts/geist-latin-wght-normal.woff2"
+dest = ".codeflow/ui/look/fonts/geist-latin-wght-normal.woff2"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["web"]
+ui_parts = ["skill", "web"]
+merge = false
 binary = true
 
 [[entry]]
-src = "ui/look/licences/geist.txt"
-dest = ".codeflow/ui/cf-ui/look/licences/geist.txt"
+source = "ui"
+src = "look/licences/geist.txt"
+dest = ".codeflow/ui/look/licences/geist.txt"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["web"]
+ui_parts = ["skill", "web"]
 merge = false
 
 [[entry]]
-src = "ui/look/icon/docs.svg"
-dest = ".codeflow/ui/cf-ui/look/icon/docs.svg"
+source = "ui"
+src = "look/icon/docs.svg"
+dest = ".codeflow/ui/look/icon/docs.svg"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
-ui_parts = ["web"]
+ui_parts = ["skill", "web"]
 merge = false
 
 [[entry]]
-src = "ui/look/licences/lucide-icons.txt"
-dest = ".codeflow/ui/cf-ui/look/licences/lucide-icons.txt"
+source = "ui"
+src = "look/licences/lucide-icons.txt"
+dest = ".codeflow/ui/look/licences/lucide-icons.txt"
+ownership = "managed"
+tiers = ["minimal", "standard", "full"]
+ui_parts = ["skill", "web"]
+merge = false
+
+[[entry]]
+source = "ui"
+src = "parts/parts.css"
+dest = ".codeflow/ui/parts/parts.css"
 ownership = "managed"
 tiers = ["minimal", "standard", "full"]
 ui_parts = ["web"]
@@ -158,6 +179,10 @@ impl FixtureTree {
         write_bytes(
             &ui_dir.join("look/licences/lucide-icons.txt"),
             b"ISC License\n",
+        );
+        write_bytes(
+            &ui_dir.join("parts/parts.css"),
+            b".cfc-board { display: grid; }\n",
         );
 
         Self {
@@ -278,10 +303,7 @@ fn no_ui_entry_installs_nothing_of_cf_ui_and_changes_nothing_else() {
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
     assert!(
         report.warnings.is_empty()
-            && report
-                .files
-                .iter()
-                .all(|f| f.action != Action::MissingAsset),
+            && report.files.iter().all(|f| f.action != Action::MissingAsset),
         "deselected ui entries must be skipped cleanly, never missing-asset:\n{report}"
     );
 
@@ -292,11 +314,12 @@ fn no_ui_entry_installs_nothing_of_cf_ui_and_changes_nothing_else() {
             FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
     );
     assert!(!project.path().join(".codeflow/ui").exists());
@@ -307,7 +330,7 @@ fn no_ui_entry_installs_nothing_of_cf_ui_and_changes_nothing_else() {
 }
 
 #[test]
-fn parts_skill_only_writes_skill_and_no_ui_module() {
+fn parts_skill_only_writes_skill_and_shared_look() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
     seed_project(project.path(), "4.3.0", Some("[ui]\nparts = [\"skill\"]\n"));
@@ -315,31 +338,29 @@ fn parts_skill_only_writes_skill_and_no_ui_module() {
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
     assert!(
         report.warnings.is_empty()
-            && report
-                .files
-                .iter()
-                .all(|f| f.action != Action::MissingAsset),
+            && report.files.iter().all(|f| f.action != Action::MissingAsset),
         "deselected ui entries must be skipped cleanly, never missing-asset:\n{report}"
     );
 
     assert_presence(
         project.path(),
-        &[FIXTURE_PLAIN_DEST, FIXTURE_SKILL_DEST],
         &[
+            FIXTURE_PLAIN_DEST,
+            FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
         ],
+        &[FIXTURE_WEB_ONLY_DEST],
     );
-    assert!(!project.path().join(".codeflow/ui").exists());
 }
 
 #[test]
-fn parts_terminal_only_writes_terminal_files() {
+fn parts_terminal_only_writes_terminal_files_under_look() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
     seed_project(
@@ -359,17 +380,18 @@ fn parts_terminal_only_writes_terminal_files() {
         ],
         &[
             FIXTURE_SKILL_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
     );
 }
 
 #[test]
-fn parts_web_only_writes_web_files_and_licences_without_terminal_json() {
+fn parts_web_only_writes_look_and_web_parts_without_skill() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
     seed_project(project.path(), "4.3.0", Some("[ui]\nparts = [\"web\"]\n"));
@@ -380,19 +402,21 @@ fn parts_web_only_writes_web_files_and_licences_without_terminal_json() {
         project.path(),
         &[
             FIXTURE_PLAIN_DEST,
+            FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
-        &[FIXTURE_SKILL_DEST, FIXTURE_TERMINAL_DEST],
+        &[FIXTURE_SKILL_DEST],
     );
 }
 
 #[test]
-fn parts_skill_and_terminal_writes_both() {
+fn parts_skill_and_terminal_writes_skill_and_look_without_web_only() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
     seed_project(
@@ -410,19 +434,18 @@ fn parts_skill_and_terminal_writes_both() {
             FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-        ],
-        &[
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
         ],
+        &[FIXTURE_WEB_ONLY_DEST],
     );
 }
 
 #[test]
-fn parts_skill_and_web_writes_both() {
+fn parts_skill_and_web_writes_skill_look_and_web() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
     seed_project(
@@ -438,14 +461,16 @@ fn parts_skill_and_web_writes_both() {
         &[
             FIXTURE_PLAIN_DEST,
             FIXTURE_SKILL_DEST,
+            FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
-        &[FIXTURE_TERMINAL_DEST],
+        &[],
     );
 }
 
@@ -467,11 +492,12 @@ fn parts_terminal_and_web_writes_full_ui_module() {
             FIXTURE_PLAIN_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
         &[FIXTURE_SKILL_DEST],
     );
@@ -496,11 +522,12 @@ fn parts_all_three_writes_skill_terminal_and_web() {
             FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
         &[],
     );
@@ -521,11 +548,12 @@ fn parts_empty_writes_no_ui_parts() {
             FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
     );
 }
@@ -583,7 +611,7 @@ fn unknown_ui_part_is_refused_with_allowed_names_and_writes_nothing() {
     );
 }
 
-// --- 3. Part taken out: unchanged removed, changed kept and named -----------
+// --- 3. Part taken out & shared look lifecycle ------------------------------
 
 #[test]
 fn removing_part_deletes_unchanged_and_keeps_and_names_changed() {
@@ -592,25 +620,23 @@ fn removing_part_deletes_unchanged_and_keeps_and_names_changed() {
     seed_project(
         project.path(),
         "4.3.0",
-        Some("[ui]\nparts = [\"skill\", \"terminal\", \"web\"]\n"),
+        Some("[ui]\nparts = [\"terminal\", \"web\"]\n"),
     );
     run_update(&tree.source(), project.path(), "4.4.0", false);
 
-    // Modify one text web file and one binary font file locally.
+    // Modify one text look file and one binary font file locally.
     let edited_css = b".cfc-card {\n  padding: 99px;\n}\n";
     let edited_font: Vec<u8> = vec![0x77, 0x4f, 0x46, 0x32, 0x00, 0xff, 0xfe, 0x01, 0x02];
-    write_bytes(&project.path().join(FIXTURE_WEB_CSS_DEST), edited_css);
+    write_bytes(&project.path().join(FIXTURE_LOOK_CSS_DEST), edited_css);
     write_bytes(&project.path().join(FIXTURE_FONT_DEST), &edited_font);
 
-    // Remove "web", keeping "skill" and "terminal".
-    set_ui_toml(
-        project.path(),
-        Some("[ui]\nparts = [\"skill\", \"terminal\"]\n"),
-    );
+    // Remove "web", keeping only "terminal".
+    set_ui_toml(project.path(), Some("[ui]\nparts = [\"terminal\"]\n"));
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
 
-    // Unchanged web-only files are gone (including licences & icons).
+    // Unchanged web-only and non-terminal look files are gone.
     for removed in [
+        FIXTURE_WEB_ONLY_DEST,
         FIXTURE_FONT_LICENCE_DEST,
         FIXTURE_ICON_DEST,
         FIXTURE_ICON_LICENCE_DEST,
@@ -628,16 +654,16 @@ fn removing_part_deletes_unchanged_and_keeps_and_names_changed() {
         );
     }
 
-    // Modified web files stayed byte for byte and are named in the report.
+    // Modified files stayed byte for byte and are named in the report.
     assert_eq!(
-        std::fs::read(project.path().join(FIXTURE_WEB_CSS_DEST)).unwrap(),
+        std::fs::read(project.path().join(FIXTURE_LOOK_CSS_DEST)).unwrap(),
         edited_css
     );
     assert_eq!(
         std::fs::read(project.path().join(FIXTURE_FONT_DEST)).unwrap(),
         edited_font
     );
-    for kept in [FIXTURE_WEB_CSS_DEST, FIXTURE_FONT_DEST] {
+    for kept in [FIXTURE_LOOK_CSS_DEST, FIXTURE_FONT_DEST] {
         assert!(
             report
                 .files
@@ -647,7 +673,39 @@ fn removing_part_deletes_unchanged_and_keeps_and_names_changed() {
         );
     }
 
-    // Skill, terminal.json, and shared states.json remain installed and managed.
+    // Terminal files remain installed and managed under .codeflow/ui/look/.
+    assert_presence(
+        project.path(),
+        &[
+            FIXTURE_PLAIN_DEST,
+            FIXTURE_TERMINAL_DEST,
+            FIXTURE_STATES_DEST,
+        ],
+        &[],
+    );
+    let installed = InstalledManifest::load_or_default(project.path(), "4.4.0").unwrap();
+    assert!(!installed.files.contains_key(FIXTURE_LOOK_CSS_DEST));
+    assert!(!installed.files.contains_key(FIXTURE_FONT_DEST));
+}
+
+#[test]
+fn shared_look_stays_while_any_needing_part_remains_and_leaves_when_none_does() {
+    let tree = FixtureTree::new(&real_font_bytes());
+    let project = tempfile::tempdir().unwrap();
+    seed_project(
+        project.path(),
+        "4.3.0",
+        Some("[ui]\nparts = [\"skill\", \"terminal\", \"web\"]\n"),
+    );
+    run_update(&tree.source(), project.path(), "4.4.0", false);
+
+    // 1. Remove "web", leaving ["skill", "terminal"]: web-only parts/parts.css goes,
+    //    but the entire shared .codeflow/ui/look/ stays because "skill" still needs it.
+    set_ui_toml(
+        project.path(),
+        Some("[ui]\nparts = [\"skill\", \"terminal\"]\n"),
+    );
+    run_update(&tree.source(), project.path(), "4.4.0", false);
     assert_presence(
         project.path(),
         &[
@@ -655,12 +713,56 @@ fn removing_part_deletes_unchanged_and_keeps_and_names_changed() {
             FIXTURE_SKILL_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
+            FIXTURE_LOOK_CSS_DEST,
+            FIXTURE_FONT_DEST,
+            FIXTURE_FONT_LICENCE_DEST,
+            FIXTURE_ICON_DEST,
+            FIXTURE_ICON_LICENCE_DEST,
         ],
-        &[],
+        &[FIXTURE_WEB_ONLY_DEST],
     );
-    let installed = InstalledManifest::load_or_default(project.path(), "4.4.0").unwrap();
-    assert!(!installed.files.contains_key(FIXTURE_WEB_CSS_DEST));
-    assert!(!installed.files.contains_key(FIXTURE_FONT_DEST));
+
+    // 2. Remove "skill", leaving ["terminal"]: full look leaves, while
+    //    terminal.json and states.json remain in .codeflow/ui/look/.
+    set_ui_toml(project.path(), Some("[ui]\nparts = [\"terminal\"]\n"));
+    run_update(&tree.source(), project.path(), "4.4.0", false);
+    assert_presence(
+        project.path(),
+        &[
+            FIXTURE_PLAIN_DEST,
+            FIXTURE_TERMINAL_DEST,
+            FIXTURE_STATES_DEST,
+        ],
+        &[
+            FIXTURE_SKILL_DEST,
+            FIXTURE_LOOK_CSS_DEST,
+            FIXTURE_FONT_DEST,
+            FIXTURE_FONT_LICENCE_DEST,
+            FIXTURE_ICON_DEST,
+            FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
+        ],
+    );
+
+    // 3. Remove [ui] altogether: no chosen part needs .codeflow/ui/look/, so it leaves cleanly.
+    set_ui_toml(project.path(), None);
+    run_update(&tree.source(), project.path(), "4.4.0", false);
+    assert_presence(
+        project.path(),
+        &[FIXTURE_PLAIN_DEST],
+        &[
+            FIXTURE_SKILL_DEST,
+            FIXTURE_TERMINAL_DEST,
+            FIXTURE_STATES_DEST,
+            FIXTURE_LOOK_CSS_DEST,
+            FIXTURE_FONT_DEST,
+            FIXTURE_FONT_LICENCE_DEST,
+            FIXTURE_ICON_DEST,
+            FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
+        ],
+    );
+    assert!(!project.path().join(".codeflow/ui").exists());
 }
 
 // --- 4. Own change to text UI file (merge = false): no baseline, no line merge
@@ -681,31 +783,30 @@ fn own_change_to_ui_file_is_kept_across_update() {
         !project
             .path()
             .join(".codeflow/.baseline")
-            .join(FIXTURE_WEB_CSS_DEST)
+            .join(FIXTURE_LOOK_CSS_DEST)
             .exists(),
         "merge = false text file must not store a baseline copy"
     );
 
-    // Local edit to parts.css.
+    // Local edit to look/parts.css.
     let local_css = ".cfc-card {\n  padding: var(--cf-space-3);\n}\n\n/* project override */\n.app-custom { color: red; }\n";
     write_bytes(
-        &project.path().join(FIXTURE_WEB_CSS_DEST),
+        &project.path().join(FIXTURE_LOOK_CSS_DEST),
         local_css.as_bytes(),
     );
 
     // (a) Update with no upstream change: local edit stands untouched.
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
     assert_eq!(
-        std::fs::read_to_string(project.path().join(FIXTURE_WEB_CSS_DEST)).unwrap(),
+        std::fs::read_to_string(project.path().join(FIXTURE_LOOK_CSS_DEST)).unwrap(),
         local_css
     );
-    assert!(report
-        .files
-        .iter()
-        .any(|f| f.dest.as_str() == FIXTURE_WEB_CSS_DEST && f.action == Action::KeptUserModified));
+    assert!(report.files.iter().any(|f| {
+        f.dest.as_str() == FIXTURE_LOOK_CSS_DEST && f.action == Action::KeptUserModified
+    }));
     assert!(!project
         .path()
-        .join(format!("{FIXTURE_WEB_CSS_DEST}.new"))
+        .join(format!("{FIXTURE_LOOK_CSS_DEST}.new"))
         .exists());
 
     // (b) Upstream change (even non-overlapping): merge = false never line-merges;
@@ -716,13 +817,13 @@ fn own_change_to_ui_file_is_kept_across_update() {
     assert!(conflict_report
         .files
         .iter()
-        .any(|f| f.dest.as_str() == FIXTURE_WEB_CSS_DEST && f.action == Action::Conflicted));
+        .any(|f| f.dest.as_str() == FIXTURE_LOOK_CSS_DEST && f.action == Action::Conflicted));
     assert_eq!(
-        std::fs::read_to_string(project.path().join(FIXTURE_WEB_CSS_DEST)).unwrap(),
+        std::fs::read_to_string(project.path().join(FIXTURE_LOOK_CSS_DEST)).unwrap(),
         local_css,
         "local merge=false text file must stay untouched"
     );
-    let proposal_path = project.path().join(format!("{FIXTURE_WEB_CSS_DEST}.new"));
+    let proposal_path = project.path().join(format!("{FIXTURE_LOOK_CSS_DEST}.new"));
     assert_eq!(
         std::fs::read_to_string(&proposal_path).unwrap(),
         shipped_v2,
@@ -732,7 +833,7 @@ fn own_change_to_ui_file_is_kept_across_update() {
         !project
             .path()
             .join(".codeflow/.baseline")
-            .join(FIXTURE_WEB_CSS_DEST)
+            .join(FIXTURE_LOOK_CSS_DEST)
             .exists(),
         "still no baseline copy after conflict"
     );
@@ -740,17 +841,16 @@ fn own_change_to_ui_file_is_kept_across_update() {
     // Resolving `.new` (keeping local) and rerunning records v2 checksum and keeps local file.
     std::fs::remove_file(&proposal_path).unwrap();
     let after_resolve = run_update(&tree.source(), project.path(), "4.4.1", false);
-    assert!(after_resolve
-        .files
-        .iter()
-        .any(|f| f.dest.as_str() == FIXTURE_WEB_CSS_DEST && f.action == Action::KeptUserModified));
+    assert!(after_resolve.files.iter().any(|f| {
+        f.dest.as_str() == FIXTURE_LOOK_CSS_DEST && f.action == Action::KeptUserModified
+    }));
     assert_eq!(
-        std::fs::read_to_string(project.path().join(FIXTURE_WEB_CSS_DEST)).unwrap(),
+        std::fs::read_to_string(project.path().join(FIXTURE_LOOK_CSS_DEST)).unwrap(),
         local_css
     );
     let installed = InstalledManifest::load_or_default(project.path(), "4.4.1").unwrap();
     assert_eq!(
-        installed.files[FIXTURE_WEB_CSS_DEST].sha256,
+        installed.files[FIXTURE_LOOK_CSS_DEST].sha256,
         sha256_hex(shipped_v2.as_bytes())
     );
 }
@@ -831,8 +931,8 @@ fn font_survives_install_update_local_change_and_conflict_byte_for_byte() {
     // 3-way merge must NEVER touch the binary file; local file stays byte for byte,
     // and `.new` holds the exact new shipped binary bytes.
     tree.write_ui("look/fonts/geist-latin-wght-normal.woff2", &font_v3);
-    let conflict_plan =
-        plan::plan(&tree.source(), project.path(), "4.4.2").expect("plan handles binary conflict");
+    let conflict_plan = plan::plan(&tree.source(), project.path(), "4.4.2")
+        .expect("plan handles binary conflict");
     assert!(
         conflict_plan
             .paths
@@ -915,19 +1015,12 @@ fn interrupted_ui_update_can_be_repeated_to_completion() {
     );
 
     // Simulate a run interrupted halfway: two UI files (one text, one binary font)
-    // and one baseline landed on disk before `.codeflow/manifest.json` was written.
+    // landed on disk before `.codeflow/manifest.json` was written.
     write_bytes(
         &project.path().join(FIXTURE_TERMINAL_DEST),
         &std::fs::read(tree.ui_dir.join("look/terminal.json")).unwrap(),
     );
     write_bytes(&project.path().join(FIXTURE_FONT_DEST), &font);
-    write_bytes(
-        &project
-            .path()
-            .join(".codeflow/.baseline")
-            .join(FIXTURE_FONT_DEST),
-        &font,
-    );
 
     // Repeating update completes cleanly with no conflict and exact bytes.
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
@@ -938,11 +1031,12 @@ fn interrupted_ui_update_can_be_repeated_to_completion() {
             FIXTURE_PLAIN_DEST,
             FIXTURE_TERMINAL_DEST,
             FIXTURE_STATES_DEST,
-            FIXTURE_WEB_CSS_DEST,
+            FIXTURE_LOOK_CSS_DEST,
             FIXTURE_FONT_DEST,
             FIXTURE_FONT_LICENCE_DEST,
             FIXTURE_ICON_DEST,
             FIXTURE_ICON_LICENCE_DEST,
+            FIXTURE_WEB_ONLY_DEST,
         ],
         &[],
     );
@@ -957,11 +1051,159 @@ fn interrupted_ui_update_can_be_repeated_to_completion() {
     for rel in [
         FIXTURE_TERMINAL_DEST,
         FIXTURE_FONT_DEST,
-        FIXTURE_WEB_CSS_DEST,
+        FIXTURE_LOOK_CSS_DEST,
+        FIXTURE_WEB_ONLY_DEST,
     ] {
         assert!(repeat
             .files
             .iter()
             .any(|f| f.dest.as_str() == rel && f.action == Action::Unchanged));
     }
+}
+
+// --- 7. Real ui/MANIFEST.json checksum parity and licence invariant ---------
+
+#[test]
+fn installed_ui_checksums_match_ui_manifest_json_and_licences_travel_with_fonts_and_icons() {
+    let root = repo_root();
+    let ui_manifest_text =
+        std::fs::read_to_string(root.join("ui/MANIFEST.json")).expect("ui/MANIFEST.json reads");
+    let ui_manifest: serde_json::Value =
+        serde_json::from_str(&ui_manifest_text).expect("ui/MANIFEST.json parses");
+    let expected_files: BTreeMap<String, String> = ui_manifest["files"]
+        .as_object()
+        .expect("ui/MANIFEST.json has files map")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+        .collect();
+    assert!(!expected_files.is_empty());
+
+    let project = tempfile::tempdir().unwrap();
+    seed_project(
+        project.path(),
+        "4.3.0",
+        Some("[ui]\nparts = [\"terminal\", \"web\"]\n"),
+    );
+
+    let assets = DirSource::new(root.join("assets"));
+    run_update(&assets, project.path(), env!("CARGO_PKG_VERSION"), false);
+
+    let installed = InstalledManifest::load_or_default(project.path(), "unused").unwrap();
+
+    for (rel, expected_sha) in &expected_files {
+        let dest = format!(".codeflow/ui/{rel}");
+        let disk = std::fs::read(project.path().join(&dest))
+            .unwrap_or_else(|e| panic!("missing installed ui file {dest}: {e}"));
+        assert_eq!(
+            sha256_hex(&disk),
+            *expected_sha,
+            "on-disk sha256 mismatch for {dest}"
+        );
+        let rec = installed
+            .files
+            .get(&dest)
+            .unwrap_or_else(|| panic!("manifest missing {dest}"));
+        assert_eq!(
+            rec.sha256, *expected_sha,
+            "manifest sha256 mismatch for {dest}"
+        );
+        assert!(
+            !project.path().join(".codeflow/.baseline").join(&dest).exists(),
+            "cf-ui file {dest} must not keep a second copy under .codeflow/.baseline/"
+        );
+    }
+
+    // Licences always travel with fonts and icons (verified on skill-only and web-only).
+    for parts_toml in ["[ui]\nparts = [\"skill\"]\n", "[ui]\nparts = [\"web\"]\n"] {
+        let repo = tempfile::tempdir().unwrap();
+        seed_project(repo.path(), "4.3.0", Some(parts_toml));
+        run_update(&assets, repo.path(), env!("CARGO_PKG_VERSION"), false);
+        for licence in [
+            ".codeflow/ui/look/licences/geist.txt",
+            ".codeflow/ui/look/licences/geist-mono.txt",
+            ".codeflow/ui/look/licences/source-serif-4.txt",
+            ".codeflow/ui/look/licences/lucide-icons.txt",
+        ] {
+            assert!(
+                repo.path().join(licence).is_file(),
+                "{parts_toml}: install must carry licence {licence}"
+            );
+        }
+    }
+
+    // Terminal-only writes only terminal.json and states.json under .codeflow/ui/look/.
+    let term_only = tempfile::tempdir().unwrap();
+    seed_project(
+        term_only.path(),
+        "4.3.0",
+        Some("[ui]\nparts = [\"terminal\"]\n"),
+    );
+    run_update(&assets, term_only.path(), env!("CARGO_PKG_VERSION"), false);
+    assert!(term_only
+        .path()
+        .join(".codeflow/ui/look/terminal.json")
+        .is_file());
+    assert!(term_only
+        .path()
+        .join(".codeflow/ui/look/states.json")
+        .is_file());
+    assert!(!term_only.path().join(".codeflow/ui/look/cf-ui.css").exists());
+    assert!(!term_only.path().join(".codeflow/ui/parts/parts.css").exists());
+}
+
+// --- 8. Repository set up by 4.3.0 ------------------------------------------
+
+#[test]
+fn update_on_repository_set_up_by_4_3_0() {
+    let root = repo_root();
+    let assets = DirSource::new(root.join("assets"));
+    let project = tempfile::tempdir().unwrap();
+
+    // Set up a repository as 4.3.0 leaves it (no [ui] section).
+    seed_project(project.path(), "4.3.0", None);
+    run_update(&assets, project.path(), "4.3.0", false);
+    assert!(
+        !project.path().join(".codeflow/ui").exists(),
+        "4.3.0 setup without [ui] must not create .codeflow/ui"
+    );
+    let manifest_430 = InstalledManifest::load_or_default(project.path(), "4.3.0").unwrap();
+    assert!(
+        manifest_430
+            .files
+            .keys()
+            .all(|dest| !dest.starts_with(".codeflow/ui/")),
+        "4.3.0 setup must record no .codeflow/ui/ files"
+    );
+
+    // Upgrade to 4.4.0 without adding [ui]: still no .codeflow/ui/, nothing breaks.
+    let no_ui_report = run_update(&assets, project.path(), "4.4.0", false);
+    assert!(!no_ui_report.has_conflicts(), "{no_ui_report}");
+    assert!(!project.path().join(".codeflow/ui").exists());
+    let state_after = ProjectState::load(project.path()).unwrap();
+    assert_eq!(state_after.scaffold_version, "4.4.0");
+
+    // Opt in to [ui] parts = ["terminal", "web"] and update again.
+    set_ui_toml(
+        project.path(),
+        Some("[ui]\nparts = [\"terminal\", \"web\"]\n"),
+    );
+    let opt_in_report = run_update(&assets, project.path(), "4.4.0", false);
+    assert!(!opt_in_report.has_conflicts(), "{opt_in_report}");
+    assert!(project
+        .path()
+        .join(".codeflow/ui/look/terminal.json")
+        .is_file());
+    assert!(project
+        .path()
+        .join(".codeflow/ui/look/fonts/geist-latin-wght-normal.woff2")
+        .is_file());
+    assert!(project
+        .path()
+        .join(".codeflow/ui/look/licences/geist.txt")
+        .is_file());
+    assert!(project.path().join(".codeflow/ui/board/index.ts").is_file());
+    assert!(!project.path().join(".codeflow/.baseline/.codeflow/ui").exists());
+    // `[ui]` survived `ProjectState::store`.
+    let raw_toml = std::fs::read_to_string(ProjectState::path(project.path())).unwrap();
+    assert!(raw_toml.contains("[ui]") && raw_toml.contains("terminal") && raw_toml.contains("web"));
 }

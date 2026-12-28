@@ -11,16 +11,63 @@ use codeflow_core::scaffold::AssetSource;
 #[exclude = "docs-portal/starter/node_modules/**"]
 struct Raw;
 
-/// [`AssetSource`] over the embedded `assets/` tree.
+/// The shared `cf-ui` module embedded straight from `ui/` (no hand-kept copy).
+/// Only consumer files are embedded; tests, reference pages, scripts, lock
+/// files and `ui/skill/` (the unshipped skill source) are excluded.
+#[derive(rust_embed::RustEmbed)]
+#[folder = "../../ui/"]
+#[exclude = "node_modules/**"]
+#[exclude = "dist/**"]
+#[exclude = "skill/**"]
+#[exclude = "parts/reference/**"]
+#[exclude = "parts/tests/**"]
+#[exclude = "scripts/**"]
+#[exclude = "README.md"]
+#[exclude = "package-lock.json"]
+#[exclude = ".gitignore"]
+#[exclude = ".node-version"]
+struct RawUi;
+
+/// Paths beneath `ui/` that are never embedded or served (mirrors `RawUi`
+/// excludes in debug builds, where assets read directly from disk).
+#[cfg(debug_assertions)]
+fn is_excluded_ui_path(rel: &str) -> bool {
+    const EXCLUDED_PREFIXES: &[&str] = &[
+        "node_modules/",
+        "dist/",
+        "skill/",
+        "parts/reference/",
+        "parts/tests/",
+        "scripts/",
+    ];
+    const EXCLUDED_FILES: &[&str] = &[
+        "node_modules",
+        "dist",
+        "skill",
+        "README.md",
+        "package-lock.json",
+        ".gitignore",
+        ".node-version",
+    ];
+    EXCLUDED_PREFIXES.iter().any(|p| rel.starts_with(p)) || EXCLUDED_FILES.contains(&rel)
+}
+
+/// [`AssetSource`] over the embedded `assets/` and `ui/` trees.
 pub struct EmbeddedAssets;
 
 impl AssetSource for EmbeddedAssets {
     fn read(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
         #[cfg(debug_assertions)]
         {
-            let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../assets")
-                .join(path);
+            let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let file = if let Some(rel) = path.strip_prefix("ui/") {
+                if is_excluded_ui_path(rel) {
+                    return Ok(None);
+                }
+                repo.join("ui").join(rel)
+            } else {
+                repo.join("assets").join(path)
+            };
             match std::fs::read(file) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -29,7 +76,11 @@ impl AssetSource for EmbeddedAssets {
         }
         #[cfg(not(debug_assertions))]
         {
-            Ok(Raw::get(path).map(|file| file.data.into_owned()))
+            let found = match path.strip_prefix("ui/") {
+                Some(rel) => RawUi::get(rel),
+                None => Raw::get(path),
+            };
+            Ok(found.map(|file| file.data.into_owned()))
         }
     }
 }
@@ -108,5 +159,61 @@ mod tests {
     #[test]
     fn embedded_asset_inventory_excludes_portal_dependency_trees() {
         assert!(Raw::iter().all(|path| !path.starts_with("docs-portal/starter/node_modules/")));
+    }
+
+    #[test]
+    fn embedded_ui_assets_match_ui_manifest_json() {
+        let manifest_bytes = EmbeddedAssets
+            .read("ui/MANIFEST.json")
+            .expect("ui/MANIFEST.json reads")
+            .expect("ui/MANIFEST.json is embedded");
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&manifest_bytes).expect("ui/MANIFEST.json parses");
+        let files = manifest["files"]
+            .as_object()
+            .expect("ui/MANIFEST.json has files map");
+        assert!(!files.is_empty());
+        for (rel, expected_sha) in files {
+            let bytes = EmbeddedAssets
+                .read(&format!("ui/{rel}"))
+                .unwrap_or_else(|e| panic!("read ui/{rel}: {e}"))
+                .unwrap_or_else(|| panic!("ui/{rel} is embedded"));
+            assert_eq!(
+                codeflow_core::scaffold::sha256_hex(&bytes),
+                expected_sha.as_str().unwrap(),
+                "embedded sha256 mismatch for ui/{rel}"
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_ui_excludes_non_consumer_files() {
+        let excluded_prefixes = [
+            "node_modules/",
+            "dist/",
+            "skill/",
+            "parts/reference/",
+            "parts/tests/",
+            "scripts/",
+        ];
+        let excluded_files = [
+            "README.md",
+            "package-lock.json",
+            ".gitignore",
+            ".node-version",
+        ];
+        for path in RawUi::iter() {
+            assert!(
+                !excluded_prefixes.iter().any(|p| path.starts_with(p))
+                    && !excluded_files.contains(&path.as_ref()),
+                "non-consumer ui path leaked into RawUi: {path}"
+            );
+        }
+        assert!(EmbeddedAssets.read("ui/README.md").unwrap().is_none());
+        assert!(EmbeddedAssets.read("ui/skill/SKILL.md").unwrap().is_none());
+        assert!(EmbeddedAssets
+            .read("ui/scripts/look.mjs")
+            .unwrap()
+            .is_none());
     }
 }

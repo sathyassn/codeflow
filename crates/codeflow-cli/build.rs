@@ -10,6 +10,7 @@ fn main() {
     for input in [
         "crates",
         "assets",
+        "ui",
         "docs",
         "project-management",
         ".agents",
