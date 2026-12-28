@@ -20956,9 +20956,19 @@ mod tests {
 
     #[test]
     fn unreadable_pr_body_follows_the_strongest_enabled_scan() {
-        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+        use PolicyLevel::{Block, Warn};
+
+        let cases = [
+            ("all three warn", Warn, Warn, Warn, Warn),
+            ("only attribution blocks", Block, Warn, Warn, Block),
+            ("only emoji blocks", Warn, Block, Warn, Block),
+            ("only policy characters blocks", Warn, Warn, Block, Block),
+        ];
+        for (label, ai_attribution, commit_emoji, policy_characters, expected) in cases {
             let policy = GitPolicy {
-                commit_emoji: level,
+                ai_attribution,
+                commit_emoji,
+                policy_characters,
                 ..default_policy()
             };
             for cmd in [
@@ -20966,12 +20976,15 @@ mod tests {
                 "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'",
             ] {
                 let violations = evaluate(cmd, &ctx(&policy, "feat/x"));
-                assert!(violations.iter().any(|violation| {
-                    violation.rule == "git.pr_body"
-                        && violation.level == level
-                        && violation.message.contains("cannot read")
-                }));
-                assert_eq!(blocks(&violations), level == PolicyLevel::Block);
+                assert!(
+                    violations.iter().any(|violation| {
+                        violation.rule == "git.pr_body"
+                            && violation.level == expected
+                            && violation.message.contains("cannot read")
+                    }),
+                    "{label}: {cmd}: {violations:?}"
+                );
+                assert_eq!(blocks(&violations), expected == Block, "{label}: {cmd}");
             }
         }
     }

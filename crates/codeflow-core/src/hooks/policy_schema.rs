@@ -652,14 +652,20 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "AI attribution (Co-Authored-By AI trailers, \"Generated with\", robot emoji) in commits and PR bodies.",
-        notes: "",
+        notes: "Defaults to warn; set block to refuse. An unreadable \
+                --body-file on gh pr create or gh pr edit follows the \
+                strongest active level among git.ai_attribution, \
+                git.commit_emoji and git.policy_characters.",
     },
     KeySpec {
         path: "git.commit_emoji",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Emoji in commit subjects and PR bodies.",
-        notes: "",
+        notes: "Defaults to warn; set block to refuse. An unreadable \
+                --body-file on gh pr create or gh pr edit follows the \
+                strongest active level among git.ai_attribution, \
+                git.commit_emoji and git.policy_characters.",
     },
     KeySpec {
         path: "git.policy_characters",
@@ -671,7 +677,10 @@ pub const SCHEMA: [KeySpec; 91] = [
                 `codeflow ci` checks lines the range adds under docs/, \
                 project-management/ and the skill trees, so existing bytes are \
                 grandfathered, and skips a file whose bytes are exactly the \
-                whole-file managed asset this binary ships for that path.",
+                whole-file managed asset this binary ships for that path. \
+                An unreadable --body-file on gh pr create or gh pr edit \
+                follows the strongest active level among git.ai_attribution, \
+                git.commit_emoji and git.policy_characters.",
     },
     // ---- git: PR-body structure --------------------------------------------
     KeySpec {
