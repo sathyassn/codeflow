@@ -2636,6 +2636,10 @@ fn admitted_transport_output_through_text_filters_passes() {
             "git push origin task/agent-work 2>&1 | tail -15 &",
             "git push origin task/agent-work 2>&1 | tail $(echo -15)",
             "git push origin task/agent-work 2>&1 | grep -v 'a' 'b' | git fetch origin",
+            // Ambiguous or unmodelled grep forms withhold the admission.
+            "git push origin task/agent-work 2>&1 | grep .env -e '^remote:'",
+            "git push origin task/agent-work 2>&1 | grep --color .env",
+            "git push origin task/agent-work 2>&1 | grep '^remote:' -v",
             // A filter in front of the push.
             "echo x | git push origin task/agent-work",
             // Another remote or address.
@@ -2662,6 +2666,7 @@ fn admitted_transport_output_through_text_filters_passes() {
         "git fetch origin 2>&1 | head -5 ~/.aws/credentials",
         "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
         "git push origin task/agent-work 2>&1 | grep -v '^remote:' .env",
+        "git push origin task/agent-work 2>&1 | grep .env -e '^remote:'",
         "git push origin task/agent-work 2>&1 | grep -f .env '^remote:'",
         "git push origin task/agent-work 2>&1 | grep -e '^remote:' .env",
         "git push origin task/agent-work 2>&1 | head -5 .env",

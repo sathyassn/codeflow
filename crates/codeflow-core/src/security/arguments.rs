@@ -261,12 +261,14 @@ fn evaluate_rule(
     // runs may change it (TSK-397 Codex review rounds 8 to 10).
     if line_dirs.unknown {
         if let Some(word) = reading.derived.as_ref() {
+            let is_exit_status = word.text.contains("$?") || word.text.contains("${?}");
             let readonly_certified = calls.is_empty()
                 && !runs
                 && !opaque
                 && outward::interpreter_bodies(line).is_empty()
                 && (super::strict_readonly::certifies(spelled)
-                    || super::readonly_probes::certifies_text_guard(spelled));
+                    || super::readonly_probes::certifies_text_guard(spelled)
+                    || (is_exit_status && prints_exit_status_only(spelled)));
             if !readonly_certified {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
@@ -340,6 +342,14 @@ fn evaluate_rule(
         ));
     }
     reaches
+}
+
+/// Whether the line is certified read-only with a real exit-status `$?` or
+/// `${?}` printed by standalone/final `echo` or safe `printf` without a
+/// redirection, and every spelling of `$?` / `${?}` on the line is a real
+/// expansion (never quoted, escaped, or in a here-document).
+fn prints_exit_status_only(line: &str) -> bool {
+    super::strict_readonly::certifies_exit_status(line)
 }
 
 /// What the quoted strings of a line reach where a shell or interpreter runs,
@@ -1965,11 +1975,12 @@ impl ProtectedNames {
 mod tests {
     use super::*;
 
-    /// Case 13, repair round: exit-status echo/printf stays inside the
-    /// closed-world read-only certifier, so standalone and read-only-checked
-    /// `$?` / `${?}` pass while arbitrary preceding commands (`sort -o`,
-    /// `python3`, `make`, `chmod`, `mv`, `sed -i`, `printf -v`, `%b`) stay
-    /// refused.
+    /// Case 13, repair round: the exit-status exception holds only when the
+    /// line is within the closed-world read-only certifier, has at least one
+    /// real `$?` / `${?}` expansion, and every spelling of `$?` / `${?}` on
+    /// the line is one. Quoted/escaped spellings, here-documents, and
+    /// uncertified preceding commands (`sort -o`, `python3`, `make`, `chmod`,
+    /// `mv`, `sed -i`, `printf -v`, `%b`, function overrides) stay refused.
     #[test]
     fn the_exit_status_exception_needs_a_real_status() {
         for line in [
@@ -1979,16 +1990,19 @@ mod tests {
             "ls ui; echo exit=$?",
             "printf 'exit=%s\\n' $?",
         ] {
-            assert!(
-                super::super::strict_readonly::certifies(line),
-                "should pass: {line}"
-            );
+            assert!(prints_exit_status_only(line), "should pass: {line}");
         }
         for line in [
+            "echo '$?'",
+            "echo \\$?",
+            "echo \"\\$?\"",
+            "echo '${?}'",
+            "echo '$?' $?",
+            "cat <<EOF\n$?\nEOF",
+            "true",
             "echo \\$? `pwd`",
             "echo '$?' ${PWD}",
             "echo \"\\$?\" $(pwd)",
-            "cat <<EOF\n$?\nEOF",
             "make; echo exit=$?",
             "python3 tool.py; echo exit=$?",
             "sort -o .claude/settings.json Cargo.toml; echo $?",
@@ -1999,10 +2013,7 @@ mod tests {
             "git status; printf '%b' '\\x2eclaude' $?",
             "echo() { python3 evil.py; }; true; echo $?",
         ] {
-            assert!(
-                !super::super::strict_readonly::certifies(line),
-                "should refuse: {line}"
-            );
+            assert!(!prints_exit_status_only(line), "should refuse: {line}");
         }
     }
 

@@ -130,19 +130,50 @@ const RESERVED_WORDS: &[&str] = &[
 /// Return `true` only when the raw command line `raw` is strictly within the
 /// closed-world read-only Git inspection / exit-status check grammar.
 pub(crate) fn certifies(raw: &str) -> bool {
+    parse_certified(raw, false)
+}
+
+/// Return `true` only when `raw` is within the closed-world read-only grammar
+/// (allowing standalone `echo` or safe `printf` of `$?` / `${?}`), contains
+/// at least one real `$?` / `${?}` exit-status expansion, and every spelling
+/// of `$?` or `${?}` on the line is such a real expansion.
+pub(crate) fn certifies_exit_status(raw: &str) -> bool {
+    parse_certified(raw, true)
+}
+
+fn parse_certified(raw: &str, exit_status_only: bool) -> bool {
     if raw.is_empty() || !raw.chars().all(char_allowed) {
         return false;
     }
-    let Some(items) = tokenize(raw) else {
+    let Some(items) = tokenize(raw, exit_status_only) else {
         return false;
     };
     if items.is_empty() {
         return false;
     }
+    if exit_status_only {
+        let real: usize = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Word(word) => Some(
+                    word.atoms
+                        .iter()
+                        .filter(|atom| matches!(atom, Atom::ExitStatus))
+                        .count(),
+                ),
+                Item::Sep(_) => None,
+            })
+            .sum();
+        let spelled = raw.matches("$?").count() + raw.matches("${?}").count();
+        if real == 0 || real != spelled {
+            return false;
+        }
+    }
     let mut parser = Parser {
         items: &items,
         at: 0,
         active_for_vars: Vec::new(),
+        exit_status_only,
     };
     parser.parse_list(false, false) && parser.at == items.len()
 }
@@ -246,7 +277,7 @@ fn bare_char(c: char) -> bool {
         )
 }
 
-fn tokenize(raw: &str) -> Option<Vec<Item>> {
+fn tokenize(raw: &str, allow_braced_status: bool) -> Option<Vec<Item>> {
     let chars: Vec<char> = raw.chars().collect();
     let mut at = 0;
     let mut items = Vec::new();
@@ -310,7 +341,7 @@ fn tokenize(raw: &str) -> Option<Vec<Item>> {
                 return None;
             }
             _ => {
-                let word = parse_word(&chars, &mut at)?;
+                let word = parse_word(&chars, &mut at, allow_braced_status)?;
                 items.push(Item::Word(word));
             }
         }
@@ -319,7 +350,7 @@ fn tokenize(raw: &str) -> Option<Vec<Item>> {
     Some(items)
 }
 
-fn parse_word(chars: &[char], at: &mut usize) -> Option<Word> {
+fn parse_word(chars: &[char], at: &mut usize, allow_braced_status: bool) -> Option<Word> {
     let mut atoms = Vec::new();
     let mut quoted = false;
     let mut last_char: Option<char> = None;
@@ -363,7 +394,7 @@ fn parse_word(chars: &[char], at: &mut usize) -> Option<Word> {
                             if !buf.is_empty() {
                                 atoms.push(Atom::DoubleLiteral(std::mem::take(&mut buf)));
                             }
-                            atoms.push(parse_dollar(chars, at)?);
+                            atoms.push(parse_dollar(chars, at, allow_braced_status)?);
                             last_char = None;
                         }
                         other => {
@@ -381,7 +412,7 @@ fn parse_word(chars: &[char], at: &mut usize) -> Option<Word> {
                 }
             }
             '$' => {
-                atoms.push(parse_dollar(chars, at)?);
+                atoms.push(parse_dollar(chars, at, allow_braced_status)?);
                 last_char = None;
             }
             other if bare_char(other) => {
@@ -419,7 +450,7 @@ fn parse_word(chars: &[char], at: &mut usize) -> Option<Word> {
 /// Parse `$?`, `$IDENT`, or `${IDENT}` directly from raw characters.
 /// Rejects `$(...)`, `$((...))`, `$'...'`, `$"..."`, `${...}` with any
 /// operator/subscript, positional/other special parameters, and bare `$`.
-fn parse_dollar(chars: &[char], at: &mut usize) -> Option<Atom> {
+fn parse_dollar(chars: &[char], at: &mut usize, allow_braced_status: bool) -> Option<Atom> {
     if chars.get(*at) != Some(&'$') {
         return None;
     }
@@ -431,7 +462,10 @@ fn parse_dollar(chars: &[char], at: &mut usize) -> Option<Atom> {
         }
         '{' => {
             *at += 1;
-            if chars.get(*at) == Some(&'?') && chars.get(*at + 1) == Some(&'}') {
+            if allow_braced_status
+                && chars.get(*at) == Some(&'?')
+                && chars.get(*at + 1) == Some(&'}')
+            {
                 *at += 2;
                 return Some(Atom::ExitStatus);
             }
@@ -467,6 +501,7 @@ struct Parser<'a> {
     items: &'a [Item],
     at: usize,
     active_for_vars: Vec<String>,
+    exit_status_only: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -672,7 +707,7 @@ impl<'a> Parser<'a> {
             "echo" => {
                 self.validate_echo(args, in_for_body, in_pipeline, prev_sep, at_final_command)
             }
-            "printf" => {
+            "printf" if self.exit_status_only => {
                 self.validate_printf(args, in_for_body, in_pipeline, prev_sep, at_final_command)
             }
             other if !in_for_body => validate_readonly_check(other, args),
@@ -731,10 +766,8 @@ impl<'a> Parser<'a> {
         if in_pipeline && any_exit_status {
             return false;
         }
-        if !in_for_body
-            && any_exit_status
-            && (!at_final_command || !matches!(prev_sep, None | Some(Sep::Semi)))
-        {
+        let sep_ok = prev_sep == Some(Sep::Semi) || (self.exit_status_only && prev_sep.is_none());
+        if !in_for_body && any_exit_status && (!at_final_command || !sep_ok) {
             return false;
         }
         if args.first().is_some_and(|word| word.starts_with_dash()) {
@@ -782,10 +815,8 @@ impl<'a> Parser<'a> {
         if in_pipeline && any_exit_status {
             return false;
         }
-        if !in_for_body
-            && any_exit_status
-            && (!at_final_command || !matches!(prev_sep, None | Some(Sep::Semi)))
-        {
+        let sep_ok = prev_sep == Some(Sep::Semi) || (self.exit_status_only && prev_sep.is_none());
+        if !in_for_body && any_exit_status && (!at_final_command || !sep_ok) {
             return false;
         }
         for arg in rest {

@@ -156,31 +156,29 @@ enum FilterCheck<'a> {
     Unmodelled,
 }
 
-fn is_count(text: &str) -> bool {
-    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
 fn is_unsigned(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Classify a [`TEXT_FILTERS`] stage: only pure standard-input filtering is
-/// admitted; any file operand or file-reading option (`-f`/`--file`,
-/// `--files0-from`) is reported as [`FilterCheck::ReadsFile`].
+/// Classify a [`TEXT_FILTERS`] stage: only forms certain to read standard
+/// input alone (never a file, under both BSD and GNU option parsing) return
+/// [`FilterCheck::StdinOnly`]; any file operand or file-reading option
+/// (`-f`/`--file`/`--exclude-from`/`--files0-from`) returns
+/// [`FilterCheck::ReadsFile`]; every other form returns
+/// [`FilterCheck::Unmodelled`] and withholds the admission.
 fn classify_filter_stage(words: &[String]) -> FilterCheck<'_> {
     let Some((program, args)) = words.split_first() else {
         return FilterCheck::Unmodelled;
     };
     match program.as_str() {
-        "head" | "tail" => classify_head_tail(program, args),
+        "head" | "tail" => classify_head_tail(args),
         "wc" => classify_wc(args),
         "grep" | "egrep" | "fgrep" => classify_grep(args),
         _ => FilterCheck::Unmodelled,
     }
 }
 
-fn classify_head_tail<'a>(program: &str, args: &'a [String]) -> FilterCheck<'a> {
+fn classify_head_tail(args: &[String]) -> FilterCheck<'_> {
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -192,35 +190,25 @@ fn classify_head_tail<'a>(program: &str, args: &'a [String]) -> FilterCheck<'a> 
         if !arg.starts_with('-') || arg == "-" {
             return FilterCheck::ReadsFile(arg);
         }
-        if matches!(arg, "-n" | "-c" | "--lines" | "--bytes") {
+        if matches!(arg, "-n" | "--lines") {
             let Some(val) = args.get(i + 1) else {
                 return FilterCheck::Unmodelled;
             };
-            if !is_count(val) {
+            if !is_unsigned(val) {
                 return FilterCheck::Unmodelled;
             }
             i += 2;
-        } else if let Some(val) = arg
-            .strip_prefix("--lines=")
-            .or_else(|| arg.strip_prefix("--bytes="))
-        {
-            if !is_count(val) {
+        } else if let Some(val) = arg.strip_prefix("--lines=") {
+            if !is_unsigned(val) {
                 return FilterCheck::Unmodelled;
             }
             i += 1;
-        } else if let Some(rest) = arg
-            .strip_prefix("-n")
-            .or_else(|| arg.strip_prefix("-c"))
-            .filter(|rest| !rest.is_empty())
-        {
-            if !is_count(rest) {
+        } else if let Some(rest) = arg.strip_prefix("-n").filter(|rest| !rest.is_empty()) {
+            if !is_unsigned(rest) {
                 return FilterCheck::Unmodelled;
             }
             i += 1;
-        } else if (arg.len() > 1 && arg[1..].bytes().all(|b| b.is_ascii_digit()))
-            || matches!(arg, "-q" | "--quiet" | "--silent" | "-v" | "--verbose")
-            || (program == "tail" && arg == "-r")
-        {
+        } else if arg.len() > 1 && is_unsigned(&arg[1..]) {
             i += 1;
         } else {
             return FilterCheck::Unmodelled;
@@ -244,12 +232,10 @@ fn classify_wc(args: &[String]) -> FilterCheck<'_> {
         if !arg.starts_with('-') || arg == "-" {
             return FilterCheck::ReadsFile(arg);
         }
-        if matches!(
-            arg,
-            "--lines" | "--words" | "--bytes" | "--chars" | "--max-line-length"
-        ) || (!arg.starts_with("--")
-            && arg.len() > 1
-            && arg[1..].chars().all(|c| "lwcmL".contains(c)))
+        if matches!(arg, "--lines" | "--words" | "--bytes" | "--chars")
+            || (!arg.starts_with("--")
+                && arg.len() > 1
+                && arg[1..].chars().all(|c| "lwcm".contains(c)))
         {
             i += 1;
         } else {
@@ -259,32 +245,38 @@ fn classify_wc(args: &[String]) -> FilterCheck<'_> {
     FilterCheck::StdinOnly
 }
 
+/// Only certain stdin-only `grep` / `egrep` / `fgrep` forms pass: zero-arg
+/// flags and optional `-e`/`--regexp` strictly before any positional, then
+/// either no positional (when `-e`/`--regexp` supplied the pattern) or one
+/// single positional pattern with nothing after it. Any option after a
+/// positional (such as `grep .env -e pat`) or any unknown flag withholds
+/// the admission.
 fn classify_grep(args: &[String]) -> FilterCheck<'_> {
     let mut has_explicit_pattern = false;
-    let mut positionals = 0usize;
     let mut after_dd = false;
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        if after_dd || !arg.starts_with('-') || arg == "-" {
-            if has_explicit_pattern || positionals >= 1 {
-                return FilterCheck::ReadsFile(arg);
-            }
-            positionals += 1;
-            i += 1;
-        } else if arg == "--" {
+        if !arg.starts_with('-') || arg == "-" {
+            break;
+        }
+        if arg == "--" {
             after_dd = true;
             i += 1;
-        } else if matches!(arg, "-f" | "--file" | "--exclude-from") {
+            break;
+        }
+        if matches!(arg, "-f" | "--file" | "--exclude-from") {
             return args.get(i + 1).map_or(FilterCheck::Unmodelled, |file| {
                 FilterCheck::ReadsFile(file.as_str())
             });
-        } else if let Some(file) = arg
+        }
+        if let Some(file) = arg
             .strip_prefix("--file=")
             .or_else(|| arg.strip_prefix("--exclude-from="))
         {
             return FilterCheck::ReadsFile(file);
-        } else if matches!(arg, "-e" | "--regexp") {
+        }
+        if matches!(arg, "-e" | "--regexp") {
             if args.get(i + 1).is_none() {
                 return FilterCheck::Unmodelled;
             }
@@ -293,62 +285,58 @@ fn classify_grep(args: &[String]) -> FilterCheck<'_> {
         } else if arg.starts_with("--regexp=") {
             has_explicit_pattern = true;
             i += 1;
-        } else if matches!(
-            arg,
-            "-m" | "--max-count"
-                | "-A"
-                | "--after-context"
-                | "-B"
-                | "--before-context"
-                | "-C"
-                | "--context"
-        ) {
-            let Some(val) = args.get(i + 1) else {
-                return FilterCheck::Unmodelled;
-            };
-            if !is_unsigned(val) {
-                return FilterCheck::Unmodelled;
-            }
-            i += 2;
-        } else if let Some(val) = arg
-            .strip_prefix("--max-count=")
-            .or_else(|| arg.strip_prefix("--after-context="))
-            .or_else(|| arg.strip_prefix("--before-context="))
-            .or_else(|| arg.strip_prefix("--context="))
-        {
-            if !is_unsigned(val) {
-                return FilterCheck::Unmodelled;
-            }
+        } else if is_grep_safe_flag(arg) {
             i += 1;
-        } else if is_grep_long_flag(arg) {
-            i += 1;
-        } else if !arg.starts_with("--") && arg.len() > 1 {
-            match classify_grep_short_cluster(arg, args.get(i + 1).map(String::as_str)) {
-                Ok((sets_pattern, consumed_next)) => {
-                    has_explicit_pattern |= sets_pattern;
-                    i += if consumed_next { 2 } else { 1 };
-                }
-                Err(check) => return check,
+        } else if !arg.starts_with("--") && arg.len() > 1 && arg[1..].contains('f') {
+            let pos = arg[1..].find('f').unwrap_or(0);
+            let rest = &arg[2 + pos..];
+            if rest.is_empty() {
+                return args.get(i + 1).map_or(FilterCheck::Unmodelled, |file| {
+                    FilterCheck::ReadsFile(file.as_str())
+                });
             }
+            return FilterCheck::ReadsFile(rest);
         } else {
             return FilterCheck::Unmodelled;
         }
     }
-    if has_explicit_pattern || positionals == 1 {
-        FilterCheck::StdinOnly
-    } else {
-        FilterCheck::Unmodelled
+    let rest = &args[i..];
+    if has_explicit_pattern {
+        return match rest.first() {
+            None => FilterCheck::StdinOnly,
+            Some(first) if after_dd || !first.starts_with('-') || first == "-" => {
+                FilterCheck::ReadsFile(first.as_str())
+            }
+            Some(_) => FilterCheck::Unmodelled,
+        };
+    }
+    match rest {
+        [pattern] if pattern != "-" => FilterCheck::StdinOnly,
+        [first, second, tail @ ..] => {
+            let later_pattern_opt = std::iter::once(second).chain(tail.iter()).any(|word| {
+                matches!(word.as_str(), "-e" | "--regexp" | "-f" | "--file")
+                    || word.starts_with("--regexp=")
+                    || word.starts_with("--file=")
+            });
+            if later_pattern_opt && (after_dd || !first.starts_with('-')) {
+                FilterCheck::ReadsFile(first.as_str())
+            } else if after_dd || !second.starts_with('-') || second == "-" {
+                FilterCheck::ReadsFile(second.as_str())
+            } else {
+                FilterCheck::Unmodelled
+            }
+        }
+        _ => FilterCheck::Unmodelled,
     }
 }
 
-fn is_grep_long_flag(arg: &str) -> bool {
+fn is_grep_safe_flag(arg: &str) -> bool {
     matches!(
         arg,
         "--invert-match"
             | "--ignore-case"
             | "--extended-regexp"
             | "--fixed-strings"
-            | "--basic-regexp"
             | "--word-regexp"
             | "--line-regexp"
             | "--count"
@@ -356,58 +344,9 @@ fn is_grep_long_flag(arg: &str) -> bool {
             | "--only-matching"
             | "--quiet"
             | "--silent"
-            | "--no-messages"
-            | "--text"
-            | "--color"
-            | "--colour"
-    ) || arg.starts_with("--color=")
-        || arg.starts_with("--colour=")
-}
-
-fn classify_grep_short_cluster<'a>(
-    arg: &'a str,
-    next: Option<&'a str>,
-) -> Result<(bool, bool), FilterCheck<'a>> {
-    let mut sets_pattern = false;
-    let mut consumed_next = false;
-    for (offset, ch) in arg[1..].char_indices() {
-        let rest = &arg[1 + offset + ch.len_utf8()..];
-        match ch {
-            'f' => {
-                if rest.is_empty() {
-                    return Err(next.map_or(FilterCheck::Unmodelled, FilterCheck::ReadsFile));
-                }
-                return Err(FilterCheck::ReadsFile(rest));
-            }
-            'e' => {
-                sets_pattern = true;
-                if rest.is_empty() {
-                    if next.is_none() {
-                        return Err(FilterCheck::Unmodelled);
-                    }
-                    consumed_next = true;
-                }
-                break;
-            }
-            'm' | 'A' | 'B' | 'C' => {
-                if rest.is_empty() {
-                    let Some(val) = next else {
-                        return Err(FilterCheck::Unmodelled);
-                    };
-                    if !is_unsigned(val) {
-                        return Err(FilterCheck::Unmodelled);
-                    }
-                    consumed_next = true;
-                } else if !is_unsigned(rest) {
-                    return Err(FilterCheck::Unmodelled);
-                }
-                break;
-            }
-            c if "viEFGPwxcnoqsHhaI".contains(c) => {}
-            _ => return Err(FilterCheck::Unmodelled),
-        }
-    }
-    Ok((sets_pattern, consumed_next))
+    ) || (!arg.starts_with("--")
+        && arg.len() > 1
+        && arg[1..].chars().all(|c| "viEFwxcnoqs".contains(c)))
 }
 
 /// Split `command` into its head and optional `2>&1` plus piped filter stages.

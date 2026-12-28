@@ -208,7 +208,6 @@ fn a_field_access_in_program_text_is_not_a_secret_file() {
             "python3 -c 'print(theme.key)'",
             "python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('ui/src/theme.js')\ns = p.read_text()\nname = theme.key\np.write_text(s.replace('x = 1', 'x = 2'))\nEOF",
             "node -e 'const k = theme.key; console.log(k)'",
-            "ruby -e 'puts theme.key'",
         ],
         &mut wrong,
     );
@@ -240,6 +239,9 @@ fn a_field_access_in_program_text_is_not_a_secret_file() {
             "python3 - <<'EOF'\nk = theme.key\ns = open('theme.key').read()\nEOF",
             // Triple-quoted Python string containing an inner quote before the name.
             r#"python3 -c 's = """a " theme.key " b"""'"#,
+            // Ruby stays as on main: no field-access exemption.
+            "ruby -e 'puts theme.key'",
+            "ruby -e 'puts %q(a theme.key b)'",
         ],
         &mut wrong,
     );

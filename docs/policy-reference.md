@@ -315,15 +315,17 @@ Search patterns remain text: `rg 'id_rsa' README.md` and
 `grep -n id_rsa docs/x.md` pass. The existing search-option grammar identifies
 pattern text and file values; an unknown option earns no text exemption.
 
-In Python, Node and Ruby code, a dotted name outside every string and
+In Python and Node code, a dotted name outside every string and
 comment is a field access, not a file name: `print(theme.key)` passes.
 The same name in a string (`'server.key'`), as the first argument of a call
 that opens, reads, loads or runs something (`open(server.key)`), or in shell
 code (`sh -c 'cat server.key'`) is still judged as a file name. The
 exception goes by position: a name passes only when every place it stands
 in the program is a field access, so `k = theme.key; open("theme.key")`
-is refused for the quoted one. The reader
-tracks quotes and comments by each language's plain syntax; a construct it
+is refused for the quoted one. Ruby and every other language keep the
+full check as before. The reader
+tracks quotes (including Python triple-quoted strings) and comments by each
+language's plain syntax; a construct it
 does not model, such as a regular expression literal holding a quote, can
 make it place a word wrongly.
 
@@ -868,7 +870,13 @@ argument are text and are not read that way:
   either grammar cannot read, and a line the two grammars class
   differently, are still read whole: `sed -i '' 's/a/b/' file` is a
   script `''` to GNU `sed` and a backup suffix to BSD `sed`, so write
-  `sed -i '' -e 's/a/b/' file` or `sed -i.bak 's/a/b/' file`.
+  `sed -i '' -e 's/a/b/' file` or `sed -i.bak 's/a/b/' file`. Placing a
+  script or in-place option (`-e`, `-f`, `-i`, `-I`, `--expression`,
+  `--file`, `--in-place`) after a non-option operand before `--` is
+  refused under `git.hook_integrity`, because GNU `sed` permutes the
+  option while BSD `sed` stops option parsing at the operand and reads
+  the option as an input file; put all options before the script and file
+  operands.
 
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
@@ -1688,11 +1696,17 @@ closed forms:
 - `git [-C <path>] push [-u] [-q] origin <src>:refs/heads/<name>`, or the
   short forms that push the current branch to its own name.
 
-Either form's output may go through text filters: an optional `2>&1`,
-then `| grep`, `| egrep`, `| fgrep`, `| head`, `| tail` or `| wc` stages
-whose words are plain or quoted text, as in
-`git push origin <name> 2>&1 | grep -v x | tail -15`. Any other program, a
-redirection to a file, a second command or an expansion keeps the finding.
+Either form's output may go through pure-stdin text filters: an optional
+`2>&1`, then `| grep`, `| egrep`, `| fgrep`, `| head`, `| tail` or `| wc`
+stages that use only modelled stdin-only flags (`grep`/`egrep`/`fgrep`
+flags and `-e`/`--regexp` strictly before the single pattern with nothing
+after it; `head`/`tail` line counts with no file operand; `wc` count flags
+with no file operand), whose words are plain or quoted text, as in
+`git push origin <name> 2>&1 | grep -v x | tail -15`. Any file operand,
+file-reading option (`-f`/`--file`, `--files0-from`), option after a
+pattern, unmodelled option, other program, redirection to a file, second
+command or expansion keeps the finding (and a filter stage naming a file
+operand is also refused under `security.secret_reads`).
 
 The repository must have one remote, `origin`, with one URL that no rewrite
 changes, no push, mirror or submodule setting that widens the call, and no

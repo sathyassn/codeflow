@@ -201,15 +201,15 @@ fn code_languages(
     languages
 }
 
-/// The dotted names `code`, program text of `language` (`python`, `node`
-/// or `ruby`), uses as field accesses (`theme.key`): an identifier and one
+/// The dotted names `code`, program text of `language` (`python` or
+/// `node`), uses as field accesses (`theme.key`): an identifier and one
 /// or more `.identifier`, outside every string literal and comment, not
 /// beside a quote, and not the first argument of a call whose name opens,
 /// reads, loads or runs something (`open(server.key)`). Such a name is an
 /// expression, never a file name, so the secret-name check skips it. A name
 /// in a string, a path with a slash or a leading dot, and any word the
 /// reader cannot place outside a string keep the check (false match of 28
-/// December 2026).
+/// December 2026). Ruby and every other language keep the full check.
 ///
 /// The exception is judged by position: a name is returned only when every
 /// place it stands in `code` (each word [`outward::literal_words`] gives)
@@ -292,14 +292,6 @@ fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<
             }
             continue;
         }
-        // Ruby's percent literals: `%q(...)`, `%w[...]`, `%(...)`.
-        if language == "ruby" && c == '%' {
-            if let Some((close, next_at)) = ruby_percent_literal(&chars, at) {
-                closing = Some((close, false));
-                at = next_at;
-                continue;
-            }
-        }
         if !outward::path_char(c) {
             at += 1;
             continue;
@@ -320,27 +312,6 @@ fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<
         }
     }
     fields
-}
-
-/// Ruby percent literal opener at `at` (`%q(...)`, `%w[...]`, `%(...)`):
-/// returns `(closing_delimiter, index_after_opener)`.
-fn ruby_percent_literal(chars: &[char], at: usize) -> Option<(char, usize)> {
-    let mut open = at + 1;
-    if chars
-        .get(open)
-        .is_some_and(|kind| "qQwWiIrsx".contains(*kind))
-    {
-        open += 1;
-    }
-    let close = match chars.get(open).copied() {
-        Some('(') => ')',
-        Some('[') => ']',
-        Some('{') => '}',
-        Some('<') => '>',
-        Some(delim @ ('|' | '!' | '/')) => delim,
-        _ => return None,
-    };
-    Some((close, open + 1))
 }
 
 /// Whether `word` is an identifier followed by one or more `.identifier`.

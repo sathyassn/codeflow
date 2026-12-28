@@ -660,12 +660,12 @@ pub(crate) fn interpreter_bodies_with_language(
 }
 
 /// The interpreter families whose program text names a field with a dot
-/// (`theme.key`), which is never a file name: Python, Node and Ruby.
+/// (`theme.key`), which is never a file name: Python and Node. Ruby and
+/// other languages stay as on main.
 fn program_family(name: &str) -> Option<&'static str> {
     match name {
         "python" => Some("python"),
         "node" | "nodejs" => Some("node"),
-        "ruby" => Some("ruby"),
         _ => None,
     }
 }
