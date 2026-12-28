@@ -353,6 +353,9 @@ fn catalog_manifest_entry(src: &str, dest: &str, tiers: Vec<Tier>) -> ManifestEn
         template: false,
         preset: None,
         region: None,
+        ui_parts: Vec::new(),
+        merge: true,
+        binary: false,
     }
 }
 
@@ -896,7 +899,8 @@ fn every_authored_asset_is_in_the_manifest() {
 /// nothing red in CI.
 #[test]
 fn every_manifest_src_resolves_to_a_shipped_asset() {
-    let assets_dir = repo_root().join("assets");
+    let root = repo_root();
+    let assets_dir = root.join("assets");
     let base = assets_dir.join("base");
 
     let manifest =
@@ -905,7 +909,14 @@ fn every_manifest_src_resolves_to_a_shipped_asset() {
     let mut dangling: Vec<String> = manifest
         .entries
         .iter()
-        .filter(|e| !base.join(&e.src).is_file())
+        .filter(|e| {
+            let path = if e.src.starts_with("ui/") {
+                root.join(&e.src)
+            } else {
+                base.join(&e.src)
+            };
+            !path.is_file()
+        })
         .map(|e| format!("{} (dest {})", e.src, e.dest))
         .collect();
     dangling.sort();

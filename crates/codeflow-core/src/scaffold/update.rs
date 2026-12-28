@@ -48,7 +48,7 @@
 use std::path::{Path, PathBuf};
 
 use super::assets::Shipped;
-use super::init::{build_context, render_entry};
+use super::init::{build_context, render_entry_asset, RenderedAsset};
 use super::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest};
 use super::prior_release;
 use super::region::{self, BlockOutcome};
@@ -57,9 +57,9 @@ use super::settings_merge::{
     is_standing_note, merge_settings_from_baseline, merge_settings_from_prior_release,
 };
 use super::state::{
-    guard_beneath_root, remove_beneath_root, set_exec, write_beneath_root, write_file,
-    write_record, write_record_if_unchanged, Baseline, InstalledFile, InstalledManifest,
-    ProjectState, ScaffoldConfig, SyncBatch, PROJECT_TOML,
+    guard_beneath_root, read_bytes_beneath_root, remove_beneath_root, set_exec, write_beneath_root,
+    write_file, write_record, write_record_if_unchanged, Baseline, InstalledFile,
+    InstalledManifest, ProjectState, ScaffoldConfig, SyncBatch, UiConfig, PROJECT_TOML,
 };
 use super::version::check_write_version;
 use super::{hash, pr_template, should_skip_initial_stack_adr, ScaffoldError, Shown};
@@ -140,6 +140,7 @@ pub enum Decision {
 /// # Errors
 ///
 /// Returns an error when an input to the update decision cannot be read or parsed.
+#[allow(clippy::too_many_lines)]
 pub fn decide(
     source: &dyn super::AssetSource,
     root: &Path,
@@ -148,12 +149,15 @@ pub fn decide(
 ) -> Result<Option<Decision>, ScaffoldError> {
     let state = ProjectState::load(root)?;
     let ignore = ScaffoldConfig::load(root)?;
+    let ui = UiConfig::load(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let installed = InstalledManifest::load_or_default(root, &state.scaffold_version)?;
     let Some(entry) = manifest
         .entries
         .iter()
-        .find(|entry| entry.dest == dest && entry.applies(state.tier, &state.permission_preset))
+        .find(|entry| {
+            entry.dest == dest && entry.applies_to(state.tier, &state.permission_preset, &ui)
+        })
         .filter(|entry| {
             matches!(
                 entry.ownership,
@@ -183,16 +187,14 @@ pub fn decide(
     }
     let ctx = update_context(root, &state, binary_version);
     let mut scratch = Report::new(Shown::default());
-    let Some(rendered) = render_entry(source, entry, &ctx, &mut scratch)? else {
+    let Some(asset) = render_entry_asset(source, entry, &ctx, &mut scratch)? else {
         return Ok(None);
     };
-    let current = super::state::read_beneath_root(root, dest)?;
     if entry.ownership == Ownership::Managed {
         // While the `.new` proposal is still beside the file, the conflict
         // stays open: preview it against the recorded base, as before the
         // pending record existed. The update itself still refuses.
-        let proposal_open =
-            super::state::read_beneath_root(root, &format!("{dest}.new"))?.is_some();
+        let proposal_open = read_bytes_beneath_root(root, &format!("{dest}.new"))?.is_some();
         let pending = if proposal_open {
             None
         } else {
@@ -202,19 +204,66 @@ pub fn decide(
             .as_ref()
             .map(|pending| pending.new_sha256.as_str())
             .or_else(|| installed.files.get(dest).map(|f| f.sha256.as_str()));
-        let base = pending
-            .as_ref()
-            .map(|pending| pending.shipped.clone())
-            .or(Baseline::read(root, dest)?);
-        let step = managed_step(
-            current.as_deref(),
-            &rendered,
-            recorded,
-            base.as_deref(),
-            false,
-        );
-        return Ok(Some(step.decision(rendered)));
+        let current_bytes = read_bytes_beneath_root(root, dest)?;
+        match asset {
+            RenderedAsset::Binary(shipped) => {
+                return Ok(Some(
+                    managed_no_merge_step(current_bytes.as_deref(), &shipped, recorded, false)
+                        .decision(),
+                ));
+            }
+            RenderedAsset::Text(rendered) => {
+                if !entry.uses_three_way_merge() {
+                    return Ok(Some(
+                        managed_no_merge_step(
+                            current_bytes.as_deref(),
+                            rendered.as_bytes(),
+                            recorded,
+                            false,
+                        )
+                        .decision_text(rendered),
+                    ));
+                }
+                let base_bytes = pending
+                    .as_ref()
+                    .and_then(|p| p.shipped.as_deref().map(|s| s.as_bytes().to_vec()))
+                    .or(Baseline::read_bytes(root, dest)?);
+                if current_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+                    || base_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+                {
+                    return Ok(Some(
+                        managed_no_merge_step(
+                            current_bytes.as_deref(),
+                            rendered.as_bytes(),
+                            recorded,
+                            false,
+                        )
+                        .decision(),
+                    ));
+                }
+                let current = current_bytes
+                    .map(String::from_utf8)
+                    .transpose()
+                    .ok()
+                    .flatten();
+                let base = base_bytes.map(String::from_utf8).transpose().ok().flatten();
+                let step = managed_step(
+                    current.as_deref(),
+                    &rendered,
+                    recorded,
+                    base.as_deref(),
+                    false,
+                );
+                return Ok(Some(step.decision(rendered)));
+            }
+        }
     }
+    let RenderedAsset::Text(rendered) = asset else {
+        return Err(ScaffoldError::ManifestInvalid(Shown::fixed(
+            "binary entry cannot use managed-region ownership",
+        )));
+    };
+    let current = super::state::read_beneath_root(root, dest)?;
     let format = entry.region.unwrap_or(RegionFormat::Markdown);
     let next = match (format, &current) {
         (RegionFormat::Json, None) => rendered.clone(),
@@ -318,6 +367,7 @@ fn update_writes(
     let mut state = ProjectState::load(root)?;
     check_write_version(&state.scaffold_version, &opts.binary_version, "update")?;
     let ignore = ScaffoldConfig::load(root)?;
+    let ui = UiConfig::load(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let mut installed = InstalledManifest::load_or_default(root, &state.scaffold_version)?;
 
@@ -329,12 +379,14 @@ fn update_writes(
         Shown::version(&opts.binary_version),
         Shown::fixed(state.tier.as_str())
     ));
-    let resolved = resolved_conflicts(root, &manifest, &state, &ignore, &installed)?;
+    let resolved = resolved_conflicts(root, &manifest, &state, &ignore, &ui, &installed)?;
     for (dest, pending) in &resolved {
-        Baseline::write(root, dest, &pending.shipped)?;
+        if let Some(shipped) = pending.shipped.as_deref() {
+            Baseline::write(root, dest, shipped)?;
+        }
         // `read` requires a manifest entry with a known shipped hash.
         if let Some(file) = installed.files.get_mut(dest) {
-            file.sha256 = hash::sha256_hex(pending.shipped.as_bytes());
+            file.sha256.clone_from(&pending.new_sha256);
         }
     }
     if !resolved.is_empty() {
@@ -352,7 +404,7 @@ fn update_writes(
         .flatten();
 
     for entry in &manifest.entries {
-        if !entry.applies(state.tier, &state.permission_preset) {
+        if !entry.applies_to(state.tier, &state.permission_preset, &ui) {
             continue;
         }
         if let Some(note) = skip_note(root, entry, &ignore, kept_template.as_ref())? {
@@ -372,10 +424,10 @@ fn update_writes(
         )?;
     }
 
-    prune_orphans(root, &manifest, &ignore, &mut installed, &mut report)?;
+    prune_orphans(root, &manifest, &ignore, &ui, &mut installed, &mut report)?;
     for entry in manifest.entries.iter().filter(|entry| {
         entry.src == SECRET_SCAN_WORKFLOW
-            && entry.applies(state.tier, &state.permission_preset)
+            && entry.applies_to(state.tier, &state.permission_preset, &ui)
             && !ignore.is_ignored(&entry.dest)
     }) {
         warn_steps_before_secret_scan(root, &entry.dest, &mut report);
@@ -452,6 +504,7 @@ fn resolved_conflicts(
     manifest: &ScaffoldManifest,
     state: &ProjectState,
     ignore: &ScaffoldConfig,
+    ui: &UiConfig,
     installed: &InstalledManifest,
 ) -> Result<Vec<(String, PendingResolution)>, ScaffoldError> {
     let managed: std::collections::BTreeSet<_> = installed
@@ -465,7 +518,7 @@ fn resolved_conflicts(
                 .iter()
                 .filter(|entry| {
                     entry.ownership == Ownership::Managed
-                        && entry.applies(state.tier, &state.permission_preset)
+                        && entry.applies_to(state.tier, &state.permission_preset, ui)
                 })
                 .map(|entry| entry.dest.as_str()),
         )
@@ -823,6 +876,14 @@ fn is_safe_relative_dest(dest: &str) -> bool {
 }
 
 fn write_dest(root: &Path, entry: &ManifestEntry, content: &str) -> Result<(), ScaffoldError> {
+    write_dest_bytes(root, entry, content.as_bytes())
+}
+
+fn write_dest_bytes(
+    root: &Path,
+    entry: &ManifestEntry,
+    content: &[u8],
+) -> Result<(), ScaffoldError> {
     if !is_safe_relative_dest(&entry.dest) {
         return Err(ScaffoldError::ManifestInvalid(shown!(
             "refusing to write outside the repo: unsafe dest {}",
@@ -832,9 +893,189 @@ fn write_dest(root: &Path, entry: &ManifestEntry, content: &str) -> Result<(), S
     // Beneath-root, no-follow: refuses a leaf or ancestor symlink so the write
     // (and the exec-bit set that follows) never escapes the tree.
     let path = guard_beneath_root(root, Path::new(&entry.dest))?;
-    write_file(&path, content.as_bytes())?;
+    write_file(&path, content)?;
     if entry.exec {
         set_exec(&path, true)?;
+    }
+    Ok(())
+}
+
+/// Whether `bytes` are plain UTF-8 text safe for line-based 3-way merge.
+/// Any NUL byte or non-UTF-8 byte routes the file through binary handling so
+/// `diffy::merge` never touches a binary file.
+pub(super) fn is_plain_text(bytes: &[u8]) -> bool {
+    !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok()
+}
+
+/// Update's step for a checksum-only managed file (`merge = false`,
+/// `binary = true`, or a managed file whose on-disk content is not plain UTF-8
+/// text). No `.codeflow/.baseline/` copy is kept and 3-way line merge is never
+/// invoked on any arm.
+pub(super) enum ManagedNoMergeStep {
+    Add,
+    Adopt,
+    Replace,
+    Force,
+    NoRecord,
+    Kept,
+    Conflict,
+}
+
+impl ManagedNoMergeStep {
+    fn decision(self) -> Decision {
+        match self {
+            Self::Adopt => Decision::Current,
+            Self::Kept => Decision::KeptUserModification,
+            Self::Add | Self::Replace | Self::Force => Decision::Unproven(Shown::fixed(
+                "binary managed file; run `codeflow update` to install or refresh it",
+            )),
+            Self::NoRecord | Self::Conflict => Decision::Unproven(Shown::fixed(
+                "binary managed file conflicts with the new version; run `codeflow update`",
+            )),
+        }
+    }
+
+    fn decision_text(self, rendered: String) -> Decision {
+        match self {
+            Self::Add | Self::Replace | Self::Force => Decision::Rewrite(rendered),
+            Self::Adopt => Decision::Current,
+            Self::Kept => Decision::KeptUserModification,
+            Self::NoRecord | Self::Conflict => Decision::ConflictProposal(rendered),
+        }
+    }
+}
+
+pub(super) fn managed_no_merge_step(
+    current: Option<&[u8]>,
+    rendered: &[u8],
+    recorded: Option<&str>,
+    force: bool,
+) -> ManagedNoMergeStep {
+    let Some(current) = current else {
+        return ManagedNoMergeStep::Add;
+    };
+    if current == rendered {
+        return ManagedNoMergeStep::Adopt;
+    }
+    if recorded == Some(hash::sha256_hex(current).as_str()) {
+        return ManagedNoMergeStep::Replace;
+    }
+    if force {
+        return ManagedNoMergeStep::Force;
+    }
+    let Some(recorded) = recorded else {
+        return ManagedNoMergeStep::NoRecord;
+    };
+    if recorded == hash::sha256_hex(rendered) {
+        return ManagedNoMergeStep::Kept;
+    }
+    ManagedNoMergeStep::Conflict
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_managed_no_merge(
+    root: &Path,
+    entry: &ManifestEntry,
+    current: Option<&[u8]>,
+    shipped: &[u8],
+    raw: Option<Shipped<'_>>,
+    is_binary: bool,
+    opts: &UpdateOptions,
+    installed: &mut InstalledManifest,
+    report: &mut Report,
+    diffs: &mut Shown,
+) -> Result<(), ScaffoldError> {
+    let recorded = installed.files.get(&entry.dest).map(|f| f.sha256.clone());
+    let push_entry_diff = |diffs: &mut Shown| {
+        if is_binary {
+            diffs.push(&super::diff_redact::binary_section(&entry.dest));
+        } else if let (Some(old), Ok(new)) = (
+            current.and_then(|b| std::str::from_utf8(b).ok()),
+            std::str::from_utf8(shipped),
+        ) {
+            push_diff(diffs, &entry.dest, old, new, new, raw);
+        } else {
+            diffs.push(&super::diff_redact::binary_section(&entry.dest));
+        }
+    };
+    match managed_no_merge_step(current, shipped, recorded.as_deref(), opts.force) {
+        ManagedNoMergeStep::Add => {
+            write_dest_bytes(root, entry, shipped)?;
+            record(installed, entry, hash::sha256_hex(shipped));
+            Baseline::remove(root, &entry.dest)?;
+            report.file(&entry.dest, Action::Added);
+        }
+        ManagedNoMergeStep::Adopt => {
+            record(installed, entry, hash::sha256_hex(shipped));
+            Baseline::remove(root, &entry.dest)?;
+            report.file(&entry.dest, Action::Unchanged);
+        }
+        ManagedNoMergeStep::Replace => {
+            write_dest_bytes(root, entry, shipped)?;
+            record(installed, entry, hash::sha256_hex(shipped));
+            Baseline::remove(root, &entry.dest)?;
+            push_entry_diff(diffs);
+            report.file(&entry.dest, Action::Changed);
+        }
+        ManagedNoMergeStep::Force => {
+            write_dest_bytes(root, entry, shipped)?;
+            record(installed, entry, hash::sha256_hex(shipped));
+            Baseline::remove(root, &entry.dest)?;
+            push_entry_diff(diffs);
+            report.file_with_notes(
+                &entry.dest,
+                Action::Forced,
+                vec![Shown::fixed("user modifications overwritten (--force)")],
+            );
+        }
+        ManagedNoMergeStep::NoRecord => {
+            let new_path = format!("{}.new", entry.dest);
+            write_beneath_root(root, &new_path, shipped)?;
+            report.file_with_notes(
+                &entry.dest,
+                Action::Conflicted,
+                vec![shown!(
+                    "no recorded checksum for existing file; new shipped version written to {}",
+                    Shown::path(&new_path)
+                )],
+            );
+        }
+        ManagedNoMergeStep::Kept => {
+            report.file_with_notes(
+                &entry.dest,
+                Action::KeptUserModified,
+                vec![Shown::fixed("no upstream change; your modifications stand")],
+            );
+        }
+        ManagedNoMergeStep::Conflict => {
+            // Checksum-only (`merge = false` or `binary = true`) entries never
+            // run 3-way line merge: leave the user's file untouched byte for
+            // byte and place the exact new shipped version in `<dest>.new`.
+            let new_path = format!("{}.new", entry.dest);
+            write_beneath_root(root, &new_path, shipped)?;
+            PendingResolution::write_no_baseline(
+                root,
+                &entry.dest,
+                recorded
+                    .as_deref()
+                    .expect("conflict requires a recorded checksum"),
+                shipped,
+            )?;
+            let proposal = Shown::path(&new_path);
+            report.file_with_notes(
+                &entry.dest,
+                Action::Conflicted,
+                vec![shown!(
+                    "file modified locally and changed upstream; file untouched. \
+                     {} holds the new shipped version (this file is not 3-way merged). \
+                     Keep yours or move {} over the file, remove {}, then rerun codeflow update \
+                     to record the shipped checksum",
+                    proposal,
+                    proposal,
+                    proposal
+                )],
+            );
+        }
     }
     Ok(())
 }
@@ -971,30 +1212,110 @@ fn update_entry(
         report.file_with_notes(&entry.dest, Action::Skipped, vec![Shown::from(&e)]);
         return Ok(());
     }
-    let Some(rendered) = render_entry(source, entry, ctx, report)? else {
+    let Some(asset) = render_entry_asset(source, entry, ctx, report)? else {
         return Ok(());
     };
-    // The embedded asset, before templating: what the `--diff` export may
-    // show of this file (TSK-1029).
-    let asset = super::assets::read_shipped(source, &format!("base/{}", entry.src))?;
-    let raw = asset.as_ref().map(super::assets::AssetText::shipped);
     let dest_path = root.join(&entry.dest);
     let exists = super::path_exists(&dest_path)?;
     let version = ctx.get("SCAFFOLD_VERSION").unwrap_or("0");
 
+    if let RenderedAsset::Binary(shipped) = asset {
+        match entry.ownership {
+            Ownership::Managed => {
+                let current = read_bytes_beneath_root(root, &entry.dest)?;
+                return update_managed_no_merge(
+                    root,
+                    entry,
+                    current.as_deref(),
+                    &shipped,
+                    None,
+                    true,
+                    opts,
+                    installed,
+                    report,
+                    diffs,
+                );
+            }
+            Ownership::UserOwned => {
+                if !exists {
+                    write_dest_bytes(root, entry, &shipped)?;
+                    record(installed, entry, hash::sha256_hex(&shipped));
+                    Baseline::write_bytes(root, &entry.dest, &shipped)?;
+                    report.file(&entry.dest, Action::Added);
+                    return Ok(());
+                }
+                let mut notes = vec![Shown::fixed("user-owned: never mutated by update")];
+                let is_new_entry = !installed.files.contains_key(&entry.dest);
+                let baseline_missing = Baseline::read_bytes(root, &entry.dest)?.is_none();
+                if is_new_entry || baseline_missing {
+                    Baseline::write_bytes(root, &entry.dest, &shipped)?;
+                    record(installed, entry, hash::sha256_hex(&shipped));
+                    notes.push(Shown::fixed(if is_new_entry {
+                        "existing file adopted into the installed manifest"
+                    } else {
+                        "missing shipped baseline restored without changing the live file"
+                    }));
+                }
+                report.file_with_notes(&entry.dest, Action::Skipped, notes);
+                return Ok(());
+            }
+            Ownership::ManagedRegion => {
+                return Err(ScaffoldError::ManifestInvalid(Shown::fixed(
+                    "binary entry cannot use managed-region ownership",
+                )));
+            }
+        }
+    }
+    let RenderedAsset::Text(rendered) = asset else {
+        unreachable!("binary arm returned above");
+    };
+    // The embedded asset, before templating: what the `--diff` export may
+    // show of this file (TSK-1029).
+    let asset = super::assets::read_shipped(source, &entry.asset_path())?;
+    let raw = asset.as_ref().map(super::assets::AssetText::shipped);
+
     match entry.ownership {
         Ownership::Managed => {
-            let current = if exists {
-                Some(
-                    std::fs::read_to_string(&dest_path)
-                        .map_err(|e| ScaffoldError::io(&dest_path, e))?,
-                )
+            let current_bytes = if exists {
+                Some(std::fs::read(&dest_path).map_err(|e| ScaffoldError::io(&dest_path, e))?)
             } else {
                 None
             };
+            if !entry.uses_three_way_merge() {
+                return update_managed_no_merge(
+                    root,
+                    entry,
+                    current_bytes.as_deref(),
+                    rendered.as_bytes(),
+                    raw,
+                    false,
+                    opts,
+                    installed,
+                    report,
+                    diffs,
+                );
+            }
+            let base_bytes = Baseline::read_bytes(root, &entry.dest)?;
+            if current_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+                || base_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+            {
+                return update_managed_no_merge(
+                    root,
+                    entry,
+                    current_bytes.as_deref(),
+                    rendered.as_bytes(),
+                    raw,
+                    true,
+                    opts,
+                    installed,
+                    report,
+                    diffs,
+                );
+            }
+            let current = current_bytes.map(|b| String::from_utf8(b).expect("verified UTF-8"));
             let old = current.as_deref().unwrap_or_default();
             let recorded = installed.files.get(&entry.dest).map(|f| f.sha256.clone());
-            let base = Baseline::read(root, &entry.dest)?;
+            let base = base_bytes.map(|b| String::from_utf8(b).expect("verified UTF-8"));
             match managed_step(
                 current.as_deref(),
                 &rendered,
@@ -1723,10 +2044,11 @@ fn prune_orphans(
     root: &Path,
     manifest: &ScaffoldManifest,
     ignore: &ScaffoldConfig,
+    ui: &UiConfig,
     installed: &mut InstalledManifest,
     report: &mut Report,
 ) -> Result<(), ScaffoldError> {
-    for dest in orphans(manifest, ignore, installed) {
+    for dest in orphans(manifest, ignore, ui, installed) {
         let step = orphan_step(root, &dest, &installed.files[&dest])?;
         let (action, note) = match step {
             OrphanStep::UnsafePath => {
@@ -1765,14 +2087,20 @@ const KEPT_MODIFIED_ORPHAN: &str =
     "no longer shipped; your modified copy kept and no longer managed";
 const KEPT_UNOWNED_ORPHAN: &str = "no longer shipped; file kept (not codeflow-owned to remove)";
 
-/// The recorded files no entry of the new manifest names.
+/// The recorded files no entry of the new manifest (for the repository's
+/// selected `[ui] parts`) names.
 fn orphans(
     manifest: &ScaffoldManifest,
     ignore: &ScaffoldConfig,
+    ui: &UiConfig,
     installed: &InstalledManifest,
 ) -> Vec<String> {
-    let shipped: std::collections::BTreeSet<&str> =
-        manifest.entries.iter().map(|e| e.dest.as_str()).collect();
+    let shipped: std::collections::BTreeSet<&str> = manifest
+        .entries
+        .iter()
+        .filter(|e| e.applies_for_ui(ui))
+        .map(|e| e.dest.as_str())
+        .collect();
     installed
         .files
         .keys()
@@ -1820,8 +2148,8 @@ fn orphan_step(root: &Path, dest: &str, file: &InstalledFile) -> Result<OrphanSt
         return Ok(OrphanStep::KeepUnowned);
     }
     let dest_path = root.join(dest);
-    let unmodified = match std::fs::read_to_string(&dest_path) {
-        Ok(current) => hash::sha256_hex(current.as_bytes()) == file.sha256,
+    let unmodified = match std::fs::read(&dest_path) {
+        Ok(current) => hash::sha256_hex(&current) == file.sha256,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
         Err(e) => return Err(ScaffoldError::io(&dest_path, e)),
     };

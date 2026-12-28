@@ -508,6 +508,78 @@ impl FeedbackConfig {
     }
 }
 
+/// The `[ui]` section of `project.toml`: which parts of the shared design
+/// module `cf-ui` this repository installs (`["skill", "terminal", "web"]`).
+///
+/// User-owned like `[scaffold]` and `[reading]`: [`ProjectState::store`]
+/// round-trips it verbatim as a foreign key. When the section or its `parts`
+/// key is absent, the repository gets nothing of `cf-ui` (`parts = []`) until
+/// it explicitly names the parts it wants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UiConfig {
+    pub parts: std::collections::BTreeSet<super::manifest::UiPart>,
+}
+
+impl UiConfig {
+    /// Reads `[ui]` from `project.toml`. A missing file, section, or `parts`
+    /// key yields the default (empty: no `cf-ui` parts).
+    ///
+    /// # Errors
+    ///
+    /// IO failures other than not-found, invalid TOML, a non-table `[ui]`,
+    /// a non-array `ui.parts`, or an unknown part name (refused with the
+    /// allowed names `skill, terminal, web`).
+    pub fn load(root: &Path) -> Result<Self, ScaffoldError> {
+        let Some(text) = read_beneath_root(root, PROJECT_TOML)? else {
+            return Ok(Self::default());
+        };
+        let table: toml::Table = toml::from_str(&text).map_err(|e| {
+            ScaffoldError::invalid(
+                Shown::path(PROJECT_TOML),
+                Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
+            )
+        })?;
+        let invalid = |detail: Shown| ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail);
+        let Some(section) = table.get("ui") else {
+            return Ok(Self::default());
+        };
+        let section = section
+            .as_table()
+            .ok_or_else(|| invalid(Shown::fixed("ui: expected a table")))?;
+        let Some(raw_parts) = section.get("parts") else {
+            return Ok(Self::default());
+        };
+        let entries = raw_parts.as_array().ok_or_else(|| {
+            invalid(Shown::fixed(
+                "ui.parts: expected an array of strings; allowed parts are skill, terminal, web",
+            ))
+        })?;
+        let mut parts = std::collections::BTreeSet::new();
+        for (index, value) in entries.iter().enumerate() {
+            let name = value.as_str().ok_or_else(|| {
+                invalid(shown!(
+                    "ui.parts[{}]: expected a string; allowed parts are skill, terminal, web",
+                    Shown::count(index)
+                ))
+            })?;
+            let part = name.parse::<super::manifest::UiPart>().map_err(|()| {
+                invalid(shown!(
+                    "ui.parts[{}]: unknown ui part; allowed parts are skill, terminal, web",
+                    Shown::count(index)
+                ))
+            })?;
+            parts.insert(part);
+        }
+        Ok(Self { parts })
+    }
+
+    /// Whether `part` is selected by this repository.
+    #[must_use]
+    pub fn includes(&self, part: super::manifest::UiPart) -> bool {
+        self.parts.contains(&part)
+    }
+}
+
 /// One record in `.codeflow/manifest.json`.
 ///
 /// `sha256` semantics by ownership class:
@@ -594,7 +666,6 @@ impl Baseline {
         format!("{BASELINE_DIR}/{dest}")
     }
 
-    ///
     /// # Errors
     ///
     /// Returns an error when the baseline cannot be read safely or decoded.
@@ -602,11 +673,29 @@ impl Baseline {
         read_beneath_root(root, &Self::rel(dest))
     }
 
+    /// Reads the baseline copy as raw bytes (for binary or text files).
+    ///
+    /// # Errors
+    ///
+    /// IO failures, or a symlinked baseline path (refused, not followed).
+    pub fn read_bytes(root: &Path, dest: &str) -> Result<Option<Vec<u8>>, ScaffoldError> {
+        read_bytes_beneath_root(root, &Self::rel(dest))
+    }
+
     /// # Errors
     ///
     /// IO failures, or a symlinked baseline path (refused, not followed).
     pub fn write(root: &Path, dest: &str, content: &str) -> Result<(), ScaffoldError> {
-        write_record(root, &Self::rel(dest), content.as_bytes())
+        Self::write_bytes(root, dest, content.as_bytes())
+    }
+
+    /// Writes raw bytes to the baseline copy (for binary or text files).
+    ///
+    /// # Errors
+    ///
+    /// IO failures, or a symlinked baseline path (refused, not followed).
+    pub fn write_bytes(root: &Path, dest: &str, content: &[u8]) -> Result<(), ScaffoldError> {
+        write_record(root, &Self::rel(dest), content)
     }
 
     /// Removes the baseline copy for `dest`. A missing baseline is not an error.

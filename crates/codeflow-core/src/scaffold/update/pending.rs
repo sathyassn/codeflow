@@ -5,7 +5,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::scaffold::state::{
-    guard_beneath_root, read_beneath_root, write_record, Baseline, InstalledManifest,
+    guard_beneath_root, read_beneath_root, read_bytes_beneath_root, write_record, Baseline,
+    InstalledManifest,
 };
 use crate::scaffold::{hash, ScaffoldError, Shown};
 use crate::shown;
@@ -14,7 +15,12 @@ use crate::shown;
 pub(super) struct PendingResolution {
     old_sha256: String,
     pub new_sha256: String,
-    pub shipped: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shipped: Option<String>,
+    /// True for checksum-only (`merge = false` or `binary = true`) entries:
+    /// no baseline copy is kept and no conflict markers are written.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_baseline: bool,
 }
 
 pub(super) const PENDING_DIR: &str = ".codeflow/.pending-update";
@@ -49,7 +55,7 @@ impl PendingResolution {
         {
             return Ok(None);
         }
-        if read_beneath_root(root, &format!("{dest}.new"))?.is_some() {
+        if read_bytes_beneath_root(root, &format!("{dest}.new"))?.is_some() {
             return Err(invalid(
                 dest,
                 &shown!(
@@ -72,15 +78,36 @@ impl PendingResolution {
                 ),
             )
         })?;
-        let baseline = Baseline::read(root, dest)?;
         let recorded = installed.files.get(dest).map(|file| file.sha256.as_str());
-        let base_hash = baseline
-            .as_ref()
-            .map(|text| hash::sha256_hex(text.as_bytes()));
         let known = |value: Option<&str>| {
             value.is_some_and(|value| value == pending.old_sha256 || value == pending.new_sha256)
         };
-        if hash::sha256_hex(pending.shipped.as_bytes()) != pending.new_sha256
+        if pending.no_baseline {
+            if pending.shipped.is_some() || !known(recorded) {
+                return Err(invalid(
+                    dest,
+                    &Shown::fixed("manifest or pending record does not match the recorded shipped versions; restore the metadata from a known-good copy and retry"),
+                ));
+            }
+            if read_bytes_beneath_root(root, dest)?.is_none() {
+                return Err(invalid(
+                    dest,
+                    &Shown::fixed("resolved file is missing; restore it and retry"),
+                ));
+            }
+            return Ok(Some(pending));
+        }
+        let baseline = Baseline::read(root, dest)?;
+        let base_hash = baseline
+            .as_ref()
+            .map(|text| hash::sha256_hex(text.as_bytes()));
+        let Some(shipped) = pending.shipped.as_deref() else {
+            return Err(invalid(
+                dest,
+                &Shown::fixed("baseline, manifest or pending content does not match the recorded shipped versions; restore the metadata from a known-good copy and retry"),
+            ));
+        };
+        if hash::sha256_hex(shipped.as_bytes()) != pending.new_sha256
             || !known(recorded)
             || !known(base_hash.as_deref())
         {
@@ -89,7 +116,7 @@ impl PendingResolution {
                 &Shown::fixed("baseline, manifest or pending content does not match the recorded shipped versions; restore the metadata from a known-good copy and retry"),
             ));
         }
-        let current = read_beneath_root(root, dest)?;
+        let current = read_bytes_beneath_root(root, dest)?;
         let Some(current) = current else {
             return Err(invalid(
                 dest,
@@ -98,16 +125,18 @@ impl PendingResolution {
         };
         // diffy's proposal always uses seven-character markers. Check each
         // marker independently, including a leftover separator.
-        if current.split_terminator('\n').any(|line| {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-                .iter()
-                .any(|marker| line == *marker || line.starts_with(&format!("{marker} ")))
-        }) {
-            return Err(invalid(
-                dest,
-                &Shown::fixed("resolve the remaining conflict markers and retry"),
-            ));
+        if let Ok(current_text) = std::str::from_utf8(&current) {
+            if current_text.split_terminator('\n').any(|line| {
+                let line = line.strip_suffix('\r').unwrap_or(line);
+                ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
+                    .iter()
+                    .any(|marker| line == *marker || line.starts_with(&format!("{marker} ")))
+            }) {
+                return Err(invalid(
+                    dest,
+                    &Shown::fixed("resolve the remaining conflict markers and retry"),
+                ));
+            }
         }
         Ok(Some(pending))
     }
@@ -116,12 +145,38 @@ impl PendingResolution {
         write_record(root, &path(dest), &Self::bytes(base, shipped)?)
     }
 
-    /// The record [`Self::write`] stores.
+    pub fn write_no_baseline(
+        root: &Path,
+        dest: &str,
+        old_sha256: &str,
+        shipped: &[u8],
+    ) -> Result<(), ScaffoldError> {
+        write_record(
+            root,
+            &path(dest),
+            &Self::no_baseline_bytes(old_sha256, shipped)?,
+        )
+    }
+
+    /// The record [`Self::write`] stores for a 3-way-merged text file.
     pub fn bytes(base: &str, shipped: &str) -> Result<Vec<u8>, ScaffoldError> {
         let pending = Self {
             old_sha256: hash::sha256_hex(base.as_bytes()),
             new_sha256: hash::sha256_hex(shipped.as_bytes()),
-            shipped: shipped.to_string(),
+            shipped: Some(shipped.to_string()),
+            no_baseline: false,
+        };
+        Ok(serde_json::to_vec_pretty(&pending)?)
+    }
+
+    /// The checksum-only record [`Self::write_no_baseline`] stores for a
+    /// `merge = false` or `binary = true` file (no second copy of file bytes).
+    pub fn no_baseline_bytes(old_sha256: &str, shipped: &[u8]) -> Result<Vec<u8>, ScaffoldError> {
+        let pending = Self {
+            old_sha256: old_sha256.to_string(),
+            new_sha256: hash::sha256_hex(shipped),
+            shipped: None,
+            no_baseline: true,
         };
         Ok(serde_json::to_vec_pretty(&pending)?)
     }

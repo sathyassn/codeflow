@@ -90,10 +90,64 @@ pub enum RegionFormat {
     Json,
 }
 
+/// Optional part of the shared design module `cf-ui`, selected via `[ui] parts`
+/// in `.codeflow/project.toml`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiPart {
+    Skill,
+    Terminal,
+    Web,
+}
+
+impl UiPart {
+    /// Allowed part names in canonical display order.
+    pub const ALLOWED: [&'static str; 3] = ["skill", "terminal", "web"];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Skill => "skill",
+            Self::Terminal => "terminal",
+            Self::Web => "web",
+        }
+    }
+}
+
+impl std::str::FromStr for UiPart {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "skill" => Ok(Self::Skill),
+            "terminal" => Ok(Self::Terminal),
+            "web" => Ok(Self::Web),
+            _ => Err(()),
+        }
+    }
+}
+
+impl std::fmt::Display for UiPart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde `skip_serializing_if` passes `&T`
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
 /// One asset → consumer-file mapping.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)] // TOML manifest schema flags
 pub struct ManifestEntry {
-    /// Asset path relative to `assets/base/`.
+    /// Asset path relative to `assets/base/`, or `ui/...` relative to the
+    /// repository's `ui/` module root.
     pub src: String,
     /// Destination path relative to the consumer project root.
     pub dest: String,
@@ -115,13 +169,56 @@ pub struct ManifestEntry {
     /// Region marker format; required when `ownership = "managed-region"`.
     #[serde(default)]
     pub region: Option<RegionFormat>,
+    /// When non-empty, the entry applies only if `.codeflow/project.toml`'s
+    /// `[ui] parts` selects at least one of these parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ui_parts: Vec<UiPart>,
+    /// Whether a whole-file `managed` entry keeps a `.codeflow/.baseline/`
+    /// copy and performs 3-way line merge on local edits (default `true`).
+    /// Setting `merge = false` tracks the file by SHA-256 checksum only,
+    /// keeps no baseline copy, and writes `<dest>.new` on conflict.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub merge: bool,
+    /// Marks a binary asset (for example a `.woff2` font): never templated,
+    /// never `managed-region`, and implies `merge = false`.
+    #[serde(default)]
+    pub binary: bool,
 }
 
 impl ManifestEntry {
+    /// Whether this entry keeps a `.codeflow/.baseline/` copy and runs 3-way
+    /// line merge. `false` when `merge = false` or `binary = true`.
+    #[must_use]
+    pub const fn uses_three_way_merge(&self) -> bool {
+        self.merge && !self.binary
+    }
+    /// Path passed to [`AssetSource::read`]: `ui/...` reads from the `ui/`
+    /// module root; all other entries read from `assets/base/`.
+    #[must_use]
+    pub fn asset_path(&self) -> String {
+        if self.src.starts_with("ui/") {
+            self.src.clone()
+        } else {
+            format!("base/{}", self.src)
+        }
+    }
+
     /// Whether this entry is installed at `tier` under `preset`.
     #[must_use]
     pub fn applies(&self, tier: Tier, preset: &str) -> bool {
         self.tiers.contains(&tier) && self.preset.as_deref().is_none_or(|p| p == preset)
+    }
+
+    /// Whether this entry applies under the repository's `[ui]` selection.
+    #[must_use]
+    pub fn applies_for_ui(&self, ui: &super::state::UiConfig) -> bool {
+        self.ui_parts.is_empty() || self.ui_parts.iter().any(|part| ui.includes(*part))
+    }
+
+    /// Whether this entry is installed at `tier`, under `preset`, and under `ui`.
+    #[must_use]
+    pub fn applies_to(&self, tier: Tier, preset: &str, ui: &super::state::UiConfig) -> bool {
+        self.applies(tier, preset) && self.applies_for_ui(ui)
     }
 }
 
@@ -163,7 +260,7 @@ impl ScaffoldManifest {
                 && entry.ownership == Ownership::Managed
                 && !entry.template
                 && source
-                    .read(&format!("base/{}", entry.src))
+                    .read(&entry.asset_path())
                     .is_ok_and(|asset| asset.is_some_and(|asset| asset == bytes))
         })
     }
@@ -173,6 +270,18 @@ impl ScaffoldManifest {
             if entry.ownership == Ownership::ManagedRegion && entry.region.is_none() {
                 return Err(ScaffoldError::ManifestInvalid(shown!(
                     "managed-region entry {} must declare a region format",
+                    Shown::path(&entry.dest)
+                )));
+            }
+            if entry.binary && (entry.template || entry.ownership == Ownership::ManagedRegion) {
+                return Err(ScaffoldError::ManifestInvalid(shown!(
+                    "binary entry {} cannot use templating or managed-region ownership",
+                    Shown::path(&entry.dest)
+                )));
+            }
+            if !entry.merge && entry.ownership != Ownership::Managed {
+                return Err(ScaffoldError::ManifestInvalid(shown!(
+                    "merge = false on {} is valid only for managed entries",
                     Shown::path(&entry.dest)
                 )));
             }
@@ -196,9 +305,47 @@ impl ScaffoldManifest {
                     Shown::path(&entry.dest)
                 )));
             }
+            if let Some(licence_src) = required_ui_licence(&entry.src) {
+                let covered = self.entries.iter().any(|candidate| {
+                    candidate.src == licence_src
+                        && entry.tiers.iter().all(|t| candidate.tiers.contains(t))
+                        && (candidate.ui_parts.is_empty()
+                            || entry
+                                .ui_parts
+                                .iter()
+                                .all(|p| candidate.ui_parts.contains(p)))
+                });
+                if !covered {
+                    return Err(ScaffoldError::ManifestInvalid(shown!(
+                        "entry {} requires its licence file {} for the same tiers and ui parts",
+                        Shown::path(&entry.dest),
+                        Shown::fixed(licence_src)
+                    )));
+                }
+            }
         }
         Ok(())
     }
+}
+
+/// The licence asset that must always travel with a `cf-ui` font or icon asset.
+fn required_ui_licence(src: &str) -> Option<&'static str> {
+    if let Some(font) = src.strip_prefix("ui/look/fonts/") {
+        if font.starts_with("geist-mono-") {
+            return Some("ui/look/licences/geist-mono.txt");
+        }
+        if font.starts_with("geist-") {
+            return Some("ui/look/licences/geist.txt");
+        }
+        if font.starts_with("source-serif-4-") {
+            return Some("ui/look/licences/source-serif-4.txt");
+        }
+    }
+    if src.starts_with("ui/look/icon/") || src == "ui/look/icons.css" || src == "ui/look/icons.json"
+    {
+        return Some("ui/look/licences/lucide-icons.txt");
+    }
+    None
 }
 
 #[cfg(test)]

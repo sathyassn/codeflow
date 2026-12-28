@@ -11,15 +11,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{
-    hash, managed_step, merge_json_region, orphan_step, orphans, outcome_marker, pending,
-    pr_template, record, render_entry, skip_note, synced_json, update_context,
-    work_records_baseline, ManagedStep, OrphanStep, PendingResolution, KEPT_MODIFIED_ORPHAN,
-    KEPT_UNOWNED_ORPHAN,
+    hash, is_plain_text, managed_no_merge_step, managed_step, merge_json_region, orphan_step,
+    orphans, outcome_marker, pending, pr_template, record, render_entry_asset, skip_note,
+    synced_json, update_context, work_records_baseline, ManagedNoMergeStep, ManagedStep,
+    OrphanStep, PendingResolution, RenderedAsset, KEPT_MODIFIED_ORPHAN, KEPT_UNOWNED_ORPHAN,
 };
 use crate::scaffold::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest};
 use crate::scaffold::state::{
-    guard_beneath_root, read_beneath_root, Baseline, InstalledManifest, ProjectState,
-    ScaffoldConfig, BASELINE_DIR, INSTALLED_MANIFEST, PROJECT_TOML,
+    guard_beneath_root, read_beneath_root, read_bytes_beneath_root, Baseline, InstalledManifest,
+    ProjectState, ScaffoldConfig, UiConfig, BASELINE_DIR, INSTALLED_MANIFEST, PROJECT_TOML,
 };
 use crate::scaffold::template::TemplateContext;
 use crate::scaffold::version::{check_write_version, is_older, is_parseable};
@@ -235,6 +235,7 @@ pub fn plan(
     check_write_version(&state.scaffold_version, binary_version, "update --plan")?;
     let from = Shown::version(&state.scaffold_version);
     let ignore = ScaffoldConfig::load(root)?;
+    let ui = UiConfig::load(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let mut planner = Planner {
         root,
@@ -246,12 +247,14 @@ pub fn plan(
         ignored: BTreeSet::new(),
     };
     for (dest, pending) in
-        super::resolved_conflicts(root, &manifest, &state, &ignore, &planner.installed)?
+        super::resolved_conflicts(root, &manifest, &state, &ignore, &ui, &planner.installed)?
     {
         if let Some(file) = planner.installed.files.get_mut(&dest) {
-            file.sha256 = hash::sha256_hex(pending.shipped.as_bytes());
+            file.sha256.clone_from(&pending.new_sha256);
         }
-        planner.write(&Baseline::rel(&dest), pending.shipped);
+        if let Some(shipped) = pending.shipped {
+            planner.write(&Baseline::rel(&dest), shipped);
+        }
         planner.remove(&pending::path(&dest));
     }
 
@@ -261,7 +264,7 @@ pub fn plan(
         .transpose()?
         .flatten();
     for entry in &manifest.entries {
-        if !entry.applies(state.tier, &state.permission_preset) {
+        if !entry.applies_to(state.tier, &state.permission_preset, &ui) {
             continue;
         }
         let Some(note) = skip_note(root, entry, &ignore, kept_template.as_ref())? else {
@@ -280,7 +283,7 @@ pub fn plan(
             }
         }
     }
-    planner.orphans(&manifest, &ignore)?;
+    planner.orphans(&manifest, &ignore, &ui)?;
     if let Some(kept) = &kept_template {
         if let Some(policy) = planner.read(POLICY)? {
             if let (_, Some(edited)) = pr_template::diagnosed(&policy, kept, false)? {
@@ -351,17 +354,34 @@ impl Planner<'_> {
         }
     }
 
+    /// The raw bytes at `path` as the steps so far leave it.
+    fn read_bytes(&self, path: &str) -> Result<Option<Vec<u8>>, ScaffoldError> {
+        match self.content.get(path) {
+            Some(None) => Ok(None),
+            Some(Some(bytes)) => Ok(Some(bytes.clone())),
+            None => read_bytes_beneath_root(self.root, path),
+        }
+    }
+
     /// The shipped text becomes the entry's baseline and record.
     fn adopt(&mut self, entry: &ManifestEntry, shipped: &str) {
-        record(
-            &mut self.installed,
-            entry,
-            hash::sha256_hex(shipped.as_bytes()),
-        );
-        self.write(&Baseline::rel(&entry.dest), shipped);
+        self.adopt_bytes(entry, shipped.as_bytes());
+    }
+
+    /// The shipped bytes become the entry's baseline and record.
+    fn adopt_bytes(&mut self, entry: &ManifestEntry, shipped: &[u8]) {
+        record(&mut self.installed, entry, hash::sha256_hex(shipped));
+        self.write(&Baseline::rel(&entry.dest), shipped.to_vec());
+    }
+
+    /// The shipped bytes become the entry's record only (no baseline copy).
+    fn adopt_no_baseline(&mut self, entry: &ManifestEntry, shipped: &[u8]) {
+        record(&mut self.installed, entry, hash::sha256_hex(shipped));
+        self.remove(&Baseline::rel(&entry.dest));
     }
 
     /// One shipped file, by the arms of `update_entry`.
+    #[allow(clippy::too_many_lines)]
     fn entry(
         &mut self,
         source: &dyn AssetSource,
@@ -373,14 +393,63 @@ impl Planner<'_> {
             self.keep(dest, Shown::from(&error));
             return Ok(());
         }
-        let Some(rendered) = render_entry(source, entry, ctx, &mut Report::default())? else {
+        let Some(asset) = render_entry_asset(source, entry, ctx, &mut Report::default())? else {
             return Ok(());
         };
         self.seen.insert(dest.to_string());
-        let current = self.read(dest)?;
+        if let RenderedAsset::Binary(shipped) = asset {
+            match entry.ownership {
+                Ownership::Managed => {
+                    let current = self.read_bytes(dest)?;
+                    self.managed_no_merge(entry, current.as_deref(), &shipped)?;
+                }
+                Ownership::UserOwned => {
+                    let current = self.read_bytes(dest)?;
+                    let baseline = self.read_bytes(&Baseline::rel(dest))?;
+                    match current {
+                        None => {
+                            self.adopt_bytes(entry, &shipped);
+                            self.write(dest, shipped);
+                        }
+                        Some(_) => {
+                            if baseline.is_none() || !self.installed.files.contains_key(dest) {
+                                self.adopt_bytes(entry, &shipped);
+                            }
+                        }
+                    }
+                }
+                Ownership::ManagedRegion => {
+                    return Err(ScaffoldError::ManifestInvalid(Shown::fixed(
+                        "binary entry cannot use managed-region ownership",
+                    )));
+                }
+            }
+            return Ok(());
+        }
+        let RenderedAsset::Text(rendered) = asset else {
+            unreachable!("binary arm returned above");
+        };
         match entry.ownership {
-            Ownership::Managed => self.managed(entry, current.as_deref(), &rendered)?,
+            Ownership::Managed => {
+                let current_bytes = self.read_bytes(dest)?;
+                if !entry.uses_three_way_merge() {
+                    self.managed_no_merge(entry, current_bytes.as_deref(), rendered.as_bytes())?;
+                    return Ok(());
+                }
+                let base_bytes = self.read_bytes(&Baseline::rel(dest))?;
+                if current_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+                    || base_bytes.as_deref().is_some_and(|b| !is_plain_text(b))
+                {
+                    self.managed_no_merge(entry, current_bytes.as_deref(), rendered.as_bytes())?;
+                } else {
+                    let current =
+                        current_bytes.map(|b| String::from_utf8(b).expect("verified UTF-8"));
+                    let base = base_bytes.map(|b| String::from_utf8(b).expect("verified UTF-8"));
+                    self.managed(entry, current.as_deref(), &rendered, base.as_deref())?;
+                }
+            }
             Ownership::ManagedRegion => {
+                let current = self.read(dest)?;
                 let format = entry.region.unwrap_or(RegionFormat::Markdown);
                 if format == RegionFormat::Json {
                     let previous = self.read(&Baseline::rel(dest))?;
@@ -413,6 +482,7 @@ impl Planner<'_> {
                 }
             }
             Ownership::UserOwned => {
+                let current = self.read(dest)?;
                 let is_json = Path::new(dest)
                     .extension()
                     .is_some_and(|extension| extension.eq_ignore_ascii_case("json"));
@@ -447,6 +517,7 @@ impl Planner<'_> {
         entry: &ManifestEntry,
         current: Option<&str>,
         rendered: &str,
+        base: Option<&str>,
     ) -> Result<(), ScaffoldError> {
         let dest = entry.dest.as_str();
         let recorded = self
@@ -454,14 +525,7 @@ impl Planner<'_> {
             .files
             .get(dest)
             .map(|file| file.sha256.clone());
-        let base = self.read(&Baseline::rel(dest))?;
-        let step = managed_step(
-            current,
-            rendered,
-            recorded.as_deref(),
-            base.as_deref(),
-            false,
-        );
+        let step = managed_step(current, rendered, recorded.as_deref(), base, false);
         match step {
             ManagedStep::Add | ManagedStep::Replace | ManagedStep::Force => {
                 self.write(dest, rendered);
@@ -482,7 +546,7 @@ impl Planner<'_> {
             ManagedStep::NoBaseline => self.propose(dest, rendered),
             ManagedStep::Conflict(merge) => {
                 self.propose(dest, &merge);
-                let base = base.as_deref().unwrap_or_default();
+                let base = base.unwrap_or_default();
                 self.write(
                     &pending::path(dest),
                     PendingResolution::bytes(base, rendered)?,
@@ -492,23 +556,65 @@ impl Planner<'_> {
         Ok(())
     }
 
+    fn managed_no_merge(
+        &mut self,
+        entry: &ManifestEntry,
+        current: Option<&[u8]>,
+        shipped: &[u8],
+    ) -> Result<(), ScaffoldError> {
+        let dest = entry.dest.as_str();
+        let recorded = self
+            .installed
+            .files
+            .get(dest)
+            .map(|file| file.sha256.clone());
+        match managed_no_merge_step(current, shipped, recorded.as_deref(), false) {
+            ManagedNoMergeStep::Add | ManagedNoMergeStep::Replace | ManagedNoMergeStep::Force => {
+                self.write(dest, shipped.to_vec());
+                self.adopt_no_baseline(entry, shipped);
+            }
+            ManagedNoMergeStep::Adopt => self.adopt_no_baseline(entry, shipped),
+            ManagedNoMergeStep::Kept => {
+                self.keep(
+                    dest,
+                    Shown::fixed("your change stands; no new shipped version"),
+                );
+            }
+            ManagedNoMergeStep::NoRecord => self.propose_bytes(dest, shipped),
+            ManagedNoMergeStep::Conflict => {
+                self.propose_bytes(dest, shipped);
+                let old_sha256 = recorded.as_deref().unwrap_or_default();
+                self.write(
+                    &pending::path(dest),
+                    PendingResolution::no_baseline_bytes(old_sha256, shipped)?,
+                );
+            }
+        }
+        Ok(())
+    }
+
     fn propose(&mut self, dest: &str, proposal: &str) {
+        self.propose_bytes(dest, proposal.as_bytes());
+    }
+
+    fn propose_bytes(&mut self, dest: &str, proposal: &[u8]) {
         self.keep(
             dest,
             Shown::fixed(
                 "your change conflicts with the new version; the .new file beside it holds the proposal",
             ),
         );
-        self.write(&format!("{dest}.new"), proposal);
+        self.write(&format!("{dest}.new"), proposal.to_vec());
     }
 
-    /// The recorded files the new version no longer ships.
+    /// The recorded files the new version (or current `[ui] parts`) no longer ships.
     fn orphans(
         &mut self,
         manifest: &ScaffoldManifest,
         ignore: &ScaffoldConfig,
+        ui: &UiConfig,
     ) -> Result<(), ScaffoldError> {
-        for dest in orphans(manifest, ignore, &self.installed) {
+        for dest in orphans(manifest, ignore, ui, &self.installed) {
             match orphan_step(self.root, &dest, &self.installed.files[&dest])? {
                 OrphanStep::UnsafePath => {
                     self.keep(
