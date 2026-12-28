@@ -39,7 +39,9 @@ const EXPORT_MODES = new Map([
   ["light", { mode: "light", resolved: "light" }],
   ["dark", { mode: "dark", resolved: "dark" }],
 ]);
-const server = createServer(async (request, response) => {
+// Answers still being made; the check waits for them before it reads the faults.
+const runningAnswers = new Set();
+const answerRequest = async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     // Each body is made before its headers are written, so a fault while
@@ -62,7 +64,10 @@ const server = createServer(async (request, response) => {
     if (url.pathname === "/export") {
       // The address only chooses one of the modes this check uses; the text
       // written into the page comes from that list. An unknown mode is a fault.
-      const mode = EXPORT_MODES.get(url.searchParams.get("mode") ?? "system");
+      // None means system; more than one is a fault, as an unknown one is.
+      const given = url.searchParams.getAll("mode");
+      if (given.length > 1) throw new Error("the export address names more than one mode");
+      const mode = EXPORT_MODES.get(given[0] ?? "system");
       if (!mode) throw new Error("the export address names a mode this check does not use");
       const html = exportFixture(mode);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -139,6 +144,11 @@ const server = createServer(async (request, response) => {
     response.writeHead(500, { "Content-Type": "text/plain" });
     response.end("The fixture server could not answer this request.");
   }
+};
+const server = createServer((request, response) => {
+  const answer = answerRequest(request, response);
+  runningAnswers.add(answer);
+  void answer.finally(() => runningAnswers.delete(answer));
 });
 
 await new Promise((resolve, reject) => {
@@ -225,8 +235,12 @@ await cleanUpAfter(checkOutcome, async () => {
   await closeOwned("chromium", browser);
   await rm(browserHome, { recursive: true, force: true });
   await new Promise((resolve) => server.close(resolve));
-  // Read only once the pages and the server are closed, so a fault while
-  // answering a late request still fails the check.
+  // close() can end while an answer is still being made, so the faults are
+  // read once every running answer has settled. This ends: an asset read is
+  // a finite file read, the reviews body loop ends or throws once its
+  // connection is gone, which the closed browser and server ensure, and
+  // every other answer has no wait at all.
+  await Promise.allSettled([...runningAnswers]);
   if (fixtureFaults.length) throw new Error(`The fixture server failed to answer: ${fixtureFaults.join("; ")}`);
 });
 process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
