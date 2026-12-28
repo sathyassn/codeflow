@@ -210,9 +210,29 @@ fn code_languages(
 /// in a string, a path with a slash or a leading dot, and any word the
 /// reader cannot place outside a string keep the check (false match of 28
 /// December 2026).
+///
+/// The exception is judged by position: a name is returned only when every
+/// place it stands in `code` (each word [`outward::literal_words`] gives)
+/// is such a field access. A real field access never takes the finding
+/// away from the same name quoted, in a comment or in an open call
+/// elsewhere in the program (repair round of 28 December 2026).
 fn field_accesses(code: &str, language: &str) -> std::collections::HashSet<String> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for word in outward::literal_words(code) {
+        *counts.entry(word).or_default() += 1;
+    }
+    field_access_counts(code, language)
+        .into_iter()
+        .filter(|(word, seen)| counts.get(word) == Some(seen))
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// How many times each dotted name stands as a field access in `code`
+/// ([`field_accesses`]).
+fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<String, usize> {
     let chars: Vec<char> = code.chars().collect();
-    let mut fields = std::collections::HashSet::new();
+    let mut fields: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut at = 0;
     // The character that ends the string being read, if any.
     let mut closing: Option<char> = None;
@@ -292,7 +312,7 @@ fn field_accesses(code: &str, language: &str) -> std::collections::HashSet<Strin
             && !beside_quote(chars.get(at))
             && !opening_call_argument(&chars[..start])
         {
-            fields.insert(word);
+            *fields.entry(word).or_default() += 1;
         }
     }
     fields
@@ -2530,12 +2550,14 @@ fn remote_endpoint(path: &str) -> bool {
     })
 }
 
-/// The folders `opa test` reads, by its own options (OPA 1.x `opa test
-/// --help`): the operands after `test`. The value of a valued option, such
-/// as the test-name pattern of `-r`/`--run` or the `--timeout` duration, is
-/// no path, and nor is the word `test` (false match of 28 December 2026).
-/// `None` for another subcommand or an option this list does not know, so
-/// the caller keeps reading every word as a possible root.
+/// The paths `opa test` reads, by its own options (OPA 1.x `opa test
+/// --help`): the operands after `test`, and the value of each option that
+/// reads a file (`-s`/`--schema`, `--capabilities`, `-d`/`--data`). The
+/// value of another valued option, such as the test-name pattern of
+/// `-r`/`--run` or the `--timeout` duration, is no path, and nor is the
+/// word `test` (false match of 28 December 2026; repair round of the same
+/// day). `None` for another subcommand or an option this list does not
+/// know, so the caller keeps reading every word as a possible root.
 fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
     const VALUED: &[&str] = &[
         "-r",
@@ -2550,10 +2572,8 @@ fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
         "-p",
         "--parallel",
         "--ignore",
-        "--capabilities",
-        "-s",
-        "--schema",
     ];
+    const FILE_VALUED: &[&str] = &["--capabilities", "-s", "--schema", "-d", "--data"];
     const FLAGS: &[&str] = &[
         "-v",
         "--verbose",
@@ -2583,8 +2603,12 @@ fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
             operands = true;
         } else if VALUED.contains(&word.as_str()) {
             words.next()?;
-        } else if let Some((option, _)) = word.split_once('=') {
-            if !VALUED.contains(&option) && !FLAGS.contains(&option) {
+        } else if FILE_VALUED.contains(&word.as_str()) {
+            roots.push(words.next()?.clone());
+        } else if let Some((option, value)) = word.split_once('=') {
+            if FILE_VALUED.contains(&option) {
+                roots.push(value.to_string());
+            } else if !VALUED.contains(&option) && !FLAGS.contains(&option) {
                 return None;
             }
         } else if !FLAGS.contains(&word.as_str()) {
