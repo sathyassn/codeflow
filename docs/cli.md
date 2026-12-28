@@ -891,8 +891,10 @@ cannot authenticate a reviewer, confirm Git history or grant approval.
   - `--json` is valid JSON for every value: a hidden character in a rule or a
     plane is written as a JSON `\u` escape.
   - Only the marker that recording began dates the start of the refusals
-    log. A log with refusals but no marker reports `partial`, with
-    `recording_since` `"not known"`, and its counts are a floor.
+    log for this report. A log with refusals but no marker reports
+    `partial`, with `recording_since` `"not known"`, and its counts are a
+    floor. `codeflow report ceremony` keeps dating the log from its
+    earliest valid event.
   - A refusal whose rules are missing or damaged counts as a stop under the
     rule `rule not named`.
   - Each ledger file is read only when it is a regular file of at most

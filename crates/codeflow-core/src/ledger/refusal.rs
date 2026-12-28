@@ -10,8 +10,9 @@
 //! Each plane also writes one `refusal_recording_started` event the first
 //! time it runs with this ledger type absent, so a reader can tell "no
 //! refusal since recording began" from "never recorded". The ceremony
-//! report and `codeflow report checks` read both. Only that marker dates
-//! the start of recording: a ledger without one has no known start.
+//! report and `codeflow report checks` read both. `report checks` takes
+//! only that marker as the start of recording: for it, a ledger without
+//! one has no known start.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -110,10 +111,16 @@ pub struct Recorded {
 /// What the refusals ledger holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Log {
-    /// When recording began: the earliest [`RECORDING_STARTED`] marker.
-    /// `None` when the ledger holds no valid marker, even when it holds
-    /// refusals: then the start of recording is not known.
+    /// The earliest valid event of any kind, as `report ceremony` has read
+    /// it since TSK-149: the marker, or the earliest event when a marker is
+    /// missing; `None` when nothing was ever recorded. It is no proof that
+    /// recording covered a window; see [`Self::recording_started`].
     pub since: Option<String>,
+    /// When recording began: the earliest [`RECORDING_STARTED`] marker
+    /// alone. `None` when the ledger holds no valid marker, even when it
+    /// holds refusals: then the start of recording is not known
+    /// (TSK-1845; `report checks` reads only this field for coverage).
+    pub recording_started: Option<String>,
     /// Every refusal at [`BLOCK`], oldest first. An event at any other
     /// level is not a refusal and is left out.
     pub refusals: Vec<Recorded>,
@@ -277,6 +284,20 @@ pub fn in_window(timestamp: &str, start: &str, end: Option<&str>) -> bool {
     timestamp >= start && end.is_none_or(|hi| timestamp <= hi)
 }
 
+/// Keep in `slot` the earlier of it and (`secs`, `timestamp`); equal
+/// seconds keep the smaller text.
+fn keep_earliest(slot: &mut Option<(u64, String)>, secs: u64, timestamp: &str) {
+    let earlier = match slot {
+        None => true,
+        Some((best_secs, best_ts)) => {
+            secs < *best_secs || (secs == *best_secs && timestamp < best_ts.as_str())
+        }
+    };
+    if earlier {
+        *slot = Some((secs, timestamp.to_string()));
+    }
+}
+
 /// Read the refusals ledger under `ledger_dir`.
 ///
 /// Reads both the base file (`refusals/refusals.jsonl`) and any session
@@ -320,6 +341,7 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
     fragments.sort();
 
     let mut earliest: Option<(u64, String)> = None;
+    let mut marker: Option<(u64, String)> = None;
     let mut keyed: Vec<(u64, Recorded)> = Vec::new();
     let mut broken_lines = 0usize;
 
@@ -341,16 +363,9 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
                 broken_lines += 1;
                 continue;
             };
+            keep_earliest(&mut earliest, secs, &raw.timestamp);
             if raw.event_type == RECORDING_STARTED {
-                let update_earliest = match &earliest {
-                    None => true,
-                    Some((best_secs, best_ts)) => {
-                        secs < *best_secs || (secs == *best_secs && raw.timestamp < *best_ts)
-                    }
-                };
-                if update_earliest {
-                    earliest = Some((secs, raw.timestamp.clone()));
-                }
+                keep_earliest(&mut marker, secs, &raw.timestamp);
             }
             if raw.event_type == REFUSAL && raw.level.as_deref() == Some(BLOCK) {
                 let (rules, rule_not_named) = named_rules(raw.rules);
@@ -375,6 +390,7 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
 
     Ok(Log {
         since: earliest.map(|(_, ts)| ts),
+        recording_started: marker.map(|(_, ts)| ts),
         refusals: keyed.into_iter().map(|(_, rec)| rec).collect(),
         broken_lines,
     })
@@ -425,6 +441,10 @@ mod tests {
         .unwrap();
         let log = read(&ledger).unwrap();
         assert_eq!(log.since.as_deref(), Some("2026-09-28T09:00:00Z"));
+        assert_eq!(
+            log.recording_started.as_deref(),
+            Some("2026-09-28T09:00:00Z")
+        );
         assert_eq!(
             log.refusals,
             [Recorded {
@@ -483,9 +503,7 @@ mod tests {
         append(&ledger, REFUSAL, "2026-09-28T10:00:00Z", data).unwrap();
         let log = read(&ledger).unwrap();
         assert!(log.refusals.is_empty(), "{log:?}");
-        // TSK-1845 fault 2: only the marker dates the log, so an event at
-        // warn no longer stands in for the start of recording.
-        assert_eq!(log.since, None, "{log:?}");
+        assert_eq!(log.since.as_deref(), Some("2026-09-28T10:00:00Z"));
     }
 
     fn write_lines(ledger: &Path, name: &str, bytes: &[u8]) {
@@ -494,8 +512,9 @@ mod tests {
         std::fs::write(dir.join(name), bytes).unwrap();
     }
 
-    /// TSK-1845 fault 2: no valid event other than the marker dates the
-    /// log; a refusal before the marker is still read.
+    /// TSK-1845 fault 2: no valid event other than the marker sets
+    /// `recording_started`; `since` keeps the earliest valid event, as the
+    /// ceremony report reads it; a refusal before the marker is still read.
     #[test]
     fn only_the_marker_dates_the_log() {
         let (_dir, ledger) = ledger();
@@ -508,7 +527,8 @@ mod tests {
 "#,
         );
         let log = read(&ledger).unwrap();
-        assert_eq!(log.since, None, "{log:?}");
+        assert_eq!(log.recording_started, None, "{log:?}");
+        assert_eq!(log.since.as_deref(), Some("2026-07-01T00:00:00Z"));
         assert_eq!(log.refusals.len(), 1, "{log:?}");
         write_lines(
             &ledger,
@@ -517,7 +537,8 @@ mod tests {
 "#,
         );
         let log = read(&ledger).unwrap();
-        assert_eq!(log.since.as_deref(), Some("2026-09-02T00:00:00Z"));
+        assert_eq!(log.recording_started.as_deref(), Some("2026-09-02T00:00:00Z"));
+        assert_eq!(log.since.as_deref(), Some("2026-07-01T00:00:00Z"));
         assert_eq!(log.refusals.len(), 1, "{log:?}");
     }
 

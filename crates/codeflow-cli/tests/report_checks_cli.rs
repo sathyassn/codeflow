@@ -759,8 +759,9 @@ fn a_pipe_in_the_refusals_folder_is_refused_without_waiting() {
 }
 
 /// TSK-1845 fault 2: without the marker that recording began, no other
-/// event stands in for it: the counts are a floor, the start is not known,
-/// and neither report claims the whole window.
+/// event stands in for it in `report checks`: the counts are a floor and
+/// the start is not known. `report ceremony` keeps its earlier reading and
+/// counts the same ledger as in 4.3.1.
 #[test]
 fn a_ledger_without_the_marker_never_claims_full_coverage() {
     let (repo, home) = init_repo();
@@ -789,9 +790,11 @@ fn a_ledger_without_the_marker_never_claims_full_coverage() {
 
     let ceremony = stdout_ok(&run_ceremony(repo.path(), home.path(), &window));
     assert!(
-        ceremony.contains("Refusals hit by this clone's hooks and guards: unknown ("),
+        ceremony
+            .contains("Refusals hit by this clone's hooks and guards: 2 (git-guard 1, pre-push 1)"),
         "{ceremony}"
     );
+    assert!(!ceremony.contains("recorded none"), "{ceremony}");
 }
 
 fn run_record(run_id: &str, started_at: Option<&str>, outcomes: &str) -> String {

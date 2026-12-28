@@ -100,7 +100,7 @@ impl ChecksWindow {
     /// The window's bounds at `now_secs`. A [`Self::Dates`] window made by
     /// [`Self::dates`] always reads; one built by hand with a day that does
     /// not read covers nothing, never all time.
-    fn resolve(&self, now_secs: u64) -> ResolvedWindow {
+    fn resolve(self, now_secs: u64) -> ResolvedWindow {
         match self {
             Self::LastDays(days) => {
                 let start_secs = now_secs.saturating_sub(days.saturating_mul(86_400));
@@ -464,10 +464,13 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         return unreadable_refusals();
     };
 
-    // Only the marker dates the start of recording. Without it, refusals
-    // that are present count as a floor: the start is not known, so the
-    // window is never claimed in full (TSK-1845).
-    if log.since.is_none() && log.refusals.is_empty() {
+    // Only the marker dates the start of recording (`recording_started`;
+    // `Log::since` is the earliest event of any kind and never a sign of
+    // coverage). Without a marker, refusals that are present count as a
+    // floor: the start is not known, so the window is never claimed in
+    // full (TSK-1845).
+    let marker = log.recording_started;
+    if marker.is_none() && log.refusals.is_empty() {
         let mut notes =
             vec!["no entries in the refusals log (this clone has recorded none)".to_string()];
         if log.broken_lines > 0 {
@@ -485,7 +488,7 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         };
     }
 
-    if let Some(since) = log.since.as_deref().filter(|since| {
+    if let Some(since) = marker.as_deref().filter(|since| {
         window
             .end_rfc3339
             .as_deref()
@@ -509,14 +512,13 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         };
     }
 
-    let partial = log
-        .since
+    let partial = marker
         .as_deref()
         .is_none_or(|since| timestamp_lt(&window.start_rfc3339, since));
     let (total_stops, by_where, by_plane, rules) = tally_refusals(&log.refusals, window);
 
     let mut notes = Vec::new();
-    match log.since.as_deref() {
+    match marker.as_deref() {
         None => notes.push(
             "the refusals log holds no marker of when recording began, so that start is not known; these counts are a floor"
                 .to_string(),
@@ -539,7 +541,7 @@ fn collect_refusals(repo_root: &Path, window: &ResolvedWindow) -> RefusalsSummar
         } else {
             RefusalStatus::Counted
         },
-        recording_since: log.since.map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
+        recording_since: marker.map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
         total_stops: KnownOrNot::Known(total_stops),
         by_where: KnownOrNot::Known(by_where),
         by_plane: KnownOrNot::Known(by_plane),
