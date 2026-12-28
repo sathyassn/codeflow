@@ -65,6 +65,18 @@ impl State {
     pub fn label(self) -> &'static str {
         crate::state_words::label(self.as_str())
     }
+
+    /// The cf-ui sign for this state.
+    #[must_use]
+    pub fn sign(self) -> crate::terminal::Sign {
+        crate::state_words::sign_and_label(self.as_str()).0
+    }
+
+    /// The cf-ui terminal token (sign beside word) for this state.
+    #[must_use]
+    pub fn token(self, style: crate::terminal::Style) -> crate::terminal::Token {
+        crate::terminal::state_token(self.as_str(), style)
+    }
 }
 
 /// One target tip a verdict was read from.
@@ -259,24 +271,41 @@ impl Backlog {
             .filter(move |entry| entry.state == state)
     }
 
-    /// Counts by derived state, in the order `work next` lists them.
+    /// Counts by derived state, in the order `work next` lists them,
+    /// formatted with cf-ui signs and words for `style`. Uses `, ` rather than
+    /// `·` so the `inactive` sign (`·`) never collides with a separator.
     #[must_use]
-    pub fn counts_line(&self) -> String {
-        [
+    pub fn counts_line_styled(&self, style: crate::terminal::Style) -> crate::terminal::Line {
+        let mut line = crate::terminal::Line::new();
+        let mut first = true;
+        for state in [
             State::Ready,
             State::Active,
             State::Landed,
             State::Waiting,
             State::Blocked,
             State::Invalid,
-        ]
-        .into_iter()
-        // `landed` is shown only when a task is in it, so a repository with
-        // no finished-but-open task reads as it always did.
-        .filter(|state| *state != State::Landed || self.in_state(*state).next().is_some())
-        .map(|state| format!("{} {}", state.label(), self.in_state(state).count()))
-        .collect::<Vec<_>>()
-        .join(" · ")
+        ] {
+            // `landed` is shown only when a task is in it, so a repository with
+            // no finished-but-open task reads as it always did.
+            if state == State::Landed && self.in_state(state).next().is_none() {
+                continue;
+            }
+            if !first {
+                line.text(", ");
+            }
+            first = false;
+            line.token(&state.token(style));
+            line.text(&format!(" {}", self.in_state(state).count()));
+        }
+        line
+    }
+
+    /// Counts by derived state in plain terminal form (zero escape bytes).
+    #[must_use]
+    pub fn counts_line(&self) -> String {
+        self.counts_line_styled(crate::terminal::Style::Plain)
+            .into_string()
     }
 
     /// One line naming the snapshot the verdicts were read from (R-41).
@@ -4708,7 +4737,7 @@ mod tests {
         assert_eq!(entry(&backlog, "TSK-002").state, State::Ready);
         assert_eq!(
             backlog.counts_line(),
-            "Ready 1 · In progress 0 · Merged, not closed 1 · Waiting 0 · Blocked 0 · Record error 0"
+            "[ ] To do 1, ~ In progress 0, + Merged 1, - Waiting for others 0, = On hold 0, x Failed 0"
         );
         let refused = claim(root, "TSK-001").unwrap_err();
         assert!(refused.contains("already landed"), "{refused}");
@@ -4875,7 +4904,7 @@ mod tests {
         assert!(line.contains("fetched never"), "{line}");
         assert_eq!(
             backlog.counts_line(),
-            "Ready 2 · In progress 2 · Waiting 1 · Blocked 1 · Record error 0"
+            "[ ] To do 2, ~ In progress 2, - Waiting for others 1, = On hold 1, x Failed 0"
         );
     }
 

@@ -934,7 +934,15 @@ fn list_cmd(paths: &Paths, root: &Path, list: &ListArgs) -> i32 {
         };
         let observed = due::observe_item(item, ledger, &liveness, &mut watcher);
         let due = due::due_reasons(item, now, &observed);
-        print_block!(full_record(item, &due, list.md, false));
+        if list.md {
+            print_block!(full_record(item, &due, true, false));
+        } else {
+            print_styled!(full_record_terminal(
+                item,
+                &due,
+                codeflow_core::terminal::stdout_style()
+            ));
+        }
         return 0;
     }
     let views: Vec<View<'_>> = ledger
@@ -952,7 +960,16 @@ fn list_cmd(paths: &Paths, root: &Path, list: &ListArgs) -> i32 {
         .instance
         .as_ref()
         .map_or("unknown", |instance| instance.instance_id.as_str());
-    print_block!(render_list(&views, instance, list.md, list.all));
+    if list.md {
+        print_block!(render_list(&views, instance, true, list.all));
+    } else {
+        print_styled!(render_list_terminal(
+            &views,
+            instance,
+            list.all,
+            codeflow_core::terminal::stdout_style()
+        ));
+    }
     0
 }
 
@@ -978,6 +995,197 @@ fn counts(views: &[View<'_>]) -> String {
 
 fn holder_label(item: &Item) -> String {
     format!("{} / {}", item.record.stream, item.record.holder)
+}
+
+fn follow_state_token(
+    item: &Item,
+    style: codeflow_core::terminal::Style,
+) -> codeflow_core::terminal::Token {
+    match &item.state {
+        ItemState::Open if item.record.awaiting_operator.is_some() => {
+            codeflow_core::terminal::Sign::NeedsYou.token(style)
+        }
+        ItemState::Open => codeflow_core::terminal::record_token("open", style),
+        ItemState::Closed(_) => codeflow_core::terminal::record_token("closed", style),
+        ItemState::Dropped { .. } => codeflow_core::terminal::record_token("dropped", style),
+    }
+}
+
+fn render_list_terminal(
+    views: &[View<'_>],
+    instance: &str,
+    all: bool,
+    style: codeflow_core::terminal::Style,
+) -> codeflow_core::terminal::StyledBlock {
+    let mut block = codeflow_core::terminal::StyledBlock::new();
+    let selected: Vec<&View<'_>> = views
+        .iter()
+        .filter(|view| {
+            all || (view.item.state == ItemState::Open
+                && (!view.due.is_empty() || view.item.record.awaiting_operator.is_some()))
+        })
+        .collect();
+    let mut groups: BTreeMap<String, Vec<&View<'_>>> = BTreeMap::new();
+    for view in selected
+        .iter()
+        .take(if all { usize::MAX } else { URGENT_SHOWN })
+    {
+        groups
+            .entry(holder_label(view.item))
+            .or_default()
+            .push(view);
+    }
+    let heading = if all {
+        "every item"
+    } else {
+        "urgent: due or awaiting the operator"
+    };
+    let _ = writeln!(block, "coordination ledger {instance}: {}", counts(views));
+    let _ = writeln!(block, "{heading}:");
+    for (group, items) in &groups {
+        let _ = writeln!(block, "  {}", text::terminal(group));
+        for view in items {
+            block.line(|line| {
+                line.text(&format!("    {:<8} ", view.item.id));
+                line.token_padded(&follow_state_token(view.item, style), 18);
+                line.text(&format!(
+                    " {}  (next check {})",
+                    text::terminal(&view.item.record.title),
+                    view.item.record.next_check
+                ));
+            });
+            let cell = due_cell(view);
+            if !cell.is_empty() {
+                let _ = writeln!(block, "      {}", text::terminal(&cell));
+            }
+        }
+    }
+    if groups.is_empty() {
+        let _ = writeln!(block, "  nothing");
+    }
+    if !all && selected.len() > URGENT_SHOWN {
+        let _ = writeln!(
+            block,
+            "showing {URGENT_SHOWN} of {} urgent items",
+            selected.len()
+        );
+    }
+    if !all {
+        let _ = writeln!(
+            block,
+            "`codeflow follow list --all` lists every item; `codeflow follow list FU-NNN` shows one in full"
+        );
+    }
+    block
+}
+
+#[allow(clippy::too_many_lines)]
+fn full_record_terminal(
+    item: &Item,
+    due: &[String],
+    style: codeflow_core::terminal::Style,
+) -> codeflow_core::terminal::StyledBlock {
+    let mut block = codeflow_core::terminal::StyledBlock::new();
+    let record = &item.record;
+    let t = text::terminal;
+    let field = |block: &mut codeflow_core::terminal::StyledBlock, name: &str, value: &str| {
+        let _ = writeln!(block, "  {name}: {value}");
+    };
+    let _ = writeln!(block, "{}: {}", item.id, t(&record.title));
+    block.line(|line| {
+        line.text("  state: ");
+        line.token(&follow_state_token(item, style));
+    });
+    field(&mut block, "stream", &t(&record.stream));
+    field(&mut block, "holder", &t(&record.holder));
+    field(&mut block, "description", &t(&record.description));
+    field(&mut block, "done when", &t(&record.done_when));
+    let source = match &record.source_reference {
+        Some(reference) => format!("{} ({})", record.source.as_str(), t(reference)),
+        None => record.source.as_str().to_string(),
+    };
+    field(&mut block, "source", &source);
+    if record.links.is_empty() {
+        field(
+            &mut block,
+            "links",
+            &format!(
+                "none: {}",
+                t(record.no_link_reason.as_deref().unwrap_or(""))
+            ),
+        );
+    } else {
+        let links: Vec<String> = record.links.iter().map(|link| t(&link.display())).collect();
+        field(&mut block, "links", &links.join(", "));
+    }
+    if !record.waits_on.is_empty() {
+        field(&mut block, "waits on", &record.waits_on.join(", "));
+    }
+    if let Some(condition) = &record.awaiting_operator {
+        field(&mut block, "awaiting the operator", &t(condition));
+    }
+    field(&mut block, "next check", &record.next_check);
+    field(
+        &mut block,
+        "added",
+        &format!("{} by {}", item.added_at, item.added_by.role),
+    );
+    if let Some((at, check)) = &item.last_check {
+        let source = check
+            .answer_source
+            .as_ref()
+            .map(|source| format!(" (answer from {})", t(source)))
+            .unwrap_or_default();
+        field(
+            &mut block,
+            "last check",
+            &format!("{at}: {}{source}", t(&check.observed)),
+        );
+    }
+    if !due.is_empty() {
+        field(&mut block, "due", &t(&due.join("; ")));
+    }
+    for proof in &item.proofs {
+        let kind = match proof.kind {
+            EvidenceKind::Asserted => "asserted",
+            EvidenceKind::MachineVerified => "machine-verified",
+        };
+        field(
+            &mut block,
+            "proof",
+            &format!(
+                "{kind}: {} ({}, observed {})",
+                t(&proof.reference),
+                t(&proof.source),
+                proof.observed_at
+            ),
+        );
+    }
+    for (at, role) in &item.purged {
+        field(&mut block, "purged", &format!("{at} by {role}"));
+    }
+    for reason in &item.reopened {
+        field(&mut block, "reopened", &t(reason));
+    }
+    if let ItemState::Dropped {
+        reason,
+        disposition,
+    } = &item.state
+    {
+        field(
+            &mut block,
+            "dropped",
+            &format!("{}; left: {}", t(reason), t(disposition)),
+        );
+    }
+    for rejected in &record.rejected_suggestions {
+        field(
+            &mut block,
+            "not a duplicate of",
+            &format!("{} ({})", t(&rejected.reference), t(&rejected.reason)),
+        );
+    }
+    block
 }
 
 fn render_list(views: &[View<'_>], instance: &str, md: bool, all: bool) -> TextBlock {

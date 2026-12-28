@@ -167,7 +167,7 @@ fn remote_protect_dry_run_prints_plan_from_policy() {
         ),
         "{text}"
     );
-    assert!(text.contains("status: dry-run"), "{text}");
+    assert!(text.contains("status: o Dry run"), "{text}");
 
     fs::write(
         repo.path().join(".codeflow/policy.json"),
@@ -441,7 +441,7 @@ fn remote_protect_degrades_legibly_on_free_plan_403() {
         text.contains("[ ] codeflow protect main: require a pull request before merging"),
         "{text}"
     );
-    assert!(text.contains("status: degraded"), "{text}");
+    assert!(text.contains("status: ! Degraded"), "{text}");
 }
 
 #[test]
@@ -502,9 +502,9 @@ printf '{}'
         .output()
         .unwrap();
     let text = stdout(&out);
-    assert!(text.contains("status: degraded"), "{text}");
+    assert!(text.contains("status: ! Degraded"), "{text}");
     assert!(text.contains("UTF-8"), "{text}");
-    assert!(!text.contains("status: applied"), "{text}");
+    assert!(!text.contains("status: done Applied"), "{text}");
     assert!(!repo.path().join("api-called").exists());
 }
 
@@ -585,7 +585,7 @@ fn r22_remote_protect_absent_tracking_state_keeps_dry_run() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(stdout(&out).contains("status: dry-run"));
+    assert!(stdout(&out).contains("status: o Dry run"));
 }
 
 #[cfg(unix)]

@@ -24,9 +24,12 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Generate the orient digest for the project at `root`.
+/// Generate the orient digest for the `session-orient` agent hook.
 ///
-/// Returns an empty string when orient is disabled in `project.toml`.
+/// Kept byte-for-byte unchanged for hook consumers; CLI `codeflow orient`
+/// calls [`generate_for_terminal`].
+///
+/// Returns an empty block when orient is disabled in `project.toml`.
 #[must_use]
 pub fn generate(root: &Path) -> crate::git::TextBlock {
     let authority = super::landed_policy::load(root);
@@ -136,6 +139,117 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         &mut out,
     );
     append_open_epics(root, &backlog, &mut out);
+    out
+}
+
+/// Generate the orient digest for human terminal output (`codeflow orient`),
+/// using cf-ui terminal signs, state words, and colours for `style`
+/// (TSK-1844).
+///
+/// Returns an empty block when orient is disabled in `project.toml`.
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn generate_for_terminal(
+    root: &Path,
+    style: crate::terminal::Style,
+) -> crate::terminal::StyledBlock {
+    let authority = super::landed_policy::load(root);
+    let project_toml = authority.as_ref().ok().and_then(|a| a.project.clone());
+    if !enabled(project_toml.as_ref()) {
+        return crate::terminal::StyledBlock::new();
+    }
+
+    let _records = crate::workgraph::work_start::records_once();
+    let remote = line_remote(root);
+    let backlog = match crate::workgraph::durable_work_tracking_enabled(root) {
+        Ok(true) => crate::workgraph::readiness::backlog_to_show(root).map(Some),
+        Ok(false) => Ok(None),
+        Err(error) => Err(error.to_string()),
+    };
+
+    let mut out = crate::terminal::StyledBlock::new();
+    let name = project_name(root);
+    let _ = writeln!(out, "# orient - {name}");
+
+    if let Some(one_liner) = product_one_liner(root, project_toml.as_ref()) {
+        let _ = writeln!(out, "product: {one_liner}");
+    }
+
+    if let Some(line) = branch_line(root) {
+        let _ = writeln!(out, "{line}");
+    }
+
+    if let Some(line) = work_line(root) {
+        let _ = writeln!(out, "{line}");
+    }
+
+    if let Some(line) = backlog
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .and_then(crate::workgraph::readiness::Backlog::skipped_line)
+    {
+        let _ = writeln!(out, "{line}");
+    }
+    if let Some(line) = tasks_line_styled(&backlog, style) {
+        out.push_line(&line);
+    }
+
+    if let Some(line) = capabilities_line_styled(root, style) {
+        out.push_line(&line);
+    }
+
+    let adrs = recent_adrs(root, 3);
+    if !adrs.is_empty() {
+        let _ = writeln!(out, "recent decisions:");
+        for adr in adrs {
+            let _ = writeln!(out, "  - {adr}");
+        }
+    }
+
+    out.push_line(&gates_line_styled(root, style));
+
+    match super::landed_policy::diagnostic(root) {
+        Ok(line) => {
+            let _ = writeln!(out, "{line}");
+        }
+        Err(error) => {
+            let _ = writeln!(out, "policy source: {error}");
+        }
+    }
+    let binary = std::process::Command::new("codeflow")
+        .args(["git-hook", "capabilities"])
+        .output();
+    if !binary
+        .is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).trim() == "hooks 3")
+    {
+        let _ = writeln!(
+            out,
+            "hook binary missing or older; {}; then codeflow update",
+            super::landed_policy::INSTALL
+        );
+    }
+    let pointers = pointer_paths(root);
+    if !pointers.is_empty() {
+        let _ = writeln!(out, "read: {}", pointers.join(" · "));
+    }
+
+    #[cfg(test)]
+    if let Some(step) = BEFORE_LINES.with(std::cell::RefCell::take) {
+        step();
+    }
+    let mut tail = crate::git::TextBlock::new();
+    append_line_drift(
+        root,
+        remote,
+        authority
+            .as_ref()
+            .ok()
+            .map(|a| a.policy.git.line_sync_interval),
+        &mut tail,
+    );
+    append_open_epics(root, &backlog, &mut tail);
+    out.push_block(&tail);
     out
 }
 
@@ -447,17 +561,31 @@ fn work_line(root: &Path) -> Option<String> {
     ))
 }
 
-/// Derived task states from the readiness core (SPC-013 R-44), with the
-/// first ready task. Only where durable work tracking is on.
+/// Derived task states for the `session-orient` hook (kept byte-for-byte
+/// unchanged for agent hook consumers).
 fn tasks_line(
     backlog: &Result<Option<crate::workgraph::readiness::Backlog>, String>,
 ) -> Option<String> {
+    use crate::workgraph::readiness::State;
     let backlog = backlog.as_ref().ok()?.as_ref()?;
     if backlog.entries.is_empty() {
         return None;
     }
+    let counts = [
+        (State::Ready, "Ready"),
+        (State::Active, "In progress"),
+        (State::Landed, "Merged, not closed"),
+        (State::Waiting, "Waiting"),
+        (State::Blocked, "Blocked"),
+        (State::Invalid, "Record error"),
+    ]
+    .into_iter()
+    .filter(|(state, _)| *state != State::Landed || backlog.in_state(*state).next().is_some())
+    .map(|(state, label)| format!("{label} {}", backlog.in_state(state).count()))
+    .collect::<Vec<_>>()
+    .join(" · ");
     let next = backlog
-        .in_state(crate::workgraph::readiness::State::Ready)
+        .in_state(State::Ready)
         .next()
         // A record title: a line break in it is indented (TSK-388).
         .map(|entry| {
@@ -468,10 +596,70 @@ fn tasks_line(
             )
         })
         .unwrap_or_default();
-    Some(format!(
-        "tasks: {}{next} (`codeflow work next`)",
-        backlog.counts_line()
-    ))
+    Some(format!("tasks: {counts}{next} (`codeflow work next`)"))
+}
+
+/// Derived task states with cf-ui signs, state words, and colours for
+/// `codeflow orient`.
+fn tasks_line_styled(
+    backlog: &Result<Option<crate::workgraph::readiness::Backlog>, String>,
+    style: crate::terminal::Style,
+) -> Option<crate::terminal::Line> {
+    let backlog = backlog.as_ref().ok()?.as_ref()?;
+    if backlog.entries.is_empty() {
+        return None;
+    }
+    let mut line = crate::terminal::Line::new();
+    line.text("tasks: ");
+    line.append(&backlog.counts_line_styled(style));
+    if let Some(entry) = backlog
+        .in_state(crate::workgraph::readiness::State::Ready)
+        .next()
+    {
+        line.text(&format!(
+            "; next: {} {}",
+            entry.task_id,
+            crate::git::display_message(&truncate(&entry.title, 60))
+        ));
+    }
+    line.text(" (`codeflow work next`)");
+    Some(line)
+}
+
+/// Count capability statuses with cf-ui signs, state words, and colours for
+/// `codeflow orient`. Uses `, ` rather than `·` so `inactive` (`·`) never
+/// collides with a separator.
+fn capabilities_line_styled(
+    root: &Path,
+    style: crate::terminal::Style,
+) -> Option<crate::terminal::Line> {
+    const STATUSES: [&str; 4] = ["shipped", "building", "planned", "deprecated"];
+    let text = std::fs::read_to_string(root.join("docs").join("capabilities.md")).ok()?;
+    let (entries, _issues) = crate::capability::parse_capabilities(&text);
+    let mut counts = [0usize; 4];
+    for entry in &entries {
+        if let Some(idx) = STATUSES.iter().position(|s| *s == entry.status) {
+            counts[idx] += 1;
+        }
+    }
+    if counts.iter().all(|c| *c == 0) {
+        return None;
+    }
+    let mut line = crate::terminal::Line::new();
+    line.text("capabilities: ");
+    let mut first = true;
+    for (status, count) in STATUSES.iter().zip(counts.iter()) {
+        if *count == 0 {
+            continue;
+        }
+        if !first {
+            line.text(", ");
+        }
+        first = false;
+        line.text(&format!("{count} "));
+        line.token(&crate::terminal::capability_token(status, style));
+    }
+    Some(line)
 }
 
 /// Count capability statuses from `docs/capabilities.md` yaml entries.
@@ -540,6 +728,71 @@ fn recent_adrs(root: &Path, n: usize) -> Vec<String> {
             title.unwrap_or_else(|| name.trim_end_matches(".md").to_string())
         })
         .collect()
+}
+
+/// One-line enforcement status for `codeflow orient`, using cf-ui terminal
+/// signs beside their words (`Approved` / `Failed`).
+fn gates_line_styled(root: &Path, style: crate::terminal::Style) -> crate::terminal::Line {
+    use crate::terminal::Sign;
+    let mut line = crate::terminal::Line::new();
+    let hooks_dir = match git_hooks_dir(root) {
+        Ok(path) => path,
+        Err(error) => {
+            line.text(&format!("gates: cannot read active hooks: {error}"));
+            return line;
+        }
+    };
+    let hook_wired = |name: &str| hooks_dir.as_ref().is_some_and(|d| d.join(name).exists());
+    let settings =
+        std::fs::read_to_string(root.join(".claude").join("settings.json")).unwrap_or_default();
+    let codex = root.join(".codex");
+
+    let on_tok = Sign::Approved.token(style);
+    let off_tok = Sign::Failed.token(style);
+    let push_group = |line: &mut crate::terminal::Line, title: &str, items: &[(&str, bool)]| {
+        line.text(title);
+        line.text("[");
+        for (idx, (name, on)) in items.iter().enumerate() {
+            if idx > 0 {
+                line.text(", ");
+            }
+            line.text(name);
+            line.text(" ");
+            line.token(if *on { &on_tok } else { &off_tok });
+        }
+        line.text("]");
+    };
+
+    line.text("gates: ");
+    push_group(
+        &mut line,
+        "git-hooks",
+        &[
+            ("pre-commit", hook_wired("pre-commit")),
+            ("commit-msg", hook_wired("commit-msg")),
+            ("pre-push", hook_wired("pre-push")),
+        ],
+    );
+    line.text(" ");
+    push_group(
+        &mut line,
+        "claude",
+        &[
+            ("git-guard", settings.contains("git-guard")),
+            ("orient", settings.contains("session-orient")),
+            ("summary", settings.contains("session-summary")),
+        ],
+    );
+    line.text(" ");
+    push_group(
+        &mut line,
+        "codex",
+        &[
+            ("hooks.json", codex.join("hooks.json").exists()),
+            ("config.toml", codex.join("config.toml").exists()),
+        ],
+    );
+    line
 }
 
 /// One-line enforcement status: which hooks are wired (charter §3.4).

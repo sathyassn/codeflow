@@ -1,64 +1,152 @@
-//! The words for the states of work: one key for programs, one label for
-//! people.
+//! The words and signs for the states of work: one key for programs, one
+//! cf-ui sign and label for people.
 //!
-//! The words live in `state_words.json` beside this file, and nowhere else.
-//! It is plain JSON so that a page or a board can read the same file. Text
-//! output prints the label; JSON output, record files and command arguments
-//! keep the key.
+//! All words and signs come from the embedded `cf-states/1` (`states.json`)
+//! and `cf-terminal/1` (`terminal.json`) contracts in [`crate::terminal`],
+//! pinned to `ui/look/` by `crates/codeflow-core/tests/terminal_contract.rs`.
+//! Text output prints the contract sign and word; JSON output, record files,
+//! and command arguments keep the key. Any unmapped key resolves to
+//! [`Sign::Unknown`] (`? Unknown`).
 
 use std::sync::OnceLock;
 
-use serde::Deserialize;
+use crate::terminal::{states_contract, Sign};
 
-const WORDS_JSON: &str = include_str!("state_words.json");
-
-/// One state: the key programs use and the label people read.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One state: the key programs use, its cf-ui sign, and the label people read.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateWord {
     pub key: String,
+    pub sign: Sign,
     pub label: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Words {
-    words: Vec<StateWord>,
+fn state_label(state_key: &str) -> &'static str {
+    states_contract()
+        .states
+        .get(state_key)
+        .map_or_else(|| Sign::Unknown.word(), |spec| spec.label.as_str())
 }
 
-/// Every state word, in the order of the file.
+fn state_entry(state_key: &str) -> (Sign, &'static str) {
+    match states_contract().states.get(state_key) {
+        Some(spec) => (Sign::by_key(&spec.mark), spec.label.as_str()),
+        None => (Sign::Unknown, Sign::Unknown.word()),
+    }
+}
+
+/// The cf-ui sign and contract label for a program state key.
 ///
-/// # Panics
+/// Accepts both `codeflow` readiness/session keys (`ready`, `active`,
+/// `waiting`, `blocked`, `landed`, `complete`, `cancelled`, `superseded`,
+/// `invalid`, `unclassified`, `review`, `passed`, `failed`,
+/// `session-working`, `session-reading`, `session-needs-you`) and canonical
+/// `cf-states/1` keys (`to-do`, `in-progress`, `on-hold`, `needs-review`,
+/// `ready-to-merge`, `merged`, `done`, `done-merge-not-recorded`, `unknown`,
+/// `received`, `reported`, `saved`, `applied`, `expired`, `deprecated`).
+/// Any unmapped key returns `(Sign::Unknown, "Unknown")`.
+#[must_use]
+pub fn sign_and_label(key: &str) -> (Sign, &'static str) {
+    match key {
+        "ready" => state_entry("to-do"),
+        "active" => state_entry("in-progress"),
+        "waiting" => (Sign::Waiting, Sign::Waiting.word()),
+        "blocked" => state_entry("on-hold"),
+        "landed" => state_entry("merged"),
+        "complete" => state_entry("done"),
+        "cancelled" => state_entry("cancelled"),
+        "superseded" => state_entry("deprecated"),
+        "invalid" | "failed" => (Sign::Failed, Sign::Failed.word()),
+        "unclassified" => state_entry("unknown"),
+        "review" => state_entry("needs-review"),
+        "passed" => (Sign::Approved, Sign::Approved.word()),
+        "session-working" | "session-reading" => (Sign::Running, Sign::Running.word()),
+        "session-needs-you" => (Sign::NeedsYou, Sign::NeedsYou.word()),
+        canonical if states_contract().states.contains_key(canonical) => state_entry(canonical),
+        _ => (Sign::Unknown, state_label("unknown")),
+    }
+}
+
+/// The cf-ui sign and contract label for a record frontmatter `status` field.
 ///
-/// When the embedded file is not valid, which the unit tests rule out.
+/// Maps task, epic, spec, feedback, and coordination statuses to their
+/// `cf-states/1` / `cf-terminal/1` sign and word. Any unknown status returns
+/// `(Sign::Unknown, "Unknown")`.
+#[must_use]
+pub fn record_sign_and_label(status: &str) -> (Sign, &'static str) {
+    match status {
+        "todo" | "to_do" | "to-do" | "placed" | "queued" | "triaged" => state_entry("to-do"),
+        "planning" | "draft" => (Sign::Planned, Sign::Planned.word()),
+        "in_progress" | "in-progress" | "active" | "open" | "dispatched" => {
+            state_entry("in-progress")
+        }
+        "blocked" | "on_hold" | "on-hold" => state_entry("on-hold"),
+        "needs_review" | "needs-review" | "review" => state_entry("needs-review"),
+        "ready_to_merge" | "ready-to-merge" => state_entry("ready-to-merge"),
+        "merged" | "landed" => state_entry("merged"),
+        "complete" | "done" | "closed" | "implemented" | "shipped" => state_entry("done"),
+        "approved" => (Sign::Approved, Sign::Approved.word()),
+        "cancelled" | "declined" | "dropped" => state_entry("cancelled"),
+        "archived" => (Sign::Inactive, Sign::Inactive.word()),
+        "superseded" | "deprecated" => state_entry("deprecated"),
+        "received" => state_entry("received"),
+        "reported" => state_entry("reported"),
+        "saved" => state_entry("saved"),
+        "applied" => state_entry("applied"),
+        "expired" => state_entry("expired"),
+        "not_proven" | "done-merge-not-recorded" => state_entry("done-merge-not-recorded"),
+        other => sign_and_label(other),
+    }
+}
+
+/// Every `codeflow` program state word, backed by `states.json` and
+/// `terminal.json`.
 #[must_use]
 pub fn all() -> &'static [StateWord] {
     static WORDS: OnceLock<Vec<StateWord>> = OnceLock::new();
     WORDS.get_or_init(|| {
-        serde_json::from_str::<Words>(WORDS_JSON)
-            .expect("state_words.json is embedded and tested")
-            .words
+        const KEYS: &[&str] = &[
+            "ready",
+            "active",
+            "waiting",
+            "blocked",
+            "landed",
+            "complete",
+            "cancelled",
+            "superseded",
+            "invalid",
+            "unclassified",
+            "review",
+            "passed",
+            "failed",
+            "session-working",
+            "session-reading",
+            "session-needs-you",
+        ];
+        KEYS.iter()
+            .map(|&key| {
+                let (sign, label) = sign_and_label(key);
+                StateWord {
+                    key: key.to_string(),
+                    sign,
+                    label: label.to_string(),
+                }
+            })
+            .collect()
     })
 }
 
-/// The label for `key`, or the key itself when the file has no such state.
+/// The contract label for `key`, or `"Unknown"` when the contract has no
+/// such state.
 #[must_use]
-pub fn label(key: &str) -> &str {
-    all()
-        .iter()
-        .find(|word| word.key == key)
-        .map_or(key, |word| word.label.as_str())
+pub fn label(key: &str) -> &'static str {
+    sign_and_label(key).1
 }
 
-/// The label for the `status` field of a record file. A record says
-/// `in_progress` for the state whose key is `active`. A status without a
-/// label, such as `todo`, is shown as the record writes it.
+/// The contract label for the `status` field of a record file, or `"Unknown"`
+/// for an unrecognized status.
 #[must_use]
-pub fn record_label(status: &str) -> &str {
-    match status {
-        "in_progress" => label("active"),
-        other => label(other),
-    }
+pub fn record_label(status: &str) -> &'static str {
+    record_sign_and_label(status).1
 }
 
 #[cfg(test)]
@@ -67,7 +155,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn the_file_holds_one_label_for_each_key() {
+    fn program_keys_resolve_to_cf_ui_contract_words() {
         let words: Vec<(&str, &str)> = all()
             .iter()
             .map(|word| (word.key.as_str(), word.label.as_str()))
@@ -75,38 +163,38 @@ mod tests {
         assert_eq!(
             words,
             [
-                ("ready", "Ready"),
+                ("ready", "To do"),
                 ("active", "In progress"),
-                ("waiting", "Waiting"),
-                ("blocked", "Blocked"),
-                ("landed", "Merged, not closed"),
+                ("waiting", "Waiting for others"),
+                ("blocked", "On hold"),
+                ("landed", "Merged"),
                 ("complete", "Done"),
                 ("cancelled", "Cancelled"),
-                ("superseded", "Replaced"),
-                ("invalid", "Record error"),
-                ("unclassified", "Not read"),
-                ("review", "In review"),
-                ("passed", "Passed"),
-                ("failed", "Check failed"),
-                ("session-working", "Working"),
-                ("session-reading", "Reading"),
-                ("session-needs-you", "Waits for you"),
+                ("superseded", "Deprecated"),
+                ("invalid", "Failed"),
+                ("unclassified", "Unknown"),
+                ("review", "Needs review"),
+                ("passed", "Approved"),
+                ("failed", "Failed"),
+                ("session-working", "Running"),
+                ("session-reading", "Running"),
+                ("session-needs-you", "Waiting for you"),
             ]
         );
         let keys: BTreeSet<_> = words.iter().map(|(key, _)| key).collect();
-        let labels: BTreeSet<_> = words.iter().map(|(_, label)| label).collect();
         assert_eq!(keys.len(), words.len(), "a key is listed twice");
-        assert_eq!(labels.len(), words.len(), "two states share a label");
     }
 
     #[test]
-    fn a_record_status_reads_as_the_state_it_means() {
+    fn record_statuses_resolve_and_unknown_falls_back_to_unknown() {
         assert_eq!(record_label("in_progress"), "In progress");
         assert_eq!(record_label("complete"), "Done");
-        assert_eq!(record_label("blocked"), "Blocked");
+        assert_eq!(record_label("blocked"), "On hold");
         assert_eq!(record_label("cancelled"), "Cancelled");
-        // The table gives these no label, so the record's own word stays.
-        assert_eq!(record_label("todo"), "todo");
-        assert_eq!(record_label("planning"), "planning");
+        assert_eq!(record_label("todo"), "To do");
+        assert_eq!(record_label("planning"), "Planned");
+        assert_eq!(record_label("received"), "Received");
+        assert_eq!(record_sign_and_label("mystery"), (Sign::Unknown, "Unknown"));
+        assert_eq!(label("mystery"), "Unknown");
     }
 }

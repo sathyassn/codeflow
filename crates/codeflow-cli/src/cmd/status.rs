@@ -2,7 +2,8 @@
 //! stored.
 
 use clap::Args;
-use codeflow_core::status::{collect_status, render_delivery, render_status};
+use codeflow_core::status::{collect_status, render_delivery_styled, render_status_styled};
+use codeflow_core::terminal::stdout_style;
 
 #[derive(Args)]
 pub struct StatusArgs {
@@ -29,9 +30,10 @@ pub fn run(args: &StatusArgs) -> i32 {
         }
     };
     let view = collect_status(&root);
-    print_block!(render_status(&view, args.capabilities));
+    let style = stdout_style();
+    print_styled!(render_status_styled(&view, args.capabilities, style));
     if args.delivery {
-        print_block!(render_delivery(&view));
+        print_styled!(render_delivery_styled(&view, style));
     }
     if args.closures {
         use codeflow_core::workgraph::closed::{describe, pending_closures};

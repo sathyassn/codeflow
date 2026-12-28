@@ -1310,7 +1310,7 @@ fn tsk381_a_landed_research_pin_is_met_after_its_line_is_deleted() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("Ready: TSK-004"), "{next}");
+    assert!(next.contains("[ ] To do: TSK-004"), "{next}");
     assert!(!next.contains("not fetched here"), "{next}");
     succeeds(&cli(root, &["work", "claim", "TSK-004"], None));
     let branch = git(
@@ -1439,7 +1439,7 @@ fn tsk381_a_folded_remote_branch_cannot_forge_a_landing() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("Waiting: TSK-004"), "{next}");
+    assert!(next.contains("- Waiting for others: TSK-004"), "{next}");
 
     git(&origin, &["update-ref", "-d", "refs/heads/MAIN"]);
     git(root, &["push", "-q", "origin", "main:refs/heads/feat/new"]);
@@ -1669,7 +1669,7 @@ fn tsk381_a_differently_spelled_line_does_not_land_a_research_pin() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("Waiting: TSK-004"), "{next}");
+    assert!(next.contains("- Waiting for others: TSK-004"), "{next}");
 }
 
 /// TSK-381 review round 1 (Grok F1 demonstration 1): the local `main`, ahead
@@ -1739,7 +1739,7 @@ fn tsk381_an_unpushed_branch_cannot_land_a_research_pin() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("Waiting: TSK-004"), "{next}");
+    assert!(next.contains("- Waiting for others: TSK-004"), "{next}");
     assert!(next.contains(&reason), "{next}");
     let claim = cli(root, &["work", "claim", "TSK-004"], None);
     let said = String::from_utf8_lossy(&claim.stderr).to_string();
@@ -3180,19 +3180,19 @@ fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
     let listing = String::from_utf8_lossy(&text_out.stdout).to_string();
     let ready_lines: Vec<&str> = listing
         .lines()
-        .filter(|line| line.starts_with("Ready: "))
+        .filter(|line| line.starts_with("[ ] To do: "))
         .collect();
     assert_eq!(
         ready_lines,
         [
-            "Ready: TSK-003 work TSK-003 (standalone -> main); 2 open tasks wait",
-            "Ready: TSK-002 work TSK-002 (standalone -> main); 1 open task waits",
-            "Ready: TSK-001 work TSK-001 (standalone -> main); 0 open tasks wait",
+            "[ ] To do: TSK-003 work TSK-003 (standalone -> main); 2 open tasks wait",
+            "[ ] To do: TSK-002 work TSK-002 (standalone -> main); 1 open task waits",
+            "[ ] To do: TSK-001 work TSK-001 (standalone -> main); 0 open tasks wait",
         ],
         "{listing}"
     );
     assert!(
-        listing.find("Ready: TSK-001").unwrap() < listing.find("Blocked: TSK-004").unwrap(),
+        listing.find("[ ] To do: TSK-001").unwrap() < listing.find("= On hold: TSK-004").unwrap(),
         "{listing}"
     );
 
@@ -3255,7 +3255,7 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     let ready_lines = |out: &Output| -> Vec<String> {
         String::from_utf8_lossy(&out.stdout)
             .lines()
-            .filter(|line| line.starts_with("Ready: "))
+            .filter(|line| line.starts_with("[ ] To do: "))
             .map(str::to_owned)
             .collect()
     };
@@ -3266,8 +3266,8 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     assert_eq!(
         ready_lines(&before),
         [
-            "Ready: TSK-002 work TSK-002 (EPC-002 -> main); place 1; 0 open tasks wait",
-            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits",
+            "[ ] To do: TSK-002 work TSK-002 (EPC-002 -> main); place 1; 0 open tasks wait",
+            "[ ] To do: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits",
         ]
     );
 
@@ -3320,7 +3320,7 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     let lines = ready_lines(&after);
     assert!(
         lines[0].starts_with(
-            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits"
+            "[ ] To do: TSK-001 work TSK-001 (EPC-001 -> main); place 2; 1 open task waits"
         ),
         "{listing}"
     );
@@ -3373,5 +3373,5 @@ fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     git(root, &["commit", "-qm", "docs: clear the mark"]);
     let last = cli(root, &["work", "next"], None);
     succeeds(&last);
-    assert!(ready_lines(&last)[0].starts_with("Ready: TSK-002 "));
+    assert!(ready_lines(&last)[0].starts_with("[ ] To do: TSK-002 "));
 }

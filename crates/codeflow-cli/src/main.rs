@@ -53,6 +53,46 @@ macro_rules! println_block {
         ::std::println!("{}", ::codeflow_core::git::TextBlock::as_str(&$block))
     };
 }
+// Styled terminal output (TSK-1844): untrusted text passed `display_print`
+// inside `StyledBlock`/`Line`, and only fixed contract signs carry ANSI
+// escapes when `Style::Colour` is active.
+macro_rules! print_styled {
+    ($block:expr) => {
+        ::std::print!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+#[allow(unused_macros)]
+macro_rules! println_styled {
+    ($block:expr) => {
+        ::std::println!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+macro_rules! println_line {
+    ($line:expr) => {
+        ::std::println!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! eprintln_line {
+    ($line:expr) => {
+        ::std::eprintln!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! term_writeln_line {
+    ($out:expr, $line:expr) => {{
+        #[allow(unused_imports)]
+        use ::std::io::Write as _;
+        $out.write_all(::codeflow_core::terminal::Line::as_str(&$line).as_bytes())
+            .and_then(|()| $out.write_all(b"\n"))
+    }};
+}
 // One write to a terminal writer under the sink rule.
 macro_rules! term_write {
     ($out:expr, $($arg:tt)*) => {{
