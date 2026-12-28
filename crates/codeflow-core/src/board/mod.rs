@@ -83,14 +83,17 @@ pub(crate) fn checkout_relative(
     let Ok(inside) = path.strip_prefix(root) else {
         return Ok(path.display().to_string());
     };
-    let mut parts = Vec::new();
-    for part in inside.components() {
-        match part.as_os_str().to_str() {
-            Some(text) => parts.push(text),
-            None => return Err(crate::git::name::display_path(inside).replace('\\', "/")),
-        }
-    }
-    Ok(parts.join("/"))
+    let parts: Vec<&[u8]> = inside
+        .components()
+        .map(|part| part.as_os_str().as_encoded_bytes())
+        .collect();
+    // The separators are joined on the bytes; a name that is not UTF-8 is
+    // shown as its bytes (`\xff`), so two such names never read the same.
+    String::from_utf8(parts.join(&b'/')).map_err(|error| {
+        crate::git::GitName::from_vec(error.into_bytes())
+            .display()
+            .to_string()
+    })
 }
 
 /// Refuse a tree entry at `path` on `commit` that is a symbolic link: its
