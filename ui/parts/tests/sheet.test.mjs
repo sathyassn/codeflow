@@ -151,7 +151,9 @@ const KINDS = [
 const LOCAL = { '--cl': 'size', '--cell': 'space' };
 const kindOf = (prop) => LOCAL[prop] ?? (prop.startsWith('--cf-shadow-') ? 'shadow' : prop.startsWith('--') ? 'custom' : KINDS.find(([rx]) => rx.test(prop))?.[1] ?? null);
 const UNITS = 'px|rem|em|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|dvw|dvh|dvi|dvb|dvmin|dvmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|pt|pc|cm|mm|in|q|ms|s|%';
-const LITERAL = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^)]*\\)|\\bcubic-bezier\\([^)]*\\)|(?<![\\w.#-])-?\\d*\\.?\\d+(?:${UNITS})(?![\\w-])|(?<![\\w.#%-])-?\\d*\\.?\\d+(?![\\w.%(-])`, 'gi');
+/** A CSS number: digits with an optional fraction, or a bare fraction, with an optional exponent (1e2, 2.5E-1). */
+const NUMBER = '(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?';
+const LITERAL = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^)]*\\)|\\bcubic-bezier\\([^)]*\\)|(?<![\\w.#-])-?${NUMBER}(?:${UNITS})(?![\\w-])|(?<![\\w.#%-])-?${NUMBER}(?![\\w.%(-])`, 'gi');
 /** The named colours of CSS. transparent and currentColor stay allowed: they carry no colour of a look. */
 const NAMED = new RegExp(`(?<![\\w-])(?:${'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'.replace(/ /g, '|')})(?![\\w-])`, 'gi');
 
@@ -218,6 +220,7 @@ test('the check of literals sees flex shorthands, custom properties, named colou
     ['padding', '1ex'], ['margin', '2lh'], ['font-size', '11pt'], ['transition', 'opacity 120ms'], ['animation', 'spin 1s linear'],
     ['transition', 'transform var(--cf-dur-1, 140ms)'], ['transition-timing-function', 'cubic-bezier(.2, .7, .2, 1)'],
     ['transform', 'translateY(-2px)'], ['transform', 'translateX(24px) rotate(45deg)'],
+    ['font-size', '1e2px'], ['width', '2.5E1rem'], ['margin', '-1e1px'], ['line-height', '1e0'], ['--gutter', '1.4e+1px'],
   ]) assert.ok(seen(prop, value), `${prop}: ${value} is not seen`);
   for (const [prop, value] of [
     ['flex', '1'], ['flex', '1 1 0'], ['--n', '3'], ['color', 'transparent'], ['color', 'currentColor'], ['height', '100dvh'],
@@ -241,6 +244,15 @@ test('every token that the sheets read from the scale is defined in scale.css', 
   }
   assert.ok(used.size > 100);
   for (const name of used) assert.ok(defined.has(name), `${name} is read but not defined in scale.css`);
+});
+
+test('every --cf- name a sheet reads without a fallback is set by a theme or a sheet of the look', () => {
+  const sheets = ['look/themes.css', 'look/scale.css', 'look/depth.css', 'look/parts.css', 'look/icons.css', 'parts/parts.css'];
+  const text = sheets.map((p) => read(p).replace(/\/\*[\s\S]*?\*\//g, '')).join('\n');
+  const set = new Set([...text.matchAll(/(--cf-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const unset = new Set();
+  for (const m of text.matchAll(/var\((--cf-[a-z0-9-]+)\s*\)/g)) if (!set.has(m[1])) unset.add(m[1]);
+  assert.deepEqual([...unset].sort(), [], 'read but never set, so the declaration has no effect');
 });
 
 test('cf-ui.css loads the token files before the sheets that read them', () => {
