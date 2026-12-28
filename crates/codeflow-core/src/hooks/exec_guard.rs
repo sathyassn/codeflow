@@ -910,6 +910,45 @@ mod tests {
         }
     }
 
+    /// TSK-1830 third and fourth reads: the language comes from the
+    /// interpreter the line starts. Under `node` the program is judged by
+    /// its words: a start word and a kill by name refuse wherever they
+    /// stand, a comment included, while a comment alone and an ordinary
+    /// program that starts `git` pass. Under `python3` or `perl` a `//`
+    /// after code is code, also when the program holds JavaScript words.
+    /// The refusal says how to write such a program instead.
+    #[test]
+    fn the_language_comes_from_the_interpreter_the_line_starts() {
+        for line in [
+            "node -e \"// never pkill -f cargo here\nconsole.log('ok')\"",
+            "node -e \"require('child_process').execSync('git status')\"",
+            // Signal 0 to the own group only asks whether it exists.
+            "node -e \"require('child_process').spawnSync('kill', ['-0', '0'])\"",
+            "deno eval \"require('node:child_process').spawnSync('kill', ['-0', '0'])\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert!(found.is_empty(), "{line}: {found:?}");
+        }
+        for line in [
+            "python3 -c \"s = 'const let require('; n = 7 // 2; import os; os.system('pkill -f cargo')\"",
+            "perl -e 'my $s = \"let\"; my $x = $a // 1; system(\"pkill -f cargo\");'",
+            "node -e \"const r = /a\\/\\//; require('child_process').execSync('pkill -f cargo')\"",
+            "node -e \"const q = /'/; require('child_process').execSync('pkill -f cargo')\"",
+            "node -e \"require('child_process').execSync('ls'); // execSync('pkill -f cargo')\"",
+            // The target 0, the caller's whole group, in a literal list.
+            "node -e \"require('child_process').spawnSync('kill', ['-9', '0'])\"",
+            "deno eval \"require('node:child_process').spawnSync('kill', ['-TERM', '0'])\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+            assert!(
+                found[0].remedy.contains("write it in a file"),
+                "{}",
+                found[0].remedy
+            );
+        }
+    }
+
     /// TSK-1830 AC-2: `kill` with literal numbers and `pkill -P <pid>` are
     /// allowed at every level.
     #[test]
@@ -924,6 +963,27 @@ mod tests {
                 let found = process_kill_findings(form, level);
                 assert!(found.is_empty(), "{level:?}: {form}: {found:?}");
             }
+        }
+    }
+
+    /// TSK-1830 second read, point 3: a kill that `xargs` starts through a
+    /// shell body or a second wrapper keeps the mark that its input feeds
+    /// it, so a literal number written after it does not make it allowed.
+    #[test]
+    fn a_kill_under_xargs_keeps_its_mark_through_a_shell_body_and_a_wrapper() {
+        for form in [
+            "pgrep name | xargs sh -c 'kill 123'",
+            "pgrep name | xargs bash -c 'nohup kill -TERM 123'",
+            "pgrep name | xargs setsid kill 123",
+            "pgrep name | xargs flock /tmp/build.lock kill 123",
+        ] {
+            let found = process_kill_findings(form, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{form}: {found:?}");
+            assert_eq!(found[0].level, PolicyLevel::Block, "{form}");
+        }
+        for form in ["kill 123", "setsid kill 123", "sh -c 'kill 123'"] {
+            let found = process_kill_findings(form, PolicyLevel::Block);
+            assert!(found.is_empty(), "{form}: {found:?}");
         }
     }
 
