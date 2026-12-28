@@ -51,29 +51,29 @@ pub(super) fn settle(on: Option<&str>, json: bool, write: bool) -> i32 {
             }
         }
     } else {
-        let mut out = render(&listing);
+        let mut block = render(&listing);
         if write {
-            let _ = writeln!(out);
+            let _ = writeln!(block);
             if written.is_empty() {
-                let _ = writeln!(out, "nothing to write");
+                let _ = writeln!(block, "nothing to write");
             }
             for result in &written {
                 let _ = writeln!(
-                    out,
+                    block,
                     "wrote {}",
                     codeflow_core::git::display_text(&result.line)
                 );
             }
         } else if !changes.is_empty() {
-            let _ = writeln!(out);
+            let _ = writeln!(block);
             let _ = writeln!(
-                out,
+                block,
                 "`{}` writes these {} state(s)",
                 record_match::SETTLE_COMMAND,
                 changes.len()
             );
         }
-        print_block!(out);
+        print_block!(block);
     }
     if listing.known {
         0
@@ -85,16 +85,20 @@ pub(super) fn settle(on: Option<&str>, json: bool, write: bool) -> i32 {
 /// The listing as plain text, groups in the order a reader acts on them.
 #[must_use]
 pub(crate) fn render(listing: &Listing) -> TextBlock {
-    let mut out = TextBlock::new();
+    let mut block = TextBlock::new();
     let _ = writeln!(
-        out,
+        block,
         "work settle: {} at {}",
         codeflow_core::git::display_text(&listing.target),
         &listing.tip[..listing.tip.len().min(12)]
     );
     if let Some(why) = &listing.not_known {
-        let _ = writeln!(out, "not known: {}", codeflow_core::git::display_text(why));
-        return out;
+        let _ = writeln!(
+            block,
+            "not known: {}",
+            codeflow_core::git::display_text(why)
+        );
+        return block;
     }
     let groups: [(&str, &[Entry]); 6] = [
         (
@@ -123,23 +127,23 @@ pub(crate) fn render(listing: &Listing) -> TextBlock {
         ),
     ];
     for (title, entries) in groups {
-        group(&mut out, title, entries, &listing.target);
+        group(&mut block, title, entries, &listing.target);
     }
     if groups.iter().all(|(_, entries)| entries.is_empty()) {
-        let _ = writeln!(out, "every record's state matches its merged work");
+        let _ = writeln!(block, "every record's state matches its merged work");
     }
-    out
+    block
 }
 
-fn group(out: &mut TextBlock, title: &str, entries: &[Entry], target: &str) {
+fn group(block: &mut TextBlock, title: &str, entries: &[Entry], target: &str) {
     if entries.is_empty() {
         return;
     }
-    let _ = writeln!(out);
-    let _ = writeln!(out, "{title}: {}", entries.len());
+    let _ = writeln!(block);
+    let _ = writeln!(block, "{title}: {}", entries.len());
     for entry in entries {
         let _ = writeln!(
-            out,
+            block,
             "- {} ({} {}): {}",
             entry.id,
             entry.kind,
@@ -148,18 +152,18 @@ fn group(out: &mut TextBlock, title: &str, entries: &[Entry], target: &str) {
         );
         if let Some(line) = &entry.line {
             let _ = writeln!(
-                out,
+                block,
                 "  merged into {}, not on {}",
                 codeflow_core::git::display_text(line),
                 codeflow_core::git::display_text(target)
             );
         }
         if !entry.open.is_empty() {
-            let _ = writeln!(out, "  open: {}", entry.open.join(", "));
+            let _ = writeln!(block, "  open: {}", entry.open.join(", "));
         }
         if let Some(landed) = &entry.landed {
             let _ = writeln!(
-                out,
+                block,
                 "  landed: reviewed {} in {} on {}",
                 &landed.reviewed[..landed.reviewed.len().min(12)],
                 &landed.commit[..landed.commit.len().min(12)],
@@ -167,16 +171,20 @@ fn group(out: &mut TextBlock, title: &str, entries: &[Entry], target: &str) {
             );
         }
         if let Some(problem) = &entry.problem {
-            let _ = writeln!(out, "  why: {}", codeflow_core::git::display_text(problem));
+            let _ = writeln!(
+                block,
+                "  why: {}",
+                codeflow_core::git::display_text(problem)
+            );
         }
         if !entry.tasks.is_empty() {
-            let _ = writeln!(out, "  tasks: {}", entry.tasks.join(", "));
+            let _ = writeln!(block, "  tasks: {}", entry.tasks.join(", "));
         }
         for proof in entry.proof.iter().take(3) {
-            let _ = writeln!(out, "  proof: {}", shown(proof));
+            let _ = writeln!(block, "  proof: {}", shown(proof));
         }
         if entry.proof.len() > 3 {
-            let _ = writeln!(out, "  and {} more", entry.proof.len() - 3);
+            let _ = writeln!(block, "  and {} more", entry.proof.len() - 3);
         }
     }
 }
