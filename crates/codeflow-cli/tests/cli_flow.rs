@@ -76,6 +76,14 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).to_string()
 }
 
+/// The loud no-op banner's first words, with the sign from the terminal
+/// contract as piped output shows it.
+fn warning_banner() -> String {
+    let warning = codeflow_core::terminal::Sign::NeedsYou
+        .with_word("Warning", codeflow_core::terminal::Style::Plain);
+    format!("{}: codeflow test had nothing to run", warning.as_str())
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
@@ -92,7 +100,7 @@ fn test_command_no_stack_is_loud_no_op_exit_zero() {
     let output = codeflow(dir.path(), &["test"]);
     assert_eq!(output.status.code(), Some(0), "no-stack must exit 0");
     let err = stderr(&output);
-    assert!(err.contains("WARNING"), "must warn loudly: {err}");
+    assert!(err.contains(&warning_banner()), "must warn loudly: {err}");
     assert!(err.contains("No tests were executed"), "loud no-op: {err}");
 }
 
@@ -111,7 +119,7 @@ fn test_command_strict_no_stack_exits_nonzero_with_banner() {
     );
     let err = stderr(&output);
     assert!(
-        err.contains("WARNING"),
+        err.contains(&warning_banner()),
         "banner still printed under strict: {err}"
     );
     assert!(
@@ -177,7 +185,12 @@ fn test_command_configured_stack_runs_and_gates() {
     );
     let fail = codeflow(dir.path(), &["test"]);
     assert_eq!(fail.status.code(), Some(1));
-    assert!(stdout(&fail).contains("gate: FAILED"));
+    let failed = codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::Style::Plain);
+    let out = stdout(&fail);
+    assert!(
+        out.contains(&format!("target gate: {} (exit 7", failed.as_str())),
+        "{out}"
+    );
 }
 
 #[test]

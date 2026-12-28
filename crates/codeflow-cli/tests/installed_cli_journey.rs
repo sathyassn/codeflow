@@ -192,7 +192,10 @@ fn a_standard_tier_project_meets_no_record_rule_until_it_keeps_records() {
     assert!(!passed.contains("work-records"), "{passed}");
     let validate = codeflow(&root, &["validate", "--docs"]);
     ok(&validate, "validate --docs without records");
-    assert!(!text(&validate).contains("warning"), "{}", text(&validate));
+    // The summary line counts warnings; none may be found.
+    let said = text(&validate);
+    assert!(said.contains("validate --docs: 0 warning(s)"), "{said}");
+    assert!(!said.contains("warning:"), "{said}");
 
     // Fault: the project now keeps a record, and a broken one. The record
     // rule judges it, so the absence above was the rule's scope, not a
@@ -212,12 +215,13 @@ fn a_standard_tier_project_meets_no_record_rule_until_it_keeps_records() {
 }
 
 /// The verb `codeflow update` reports for `path` (`unchanged`, `restored`, ...).
+/// A line is `[sign] <verb> <path>`; the sign comes from the terminal contract.
 fn update_verb(out: &str, path: &str) -> String {
     out.lines()
-        .map(str::split_whitespace)
-        .find_map(|mut words| {
-            let verb = words.next()?;
-            (words.next() == Some(path)).then(|| verb.to_string())
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find_map(|words| match words.as_slice() {
+            [.., verb, last] if *last == path && words.len() <= 3 => Some((*verb).to_string()),
+            _ => None,
         })
         .unwrap_or_else(|| panic!("update does not name {path}:\n{out}"))
 }

@@ -222,9 +222,12 @@ fn unsupported_security_keys_warn_in_hooks_and_doctor_without_disabling_hooks() 
         ),
     ];
     for (key, value) in cases {
+        // The subject style only warns as shipped; this project blocks it,
+        // so the check below shows an unsupported key bypasses nothing.
         write_policy(
             dir.path(),
-            &serde_json::json!({"security": {key: value}}).to_string(),
+            &serde_json::json!({"git": {"commit_format": "block"}, "security": {key: value}})
+                .to_string(),
         );
         for args in [
             vec!["git-hook", "commit-msg", message.to_str().unwrap()],
