@@ -1096,6 +1096,25 @@ fn pr_review(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use codeflow_core::terminal::Style;
+
+    /// An entry line as piped output shows it: plain signs, no escapes.
+    fn plain_entry(entry: &Entry) -> String {
+        entry_line(entry, Style::Plain).into_string()
+    }
+
+    /// The mark lines as piped output shows them.
+    fn plain_marks(backlog: &Backlog) -> Vec<String> {
+        mark_lines(backlog, Style::Plain)
+            .into_iter()
+            .map(codeflow_core::terminal::Line::into_string)
+            .collect()
+    }
+
+    /// The plain sign and word a state opens its line with.
+    fn plain_state(state: State) -> String {
+        state.token(Style::Plain).as_str().to_string()
+    }
 
     fn entry(id: &str, state: State, waiting_tasks: Option<usize>) -> Entry {
         Entry {
@@ -1133,7 +1152,7 @@ mod tests {
             ..Backlog::default()
         };
         assert_eq!(
-            mark_lines(&backlog),
+            plain_marks(&backlog),
             ["Ignored mark: TSK-002, by bo (named by the caller), at 2026-12-27T10:00:00Z: release blocker; ignored because the later mark on TSK-003 (2026-12-27T12:00:00Z) wins"]
         );
         let json = next_json(&backlog);
@@ -1169,7 +1188,7 @@ mod tests {
         let json = next_json(&backlog);
         for (index, own) in [(0, "place 5"), (1, "no place")] {
             let task = &json["tasks"][index];
-            let line = entry_line(&backlog.entries[index]);
+            let line = plain_entry(&backlog.entries[index]);
             let from = &task["place_from"];
             let text = format!(
                 "; {own}, lent place {} by {} ({})",
@@ -1184,8 +1203,11 @@ mod tests {
             }
         }
         assert_eq!(
-            entry_line(&backlog.entries[0]),
-            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); place 5, lent place 1 by TSK-003 (EPC-002); 2 open tasks wait"
+            plain_entry(&backlog.entries[0]),
+            format!(
+                "{}: TSK-001 work TSK-001 (EPC-001 -> main); place 5, lent place 1 by TSK-003 (EPC-002); 2 open tasks wait",
+                plain_state(State::Ready)
+            )
         );
     }
 
@@ -1240,21 +1262,25 @@ mod tests {
             ],
             ..Backlog::default()
         };
+        let ready = plain_state(State::Ready);
         assert_eq!(
-            entry_line(&backlog.entries[0]),
-            "Ready: TSK-003 work TSK-003 (EPC-001 -> main); 3 open tasks wait"
+            plain_entry(&backlog.entries[0]),
+            format!("{ready}: TSK-003 work TSK-003 (EPC-001 -> main); 3 open tasks wait")
         );
         assert_eq!(
-            entry_line(&backlog.entries[1]),
-            "Ready: TSK-002 work TSK-002 (EPC-001 -> main); 1 open task waits"
+            plain_entry(&backlog.entries[1]),
+            format!("{ready}: TSK-002 work TSK-002 (EPC-001 -> main); 1 open task waits")
         );
         assert_eq!(
-            entry_line(&backlog.entries[2]),
-            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); 0 open tasks wait"
+            plain_entry(&backlog.entries[2]),
+            format!("{ready}: TSK-001 work TSK-001 (EPC-001 -> main); 0 open tasks wait")
         );
         assert_eq!(
-            entry_line(&backlog.entries[3]),
-            "Blocked: TSK-004 work TSK-004 (EPC-001 -> main)"
+            plain_entry(&backlog.entries[3]),
+            format!(
+                "{}: TSK-004 work TSK-004 (EPC-001 -> main)",
+                plain_state(State::Blocked)
+            )
         );
 
         let json = next_json(&backlog);
