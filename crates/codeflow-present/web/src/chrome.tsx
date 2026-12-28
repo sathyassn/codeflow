@@ -186,6 +186,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [verdict, setVerdict] = useState<ReviewVerdict | "">((draft?.revision === config.revision && draft.verdict) || "");
   // A verdict cleared that way is named until another one is chosen.
   const [verdictCleared, setVerdictCleared] = useState(Boolean(draft?.verdict) && draft?.revision !== config.revision);
+  // Its notice shows at once, also with the notes closed, until a verdict is
+  // chosen or the reviewer dismisses it; the question before the end stays.
+  const [verdictNotice, setVerdictNotice] = useState(() => verdictCleared);
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
@@ -471,8 +474,6 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
     if (notice) setRestoreNotice(notice);
-    // The notes panel may be closed: the toast names the cleared verdict at once.
-    if (verdictCleared) showToast(VERDICT_CLEARED, { sticky: true });
   }, []);
   useEffect(() => observeSections(documentRoot, setActiveSection), [documentRoot, config.revision]);
   // A form refused with session_closed reports it on the document root.
@@ -2160,7 +2161,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
               value={verdict}
               aria-invalid={verdictError ? "true" : undefined}
               aria-describedby={verdictError ? "cf-verdict-error" : undefined}
-              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictError(null); setInstructionError(null); }}
+              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictNotice(false); setVerdictError(null); setInstructionError(null); }}
             >
               <option value="">Choose a verdict</option>
               <option value="approve">Approve</option>
@@ -2205,6 +2206,13 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         <div class="cf-review-sent" role="status" data-testid="review-sent">
           <span>{sentReview} Turn on Comment to see it under Earlier feedback.</span>
           {dismissSent}
+        </div>
+      ) : null}
+
+      {verdictNotice ? (
+        <div class="cf-review-sent" role="status" data-testid="verdict-cleared">
+          <span>{VERDICT_CLEARED}</span>
+          <button type="button" aria-label="Dismiss cleared verdict notice" onClick={() => setVerdictNotice(false)}>Dismiss</button>
         </div>
       ) : null}
 

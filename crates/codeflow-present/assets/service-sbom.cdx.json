@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-IPKIRSDS.js.br",
-      "name": "service/app-IPKIRSDS.js.br",
+      "bom-ref": "service/app-MYQ3SOV5.js.br",
+      "name": "service/app-MYQ3SOV5.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "f45f27906ad9e3fd22d64ece3b8032ec6384a21058cbbe04cf6fdea95c9dcac7"
+          "content": "cbd70107ad53f3d908afae020b771096ac68a11458b21e4008dc96cfa11062b9"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-IPKIRSDS.js.gz",
-      "name": "service/app-IPKIRSDS.js.gz",
+      "bom-ref": "service/app-MYQ3SOV5.js.gz",
+      "name": "service/app-MYQ3SOV5.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "2d7edd4934348a687013d034018c29e4a4a09a0aa9f3acc80e7e5f97638c8d71"
+          "content": "fb54e91109d6933674f6606a344c8d508da421a8ccf950c8ad7afd19d8d1edea"
         }
       ]
     },

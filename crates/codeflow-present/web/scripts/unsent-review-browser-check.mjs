@@ -203,9 +203,22 @@ export async function checkUnsentReview(browser, origin) {
       key: DRAFT_KEY,
       value: JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" }),
     });
+    const stale = JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" });
+    const notice = page.getByTestId("verdict-cleared");
+    // A new verdict takes the notice away.
+    await reload(page);
+    assert.equal(await notice.locator("span").textContent(), CLEARED);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // With the notes closed, the notice shows at once, and Dismiss closes it.
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
     await page.reload({ waitUntil: "networkidle" });
-    await page.getByTestId("toast").getByText(CLEARED).waitFor({ timeout: 5_000 });
+    await notice.waitFor({ timeout: 5_000 });
+    assert.equal(await notice.locator("span").textContent(), CLEARED);
     assert.equal(await page.locator("#cf-feedback-panel[data-open='true']").count(), 0, "the notice needed Comment open");
+    await notice.getByRole("button", { name: "Dismiss cleared verdict notice" }).click();
+    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // The question before the end still names the cleared verdict.
     await page.getByTestId("end-review").click();
     await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
     assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
@@ -592,6 +605,12 @@ export async function checkUnsentReview(browser, origin) {
     });
     await reload(page);
     assert.match(await page.locator(".cf-revision").innerText(), /2$/, "the page did not load the newer revision");
+    // The verdict was cleared with the newer revision: Submit asks for it.
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("verdict-error").waitFor();
+    assert.equal(await page.getByTestId("verdict-error").innerText(), "Choose a verdict first.");
+    assert.equal(stored().length, 1, "Submit sent a review without a verdict");
+    await page.locator("#cf-review-verdict").selectOption("approve");
     await page.getByTestId("submit-all").click();
     await page.getByTestId("review-sent").waitFor();
     assert.deepEqual(stored().map(({ revision, instruction }) => [revision, instruction]), [[1, "The summary."], [2, "The summary."]],
