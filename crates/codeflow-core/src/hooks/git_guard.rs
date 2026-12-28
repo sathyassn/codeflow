@@ -4283,12 +4283,14 @@ pub(crate) fn startup_glob_paths(
         &mut 0,
         GLOB_ENTRY_LIMIT,
     ) {
-        // Preserve the startup reader's recursive-glob boundary. A single
-        // ordinary component can use its prefix when no class path or
-        // anywhere-protected name lies there and no link escapes it.
+        // A pattern below a literal folder matches only below that folder.
+        // It can use the folder in its place when no class path or
+        // anywhere-protected name lies anywhere below it, no link leaves it
+        // and no `..` takes the pattern out of it, whether the pattern has
+        // one part or recurses (`src/**/*.test.mts`, false match of 28
+        // December 2026). The walk is bounded by directories, not entries.
         Err(GlobStop::TooManyEntries)
-            if pattern.components().count() == 1
-                && !recursive
+            if (pattern.components().count() == 1 && !recursive || stays_below(base, pattern))
                 && class.target(base).is_none()
                 && class.placement(base).is_none()
                 && glob_prefix_is_contained(base, |name| class.knows_name(name)) =>
@@ -4297,6 +4299,23 @@ pub(crate) fn startup_glob_paths(
         }
         result => result.ok(),
     }
+}
+
+/// Whether a glob `pattern` below the absolute folder `base` can match only
+/// below it: `base` is absolute with at least one named part and no `..`,
+/// and the pattern has only named or wild parts, no `..`, root or prefix.
+fn stays_below(base: &Path, pattern: &Path) -> bool {
+    use std::path::Component;
+    base.is_absolute()
+        && base
+            .components()
+            .any(|part| matches!(part, Component::Normal(_)))
+        && !base
+            .components()
+            .any(|part| matches!(part, Component::ParentDir | Component::CurDir))
+        && pattern
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// Whether a component from [`marked_glob_word`] holds any unescaped

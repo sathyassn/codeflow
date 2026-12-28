@@ -1418,16 +1418,24 @@ impl Line<'_> {
         if let Some(name) = self.class.named_in(self.text) {
             return Some(format!("the line names the {} `{name}`", self.noun()));
         }
-        if dirs
+        if let Some(pattern) = dirs
             .iter()
             .filter_map(|dir| self.expand(word, dir).and_then(|_| self.pattern(word, dir)))
-            .any(|pattern| {
+            .find(|pattern| {
                 startup_glob_paths(&pattern.base, Path::new(&pattern.rest), false, self.class)
                     .is_none()
                     && !self.glob_ends_plain(&pattern.rest)
             })
         {
-            return Some("its glob exceeds the shell reader's bounded expansion".to_string());
+            // Say what keeps the pattern from standing for its folder, so
+            // the route fits a command that touches no startup file.
+            return Some(format!(
+                "its glob is below `{}`, where the guard cannot list every entry, and the guard \
+                 cannot show the pattern stays in that folder: it has `..`, or the folder holds \
+                 a link that leaves it or a name the guard protects; start the pattern at a \
+                 narrower folder that holds neither, or name the files",
+                pattern.base.display()
+            ));
         }
         if self.uses_assigned(word) {
             // Judged with the inherited value as well as the assigned one.
