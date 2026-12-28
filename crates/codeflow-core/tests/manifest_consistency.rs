@@ -19,7 +19,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use codeflow_core::scaffold::{DirSource, ManifestEntry, Ownership, ScaffoldManifest, Tier};
+use codeflow_core::scaffold::{
+    DirSource, ManifestEntry, Ownership, ScaffoldManifest, Tier, UiConfig,
+};
 use pulldown_cmark::{Event, Parser, Tag};
 
 /// Repo root, resolved from this crate's manifest dir (`crates/codeflow-core`).
@@ -478,9 +480,13 @@ fn every_manifest_catalog_artifact_matches_live_and_baseline_copies() {
     let base = assets_dir.join("base");
     let manifest =
         ScaffoldManifest::load(&DirSource::new(&assets_dir)).expect("shipped manifest loads");
+    let ui = UiConfig::load(&root).expect("project ui config loads");
     let mut compared = 0usize;
     let mut problems = Vec::new();
     for entry in &manifest.entries {
+        if !entry.applies_for_ui(&ui) {
+            continue;
+        }
         if !entry.dest.starts_with(".claude/skills/")
             && !entry.dest.starts_with(".agents/skills/")
             && !entry.dest.starts_with(".claude/agents/")

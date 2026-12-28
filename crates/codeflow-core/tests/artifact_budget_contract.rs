@@ -25,7 +25,7 @@ use codeflow_core::reading::{
     CONDITIONAL_READS,
 };
 use codeflow_core::scaffold::rule_map::{self, managed_block};
-use codeflow_core::scaffold::{DirSource, ScaffoldManifest, Tier};
+use codeflow_core::scaffold::{DirSource, ScaffoldManifest, Tier, UiConfig};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -163,6 +163,7 @@ fn test_skill_keeps_local_proof_and_surface_guidance() {
 fn shipped_skills_install_to_both_trees_and_match_managed_copies() {
     let root = repo_root();
     let manifest = manifest();
+    let ui = UiConfig::load(&root).expect("project ui config loads");
     let base = root.join("assets/base");
     let skills = manifest_skills(&manifest);
     assert!(!skills.is_empty(), "manifest must ship skills");
@@ -170,12 +171,12 @@ fn shipped_skills_install_to_both_trees_and_match_managed_copies() {
     for source in skills.values() {
         let canonical = base.join(source);
         let canonical_bytes = read(&canonical);
-        let destinations: BTreeSet<_> = manifest
+        let entries: Vec<_> = manifest
             .entries
             .iter()
             .filter(|entry| &entry.src == source)
-            .map(|entry| entry.dest.as_str())
             .collect();
+        let destinations: BTreeSet<_> = entries.iter().map(|entry| entry.dest.as_str()).collect();
         assert_eq!(
             destinations.len(),
             2,
@@ -187,10 +188,13 @@ fn shipped_skills_install_to_both_trees_and_match_managed_copies() {
                 "{source} does not ship to {prefix}"
             );
         }
-        for destination in destinations {
+        for entry in entries {
+            if !entry.applies_for_ui(&ui) {
+                continue;
+            }
             for copy in [
-                root.join(destination),
-                root.join(".codeflow/.baseline").join(destination),
+                root.join(&entry.dest),
+                root.join(".codeflow/.baseline").join(&entry.dest),
             ] {
                 assert_eq!(
                     read(&copy),

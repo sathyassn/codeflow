@@ -1,8 +1,11 @@
 //! Verification for the shipped `cf-ui` skill (TSK-1841):
 //! - `assets/base/agents/skills/cf-ui/` matches `ui/skill/small.py` output byte for byte;
-//! - `scripts/look.py` walks up from `.codeflow/ui/cf-ui/` and finds `.codeflow/ui/look/`
-//!   without a `look.txt`, and `new.py` + `check.py` + `bundle.py` work (and refuse a page
-//!   with its own literal colour);
+//! - no text file of the small edition names `ui/look` without `.codeflow/` before it,
+//!   and every `.codeflow/ui/look/...` path named exists in the installed look;
+//! - installed by the scaffold engine into a test repository (`[ui] parts = ["skill"]`),
+//!   absent without `[ui]`, no symlinks, no baseline copies for `.codeflow/ui/**`,
+//!   `scripts/look.py` finds `.codeflow/ui/look` without `look.txt`, and from both
+//!   agent trees `new.py` + `check.py` + `bundle.py` pass while a literal colour is refused;
 //! - `ui/skill/scripts/test_check.py` and `ui/skill/examples/*.html` pass from `ui/skill/`;
 //! - licences travel with fonts and icons, and only the five public themes ship;
 //! - the look comparison checks all five themes' light and dark values, weights, spaces
@@ -10,10 +13,14 @@
 //!   both values when any differ.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use codeflow_core::scaffold::sha256_hex;
+use codeflow_core::scaffold::state::{InstalledManifest, ProjectState};
+use codeflow_core::scaffold::{
+    sha256_hex, update, AssetSource, DirSource, Tier, UpdateOptions,
+};
 
 const PUBLIC_THEMES: [&str; 5] = ["almanac", "clear", "console", "ember", "mulberry"];
 
@@ -30,6 +37,10 @@ fn full_skill_dir() -> PathBuf {
 
 fn small_skill_dir() -> PathBuf {
     repo_root().join("assets/base/agents/skills/cf-ui")
+}
+
+fn pointer_skill_file() -> PathBuf {
+    repo_root().join("assets/base/agents/cf-ui-SKILL.md")
 }
 
 fn ui_look_dir() -> PathBuf {
@@ -64,6 +75,173 @@ fn copy_tree(from: &Path, to: &Path) {
         let dst = to.join(rel);
         std::fs::create_dir_all(dst.parent().expect("parent")).expect("mkdir");
         std::fs::copy(&src, &dst).expect("copy file");
+    }
+}
+
+fn assert_no_symlinks(dir: &Path) {
+    if !dir.exists() {
+        return;
+    }
+    for entry in std::fs::read_dir(dir).expect("read dir") {
+        let path = entry.expect("dir entry").path();
+        let meta = std::fs::symlink_metadata(&path).expect("symlink_metadata");
+        assert!(
+            !meta.file_type().is_symlink(),
+            "unexpected symlink installed at {}",
+            path.display()
+        );
+        if meta.file_type().is_dir() {
+            assert_no_symlinks(&path);
+        }
+    }
+}
+
+fn tree_stats(dir: &Path) -> (usize, u64) {
+    let files = walk_files(dir);
+    let bytes: u64 = files
+        .iter()
+        .map(|p| std::fs::metadata(p).expect("file metadata").len())
+        .sum();
+    (files.len(), bytes)
+}
+
+/// Extracts every `.codeflow/ui/look/...` path mentioned in `text`.
+fn extract_look_paths(text: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let prefix = ".codeflow/ui/look/";
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once(prefix) {
+        let end = after
+            .find(|c: char| {
+                !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
+            })
+            .unwrap_or(after.len());
+        let rel = after[..end].trim_end_matches('.');
+        if !rel.is_empty() {
+            out.insert(rel.to_string());
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Extracts every bare `ui/look` occurrence that is NOT preceded by `.codeflow/`.
+fn bare_ui_look_lines(text: &str) -> Vec<(usize, String)> {
+    let mut bad = Vec::new();
+    for (idx, line) in text.lines().enumerate() {
+        let bytes = line.as_bytes();
+        let needle = b"ui/look";
+        let mut pos = 0;
+        while let Some(found) = line[pos..].find("ui/look") {
+            let start = pos + found;
+            let preceded_by_codeflow =
+                start >= 10 && &bytes[start - 10..start] == b".codeflow/";
+            let prev_is_path = start > 0
+                && matches!(
+                    bytes[start - 1],
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' | b'/' | b'.'
+                );
+            let after_idx = start + needle.len();
+            let next_is_word = after_idx < bytes.len()
+                && matches!(
+                    bytes[after_idx],
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-'
+                );
+            if !preceded_by_codeflow && !prev_is_path && !next_is_word {
+                bad.push((idx + 1, line.trim().to_string()));
+                break;
+            }
+            pos = start + needle.len();
+        }
+    }
+    bad
+}
+
+fn seed_project(root: &Path, ui_toml: Option<&str>) {
+    std::fs::create_dir_all(root.join(".git")).expect("git marker");
+    ProjectState {
+        schema_version: 1,
+        tier: Tier::Standard,
+        scaffold_version: "4.4.0".to_string(),
+        stack: "rust".to_string(),
+        areas: vec!["core".to_string()],
+        policy_armed: true,
+        git_hooks: "wired".to_string(),
+        permission_preset: "default".to_string(),
+        product_one_liner: "fixture".to_string(),
+        release_rules: Some(1),
+        file_size_rule: None,
+    }
+    .store(root)
+    .expect("store ProjectState");
+    if let Some(extra) = ui_toml {
+        let path = ProjectState::path(root);
+        let mut text = read_text(&path);
+        text.push('\n');
+        text.push_str(extra);
+        std::fs::write(&path, text).expect("append [ui] config");
+    }
+}
+
+fn set_ui_toml(root: &Path, ui_toml: Option<&str>) {
+    let path = ProjectState::path(root);
+    let text = read_text(&path);
+    let mut table: toml::Table = toml::from_str(&text).expect("parse project.toml");
+    table.remove("ui");
+    let mut rewritten = toml::to_string_pretty(&table).expect("serialize project.toml");
+    if let Some(extra) = ui_toml {
+        rewritten.push('\n');
+        rewritten.push_str(extra);
+    }
+    std::fs::write(&path, rewritten).expect("rewrite project.toml");
+}
+
+/// Asset source over the real repository `assets/` and `ui/` trees, optionally
+/// augmenting `base/scaffold-manifest.toml` with the 32 `ui/look/` entries when
+/// TSK-1842's manifest entries have not yet been merged into this branch.
+struct SkillAndLookSource {
+    inner: DirSource,
+    manifest_toml: Vec<u8>,
+}
+
+impl SkillAndLookSource {
+    fn new(root: &Path) -> Self {
+        let inner = DirSource::with_ui(root.join("assets"), root.join("ui"));
+        let mut manifest_text = read_text(&root.join("assets/base/scaffold-manifest.toml"));
+        if !manifest_text.contains("src = \"ui/look/cf-ui.css\"") {
+            manifest_text.push_str("\n# Test fixture look entries matching TSK-1842\n");
+            let look_dir = root.join("ui/look");
+            for file in walk_files(&look_dir) {
+                let rel = file
+                    .strip_prefix(&look_dir)
+                    .expect("under ui/look")
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let is_binary = rel.ends_with(".woff2");
+                let _ = writeln!(
+                    manifest_text,
+                    "\n[[entry]]\nsrc = \"ui/look/{rel}\"\ndest = \".codeflow/ui/look/{rel}\"\nownership = \"managed\"\ntiers = [\"standard\", \"full\"]\n{}\nui_parts = [\"skill\", \"web\"]",
+                    if is_binary {
+                        "binary = true"
+                    } else {
+                        "merge = false"
+                    }
+                );
+            }
+        }
+        Self {
+            inner,
+            manifest_toml: manifest_text.into_bytes(),
+        }
+    }
+}
+
+impl AssetSource for SkillAndLookSource {
+    fn read(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
+        if path == "base/scaffold-manifest.toml" {
+            return Ok(Some(self.manifest_toml.clone()));
+        }
+        self.inner.read(path)
     }
 }
 
@@ -113,20 +291,385 @@ fn cf_ui_small_edition_matches_generator_byte_for_byte() {
 }
 
 #[test]
-fn cf_ui_look_py_finds_codeflow_ui_look_without_look_txt() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = tmp.path().join("sample-repo");
-    std::fs::create_dir_all(repo.join(".git")).expect("git dir marker");
+fn cf_ui_small_edition_paths_use_codeflow_ui_look_and_exist() {
+    let shipped = small_skill_dir();
+    let look = ui_look_dir();
+    let mut bare_hits = Vec::new();
+    let mut doubled_hits = Vec::new();
+    let mut referenced_look_paths = BTreeSet::new();
+
+    for file in walk_files(&shipped)
+        .into_iter()
+        .chain(std::iter::once(pointer_skill_file()))
+    {
+        let text = read_text(&file);
+        let rel = file
+            .strip_prefix(repo_root())
+            .expect("under repo")
+            .display()
+            .to_string();
+        for (line_no, line) in bare_ui_look_lines(&text) {
+            bare_hits.push(format!("{rel}:{line_no}: {line}"));
+        }
+        if text.contains(".codeflow/.codeflow/ui/look") {
+            doubled_hits.push(rel.clone());
+        }
+        if file.extension().and_then(|e| e.to_str()) == Some("md") {
+            referenced_look_paths.extend(extract_look_paths(&text));
+        }
+    }
+
+    assert!(
+        bare_hits.is_empty(),
+        "small edition names `ui/look` without `.codeflow/` before it:\n  {}",
+        bare_hits.join("\n  ")
+    );
+    assert!(
+        doubled_hits.is_empty(),
+        "doubled `.codeflow/.codeflow/ui/look` in:\n  {}",
+        doubled_hits.join("\n  ")
+    );
+    assert!(
+        !referenced_look_paths.is_empty(),
+        "expected `.codeflow/ui/look/...` file references in small edition"
+    );
+
+    for look_rel in &referenced_look_paths {
+        let target = look.join(look_rel.trim_end_matches('/'));
+        assert!(
+            target.exists(),
+            "small edition names `.codeflow/ui/look/{look_rel}`, which does not exist in ui/look/"
+        );
+    }
+
+    // Short agent pointer SKILL.md no longer carries the ui/look workaround sentence.
+    let pointer = read_text(&pointer_skill_file());
+    assert!(
+        !pointer.contains("wherever the skill texts name `ui/look`"),
+        "drop the obsolete ui/look explanation from assets/base/agents/cf-ui-SKILL.md"
+    );
+}
+
+fn assert_installed_skill_paths_exist(installed_skill: &Path, installed_look: &Path) {
+    let installed_skill_md = read_text(&installed_skill.join("SKILL.md"));
+    let mut templates_checked = 0usize;
+    let mut in_templates_table = false;
+    for line in installed_skill_md.lines() {
+        if line == "| The reader asks | Template |" {
+            in_templates_table = true;
+            continue;
+        }
+        if in_templates_table {
+            if !line.starts_with('|') {
+                in_templates_table = false;
+                continue;
+            }
+            if let Some(cell) = line.split('|').nth(2) {
+                let name = cell.trim().trim_matches('`');
+                if name.chars().any(|c| c.is_ascii_alphanumeric()) && name != "Template" {
+                    let filename = if name.ends_with(".txt") || name.ends_with(".html") {
+                        name.to_string()
+                    } else {
+                        format!("{name}.html")
+                    };
+                    assert!(
+                        installed_skill.join("templates").join(&filename).is_file(),
+                        "installed SKILL.md names missing template templates/{filename}"
+                    );
+                    templates_checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(templates_checked, 29, "expected all 29 templates in SKILL.md");
+    for script in ["new.py", "check.py", "bundle.py", "theme_css.py", "look.py"] {
+        assert!(
+            installed_skill.join("scripts").join(script).is_file(),
+            "missing installed script scripts/{script}"
+        );
+    }
+    for file in walk_files(installed_skill) {
+        if file.extension().and_then(|e| e.to_str()) == Some("md") {
+            let text = read_text(&file);
+            for look_rel in extract_look_paths(&text) {
+                assert!(
+                    installed_look.join(look_rel.trim_end_matches('/')).exists(),
+                    "installed {} names missing .codeflow/ui/look/{look_rel}",
+                    file.display()
+                );
+            }
+            let mut rest = text.as_str();
+            while let Some((_, after_open)) = rest.split_once('`') {
+                let Some((span, tail)) = after_open.split_once('`') else {
+                    break;
+                };
+                rest = tail;
+                if let Some(ref_name) = span.strip_prefix("references/") {
+                    assert!(
+                        installed_skill.join("references").join(ref_name).is_file(),
+                        "installed {} names missing references/{ref_name}",
+                        file.display()
+                    );
+                } else if span.ends_with(".md")
+                    && !span.contains('/')
+                    && span != "SKILL.md"
+                    && !span.contains(' ')
+                {
+                    assert!(
+                        installed_skill.join("references").join(span).is_file(),
+                        "installed {} names missing references/{span}",
+                        file.display()
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn run_agent_finish_journey(repo: &Path, agent_label: &str, pointer_rel: &str) {
+    let pointer_text = read_text(&repo.join(pointer_rel));
+    for expected in [
+        ".codeflow/ui/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui/scripts/new.py",
+        ".codeflow/ui/cf-ui/scripts/check.py",
+        ".codeflow/ui/cf-ui/scripts/bundle.py",
+        ".codeflow/ui/look/",
+    ] {
+        assert!(
+            pointer_text.contains(expected),
+            "{pointer_rel} must point to {expected}"
+        );
+    }
+
+    let page = repo.join(format!("pages/{agent_label}-status.html"));
+    let new_out = Command::new("python3")
+        .arg("-I")
+        .arg(repo.join(".codeflow/ui/cf-ui/scripts/new.py"))
+        .arg("status")
+        .arg(&page)
+        .output()
+        .expect("python3 runs new.py");
+    assert!(
+        new_out.status.success(),
+        "[{agent_label}] scripts/new.py failed:\n{}\n{}",
+        String::from_utf8_lossy(&new_out.stdout),
+        String::from_utf8_lossy(&new_out.stderr)
+    );
+    let filled = read_text(&page).replace("{{", "").replace("}}", "");
+    std::fs::write(&page, &filled).expect("write filled page");
+
+    let check_ok = Command::new("python3")
+        .arg("-I")
+        .arg(repo.join(".codeflow/ui/cf-ui/scripts/check.py"))
+        .arg(&page)
+        .output()
+        .expect("python3 runs check.py");
+    assert!(
+        check_ok.status.success(),
+        "[{agent_label}] scripts/check.py failed on generated page:\n{}\n{}",
+        String::from_utf8_lossy(&check_ok.stdout),
+        String::from_utf8_lossy(&check_ok.stderr)
+    );
+
+    let bundled = repo.join(format!("pages/{agent_label}-status-one-file.html"));
+    let bundle_out = Command::new("python3")
+        .arg("-I")
+        .arg(repo.join(".codeflow/ui/cf-ui/scripts/bundle.py"))
+        .arg(&page)
+        .arg(&bundled)
+        .output()
+        .expect("python3 runs bundle.py");
+    assert!(
+        bundle_out.status.success(),
+        "[{agent_label}] scripts/bundle.py failed:\n{}\n{}",
+        String::from_utf8_lossy(&bundle_out.stdout),
+        String::from_utf8_lossy(&bundle_out.stderr)
+    );
+    let check_bundled = Command::new("python3")
+        .arg("-I")
+        .arg(repo.join(".codeflow/ui/cf-ui/scripts/check.py"))
+        .arg(&bundled)
+        .output()
+        .expect("python3 checks bundled page");
+    assert!(
+        check_bundled.status.success(),
+        "[{agent_label}] scripts/check.py failed on bundled page:\n{}\n{}",
+        String::from_utf8_lossy(&check_bundled.stdout),
+        String::from_utf8_lossy(&check_bundled.stderr)
+    );
+
+    let bad_page = repo.join(format!("pages/{agent_label}-bad-colour.html"));
+    let mutated = filled.replacen(
+        "<main class=\"cfc-main\">",
+        "<main class=\"cfc-main\" style=\"color:#111111\">",
+        1,
+    );
+    std::fs::write(&bad_page, mutated).expect("write bad page");
+    let check_bad = Command::new("python3")
+        .arg("-I")
+        .arg(repo.join(".codeflow/ui/cf-ui/scripts/check.py"))
+        .arg(&bad_page)
+        .output()
+        .expect("python3 checks bad page");
+    assert!(
+        !check_bad.status.success(),
+        "[{agent_label}] scripts/check.py must refuse a page with its own literal colour"
+    );
+    let stdout = String::from_utf8_lossy(&check_bad.stdout);
+    assert!(
+        stdout.contains("colour:"),
+        "[{agent_label}] expected colour rule failure in check.py output:\n{stdout}"
+    );
+}
+
+#[test]
+fn cf_ui_scaffold_install_respects_ui_parts_and_keeps_no_skill_baselines() {
+    let root = repo_root();
+    let tmp_real = tempfile::tempdir().expect("tempdir");
+    let repo_real = tmp_real.path().join("repo-real");
+    seed_project(&repo_real, None);
+    let real_source = DirSource::new(root.join("assets"));
+    update(
+        &real_source,
+        &repo_real,
+        &UpdateOptions {
+            force: false,
+            binary_version: "4.4.0".to_string(),
+            diff_out: None,
+        },
+    )
+    .expect("update without [ui] succeeds");
+
+    for absent in [
+        ".claude/skills/cf-ui",
+        ".agents/skills/cf-ui",
+        ".codeflow/ui/cf-ui",
+    ] {
+        assert!(
+            !repo_real.join(absent).exists(),
+            "{absent} must not install without [ui] parts"
+        );
+    }
+
+    set_ui_toml(&repo_real, Some("[ui]\nparts = [\"skill\"]\n"));
+    update(
+        &real_source,
+        &repo_real,
+        &UpdateOptions {
+            force: false,
+            binary_version: "4.4.0".to_string(),
+            diff_out: None,
+        },
+    )
+    .expect("update with [ui] parts = [\"skill\"] succeeds");
+
+    let pointer_bytes = std::fs::read(pointer_skill_file()).expect("read pointer SKILL.md");
+    for agent_pointer in [
+        ".claude/skills/cf-ui/SKILL.md",
+        ".agents/skills/cf-ui/SKILL.md",
+    ] {
+        assert_eq!(
+            std::fs::read(repo_real.join(agent_pointer)).expect("read installed pointer"),
+            pointer_bytes,
+            "{agent_pointer} must match assets/base/agents/cf-ui-SKILL.md"
+        );
+        assert_eq!(
+            std::fs::read(repo_real.join(".codeflow/.baseline").join(agent_pointer))
+                .expect("read pointer baseline"),
+            pointer_bytes,
+            "pointer {agent_pointer} must keep its baseline copy"
+        );
+    }
+
+    let (skill_files, _) = tree_stats(&repo_real.join(".codeflow/ui/cf-ui"));
+    assert_eq!(
+        skill_files, 58,
+        "58 small-edition files under .codeflow/ui/cf-ui"
+    );
+    assert!(
+        !repo_real.join(".codeflow/.baseline/.codeflow/ui/cf-ui").exists(),
+        "no baseline copies may be written for merge = false cf-ui files"
+    );
+    for dir in [
+        repo_real.join(".claude/skills/cf-ui"),
+        repo_real.join(".agents/skills/cf-ui"),
+        repo_real.join(".codeflow/ui/cf-ui"),
+    ] {
+        assert_no_symlinks(&dir);
+    }
+}
+
+#[test]
+fn cf_ui_scaffold_install_and_finish_test() {
+    let root = repo_root();
+    let tmp_full = tempfile::tempdir().expect("tempdir");
+    let repo = tmp_full.path().join("repo-full");
+    seed_project(&repo, Some("[ui]\nparts = [\"skill\"]\n"));
+    let combined = SkillAndLookSource::new(&root);
+    update(
+        &combined,
+        &repo,
+        &UpdateOptions {
+            force: false,
+            binary_version: "4.4.0".to_string(),
+            diff_out: None,
+        },
+    )
+    .expect("update with skill + look succeeds");
+
     let installed_skill = repo.join(".codeflow/ui/cf-ui");
     let installed_look = repo.join(".codeflow/ui/look");
-    copy_tree(&small_skill_dir(), &installed_skill);
-    copy_tree(&ui_look_dir(), &installed_look);
+    let (skill_files, skill_bytes) = tree_stats(&installed_skill);
+    let (look_files, look_bytes) = tree_stats(&installed_look);
+    assert_eq!(skill_files, 58, "58 small-edition files under .codeflow/ui/cf-ui");
+    assert_eq!(look_files, 32, "32 look files under .codeflow/ui/look");
+    assert!(
+        !repo.join(".codeflow/.baseline/.codeflow/ui").exists(),
+        "no baseline copies under .codeflow/.baseline/.codeflow/ui"
+    );
+    assert_no_symlinks(&installed_look);
+
+    let manifest_state =
+        InstalledManifest::load_or_default(&repo, "4.4.0").expect("installed manifest loads");
+    for rel in [
+        ".claude/skills/cf-ui/SKILL.md",
+        ".agents/skills/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui/scripts/look.py",
+        ".codeflow/ui/look/cf-ui.css",
+        ".codeflow/ui/look/fonts/geist-latin-wght-normal.woff2",
+        ".codeflow/ui/look/licences/geist.txt",
+    ] {
+        let record = manifest_state
+            .files
+            .get(rel)
+            .unwrap_or_else(|| panic!("missing installed manifest record for {rel}"));
+        let disk = std::fs::read(repo.join(rel)).expect("read installed file");
+        assert_eq!(sha256_hex(&disk), record.sha256, "hash mismatch for {rel}");
+    }
+
+    let pointer_len = u64::try_from(
+        std::fs::read(pointer_skill_file())
+            .expect("read pointer SKILL.md")
+            .len(),
+    )
+    .expect("pointer length fits u64");
+    let pointer_total_bytes = pointer_len * 2;
+    let baseline_bytes = pointer_total_bytes;
+    eprintln!(
+        "installed cf-ui sizes (skill part): pointers=2 ({pointer_total_bytes} B), \
+         baselines=2 ({baseline_bytes} B), skill={skill_files} ({skill_bytes} B), \
+         look={look_files} ({look_bytes} B), total_files={}, total_bytes={}",
+        2 + skill_files + look_files + 2,
+        pointer_total_bytes + baseline_bytes + skill_bytes + look_bytes
+    );
+
     assert!(
         !installed_skill.join("look.txt").exists(),
         "no look.txt is present"
     );
 
-    // 1. scripts/look.py walks up and resolves .codeflow/ui/look without look.txt.
+    // scripts/look.py walks up from .codeflow/ui/cf-ui/scripts/ and finds .codeflow/ui/look.
     let probe = Command::new("python3")
         .arg("-I")
         .arg("-c")
@@ -149,83 +692,13 @@ fn cf_ui_look_py_finds_codeflow_ui_look_without_look_txt() {
         "scripts/look.py must find .codeflow/ui/look without look.txt"
     );
 
-    // 2. Start a page from a template with scripts/new.py, fill slots, pass check.py & bundle.py.
-    let page = repo.join("pages/status.html");
-    let new_out = Command::new("python3")
-        .arg("-I")
-        .arg(installed_skill.join("scripts/new.py"))
-        .arg("status")
-        .arg(&page)
-        .output()
-        .expect("python3 runs new.py");
-    assert!(
-        new_out.status.success(),
-        "scripts/new.py failed:\n{}\n{}",
-        String::from_utf8_lossy(&new_out.stdout),
-        String::from_utf8_lossy(&new_out.stderr)
-    );
-    let filled = read_text(&page).replace("{{", "").replace("}}", "");
-    std::fs::write(&page, &filled).expect("write filled page");
-
-    let check_ok = Command::new("python3")
-        .arg("-I")
-        .arg(installed_skill.join("scripts/check.py"))
-        .arg(&page)
-        .output()
-        .expect("python3 runs check.py");
-    assert!(
-        check_ok.status.success(),
-        "scripts/check.py failed on generated page:\n{}\n{}",
-        String::from_utf8_lossy(&check_ok.stdout),
-        String::from_utf8_lossy(&check_ok.stderr)
-    );
-
-    let bundled = repo.join("pages/status-one-file.html");
-    let bundle_out = Command::new("python3")
-        .arg("-I")
-        .arg(installed_skill.join("scripts/bundle.py"))
-        .arg(&page)
-        .arg(&bundled)
-        .output()
-        .expect("python3 runs bundle.py");
-    assert!(
-        bundle_out.status.success(),
-        "scripts/bundle.py failed:\n{}\n{}",
-        String::from_utf8_lossy(&bundle_out.stdout),
-        String::from_utf8_lossy(&bundle_out.stderr)
-    );
-    let check_bundled = Command::new("python3")
-        .arg("-I")
-        .arg(installed_skill.join("scripts/check.py"))
-        .arg(&bundled)
-        .output()
-        .expect("python3 checks bundled page");
-    assert!(
-        check_bundled.status.success(),
-        "scripts/check.py failed on bundled page:\n{}\n{}",
-        String::from_utf8_lossy(&check_bundled.stdout),
-        String::from_utf8_lossy(&check_bundled.stderr)
-    );
-
-    // 3. A page with a literal colour of its own is refused by check.py.
-    let bad_page = repo.join("pages/bad-colour.html");
-    let mutated = filled.replacen("<main class=\"cfc-main\">", "<main class=\"cfc-main\" style=\"color:#111111\">", 1);
-    std::fs::write(&bad_page, mutated).expect("write bad page");
-    let check_bad = Command::new("python3")
-        .arg("-I")
-        .arg(installed_skill.join("scripts/check.py"))
-        .arg(&bad_page)
-        .output()
-        .expect("python3 checks bad page");
-    assert!(
-        !check_bad.status.success(),
-        "scripts/check.py must refuse a page with its own literal colour"
-    );
-    let stdout = String::from_utf8_lossy(&check_bad.stdout);
-    assert!(
-        stdout.contains("colour:"),
-        "expected colour rule failure in check.py output:\n{stdout}"
-    );
+    assert_installed_skill_paths_exist(&installed_skill, &installed_look);
+    for (agent_label, pointer_rel) in [
+        ("claude", ".claude/skills/cf-ui/SKILL.md"),
+        ("agents", ".agents/skills/cf-ui/SKILL.md"),
+    ] {
+        run_agent_finish_journey(&repo, agent_label, pointer_rel);
+    }
 }
 
 #[test]
@@ -486,22 +959,28 @@ fn collect_scale_and_parts(dir: &Path) -> (BTreeMap<String, String>, Vec<(String
     (vars, rules)
 }
 
-fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let (base_vars, parts_rules) = collect_scale_and_parts(dir);
-
+fn extract_weight_and_space_tokens(
+    base_vars: &BTreeMap<String, String>,
+    parts_rules: &[(String, String)],
+    out: &mut BTreeMap<String, String>,
+) {
     for token in ["--cf-w-name", "--cf-w-label"] {
         if let Some(val) = base_vars.get(token) {
-            out.insert(format!("weight.{token}"), resolve_css_value(val, &base_vars));
+            out.insert(format!("weight.{token}"), resolve_css_value(val, base_vars));
         }
     }
-    for (sel, body) in &parts_rules {
+    for token in ["--cf-row", "--cf-pad", "--cf-gap"] {
+        if let Some(val) = base_vars.get(token) {
+            out.insert(format!("space.{token}"), resolve_css_value(val, base_vars));
+        }
+    }
+    for (sel, body) in parts_rules {
         if sel == ".cfc-bar b" {
             for (k, v) in parse_declarations(body) {
                 if k == "font-weight" {
                     out.insert(
                         "weight.heading".to_string(),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
@@ -510,25 +989,16 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
                 if k == "font-weight" {
                     out.insert(
                         "weight.label".to_string(),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
-        }
-    }
-
-    for token in ["--cf-row", "--cf-pad", "--cf-gap"] {
-        if let Some(val) = base_vars.get(token) {
-            out.insert(format!("space.{token}"), resolve_css_value(val, &base_vars));
-        }
-    }
-    for (sel, body) in &parts_rules {
-        if sel.contains("data-cf-density=\"compact\"") {
+        } else if sel.contains("data-cf-density=\"compact\"") {
             for (k, v) in parse_declarations(body) {
                 if matches!(k.as_str(), "--cf-row" | "--cf-pad" | "--cf-gap") {
                     out.insert(
                         format!("space.compact.{k}"),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
@@ -537,7 +1007,7 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
                 if matches!(k.as_str(), "--cf-row" | "--cf-pad" | "--cf-gap") {
                     out.insert(
                         format!("space.spacious.{k}"),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
@@ -546,7 +1016,7 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
                 if k == "gap" {
                     out.insert(
                         "space.stack-gap".to_string(),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
@@ -555,19 +1025,30 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
                 if k == "gap" {
                     out.insert(
                         "space.card-gap".to_string(),
-                        resolve_css_value(&v, &base_vars),
+                        resolve_css_value(&v, base_vars),
                     );
                 }
             }
         }
     }
+}
 
+fn extract_shadow_tokens(
+    dir: &Path,
+    base_vars: &BTreeMap<String, String>,
+    out: &mut BTreeMap<String, String>,
+) {
     if let Some(val) = base_vars.get("--cf-chosen-shadow") {
         out.insert(
             "shadow.light.--cf-chosen-shadow".to_string(),
-            resolve_css_value(val, &base_vars),
+            resolve_css_value(val, base_vars),
         );
     }
+    let shadow_alias_vars: BTreeMap<String, String> = base_vars
+        .iter()
+        .filter(|(vk, _)| vk.starts_with("--cf-shadow-x-") || vk.starts_with("--cf-mix-"))
+        .map(|(vk, vv)| (vk.clone(), vv.clone()))
+        .collect();
     let depth_rules = parse_top_level_rules(&read_text(&dir.join("depth.css")));
     for (sel, body) in &depth_rules {
         let side = if sel == "[data-cf-theme]" {
@@ -582,12 +1063,6 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
         };
         for (k, v) in parse_declarations(body) {
             if k == "--cf-shade" || k.starts_with("--cf-shade-") || k.starts_with("--cf-shadow-") {
-                let mut shadow_alias_vars = BTreeMap::new();
-                for (vk, vv) in &base_vars {
-                    if vk.starts_with("--cf-shadow-x-") || vk.starts_with("--cf-mix-") {
-                        shadow_alias_vars.insert(vk.clone(), vv.clone());
-                    }
-                }
                 out.insert(
                     format!("shadow.{side}.{k}"),
                     resolve_css_value(&v, &shadow_alias_vars),
@@ -595,6 +1070,13 @@ fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
             }
         }
     }
+}
+
+fn extract_shared_tokens(dir: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let (base_vars, parts_rules) = collect_scale_and_parts(dir);
+    extract_weight_and_space_tokens(&base_vars, &parts_rules, &mut out);
+    extract_shadow_tokens(dir, &base_vars, &mut out);
     out
 }
 
