@@ -139,26 +139,40 @@ const KINDS = [
   [/^font-size$/, 'size of type'], [/^font-weight$/, 'weight'], [/^font$/, 'font'], [/^line-height$/, 'line height'],
   [/^letter-spacing$/, 'letter spacing'],
   [/^(padding|margin|gap|row-gap|column-gap|inset|top|right|bottom|left|padding-.*|margin-.*|inset-.*|scroll-.*|text-indent|outline-offset)$/, 'space'],
-  [/^(width|height|min-.*|max-.*|flex-basis|grid-template-.*|grid-auto-.*|block-size|inline-size)$/, 'size'],
+  [/^(width|height|min-.*|max-.*|flex|flex-basis|grid-template-.*|grid-auto-.*|block-size|inline-size)$/, 'size'],
   [/^border-.*radius$/, 'radius'], [/^(box-shadow|text-shadow)$/, 'shadow'],
   [/^(border|border-(?!.*radius).*|outline|outline-width|stroke-width|text-decoration.*)$/, 'line'],
   [/^(color|background|background-color|background-image|fill|stroke|caret-color|accent-color|border-color|outline-color)$/, 'colour'],
+  [/^(transition|transition-duration|transition-delay|transition-timing-function|animation|animation-duration|animation-delay|animation-timing-function)$/, 'motion'],
+  [/^(transform|translate)$/, 'move'],
 ];
+/** Custom properties that a sheet sets for its own rules. Any other custom property in a sheet is checked as 'custom':
+ *  it may hold no colour and no length, because a token file is the place for those. */
 const LOCAL = { '--cl': 'size', '--cell': 'space' };
-const kindOf = (prop) => LOCAL[prop] ?? (prop.startsWith('--') ? null : KINDS.find(([rx]) => rx.test(prop))?.[1] ?? null);
-const LITERAL = /#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)|(?<![\w.#-])-?\d*\.?\d+(?:px|rem|em|ch|vw|vh|%)(?![\w-])|(?<![\w.#%-])-?\d*\.?\d+(?![\w.%(-])/g;
+const kindOf = (prop) => LOCAL[prop] ?? (prop.startsWith('--cf-shadow-') ? 'shadow' : prop.startsWith('--') ? 'custom' : KINDS.find(([rx]) => rx.test(prop))?.[1] ?? null);
+const UNITS = 'px|rem|em|ex|ch|cap|ic|lh|rlh|vw|vh|vi|vb|vmin|vmax|dvw|dvh|dvi|dvb|dvmin|dvmax|svw|svh|svi|svb|svmin|svmax|lvw|lvh|lvi|lvb|lvmin|lvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|pt|pc|cm|mm|in|q|ms|s|%';
+const LITERAL = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^)]*\\)|\\bcubic-bezier\\([^)]*\\)|(?<![\\w.#-])-?\\d*\\.?\\d+(?:${UNITS})(?![\\w-])|(?<![\\w.#%-])-?\\d*\\.?\\d+(?![\\w.%(-])`, 'gi');
+/** The named colours of CSS. transparent and currentColor stay allowed: they carry no colour of a look. */
+const NAMED = new RegExp(`(?<![\\w-])(?:${'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen'.replace(/ /g, '|')})(?![\\w-])`, 'gi');
 
 /** Every literal design value of a declaration, as words that say where it is. Mirrors what may stay fixed:
  *  zero, 100 % and 50 %, a hairline of 1 to 3 px in a border, outline or 0 0 0 ring (the tokens have no line width),
- *  a 1 px hidden box, and the drawing geometry of a mark in a background. */
+ *  a 1 px hidden box, and the drawing geometry of a mark in a background.
+ *  Not checked, because they hold no value of a look: z-index, opacity, order and flex grow or shrink factors,
+ *  counts in repeat() and fr shares of a grid, aspect-ratio, angles and scale factors of a transform (its lengths
+ *  are checked), the drawing paths of an inline SVG image, the system colours of forced
+ *  colours (Canvas, CanvasText and the like) and a unitless number in a custom property. */
 const literalsOf = (prop, value) => {
   const kind = kindOf(prop);
   if (!kind) return [];
   const v = withoutCalls(value), found = [];
+  if (['colour', 'line', 'shadow', 'custom'].includes(kind)) for (const m of v.matchAll(NAMED)) found.push(m[0]);
   const mixes = [...v.matchAll(/\bcolor-mix\(/g)].map((m) => [m.index, closeOf(v, m.index + m[0].length)]);
   for (const m of v.matchAll(LITERAL)) {
     const lit = m[0], inMix = mixes.some(([a, b]) => m.index > a && m.index < b);
-    if (/^#|^rgb/.test(lit)) { found.push(lit); continue; }
+    if (/^#|^[a-z-]+\(/i.test(lit)) { found.push(lit); continue; }
+    if (kind === 'motion') { if (/\d(?:m?s)$/i.test(lit) && Number(lit.replace(/m?s$/i, '')) !== 0) found.push(lit); continue; }
+    if (kind === 'custom' && !/[a-z%]$/i.test(lit)) continue;
     const unit = lit.match(/[a-z%]+$/)?.[0] ?? '';
     const num = Number(lit.replace(/[a-z%]+$/, ''));
     if (unit === '') {
@@ -167,8 +181,9 @@ const literalsOf = (prop, value) => {
       continue;
     }
     if (inMix && unit === '%') { found.push(lit); continue; }
-    if (num === 0 || ['100%', '50%', '100vh', '100vw'].includes(lit.replace(/^-/, ''))) continue;
+    if (num === 0 || /^-?(?:100%|50%|100[dsl]?v[hwib])$/i.test(lit)) continue;
     if (kind === 'colour') continue;
+    if (kind === 'move') { found.push(lit); continue; }
     const hair = unit === 'px' && [1, 2, 3].includes(Math.abs(num));
     if (hair && (kind === 'line' || prop === 'outline-offset')) continue;
     if (hair && kind === 'shadow' && /(?:^|[ ,])0 0 0 $/.test(v.slice(0, m.index))) continue;
@@ -194,6 +209,23 @@ test('the sheets read every type size, weight, line height, letter spacing, spac
   assert.deepEqual(fixed, [], `${fixed.length} values are written as literals instead of tokens`);
 });
 
+test('the check of literals sees flex shorthands, custom properties, named colours, motion and every length unit', () => {
+  const seen = (prop, value) => literalsOf(prop, value).length > 0;
+  for (const [prop, value] of [
+    ['flex', '1 1 calc(5 * 3px)'], ['flex', '0 0 12rem'], ['--gutter', '14px'], ['--ink', 'rgb(0 0 0 / .5)'], ['--ink', 'hsl(0 0% 0%)'],
+    ['--ink', 'Navy'], ['color', 'white'], ['background', 'oklch(50% .1 200)'], ['border', '1px solid tomato'],
+    ['box-shadow', '0 0 0 2px black'], ['height', '60dvh'], ['max-height', '40svh'], ['width', '30vmin'], ['width', '20cqi'],
+    ['padding', '1ex'], ['margin', '2lh'], ['font-size', '11pt'], ['transition', 'opacity 120ms'], ['animation', 'spin 1s linear'],
+    ['transition', 'transform var(--cf-dur-1, 140ms)'], ['transition-timing-function', 'cubic-bezier(.2, .7, .2, 1)'],
+    ['transform', 'translateY(-2px)'], ['transform', 'translateX(24px) rotate(45deg)'],
+  ]) assert.ok(seen(prop, value), `${prop}: ${value} is not seen`);
+  for (const [prop, value] of [
+    ['flex', '1'], ['flex', '1 1 0'], ['--n', '3'], ['color', 'transparent'], ['color', 'currentColor'], ['height', '100dvh'],
+    ['transition', 'opacity var(--cf-dur-1) var(--cf-ease)'], ['transition', 'none'], ['border', '1px solid var(--cf-line)'],
+    ['transform', 'rotate(45deg)'], ['transform', 'translateY(calc(-1 * var(--cf-move-1)))'], ['transform', 'none'],
+  ]) assert.deepEqual(literalsOf(prop, value), [], `${prop}: ${value} holds no design value`);
+});
+
 test('the paper colours of depth.css read tokens', () => {
   const print = read('look/depth.css').match(/\[data-cf-theme\]\[data-cf-theme\]\[data-cf-theme\] \{ --cf-text:[^}]*\}/)?.[0] ?? '';
   assert.ok(print.length > 0, 'the paper rule for Clear is missing');
@@ -205,7 +237,7 @@ test('every token that the sheets read from the scale is defined in scale.css', 
   const defined = new Set([...scale.matchAll(/(--cf-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
   const used = new Set();
   for (const path of ['look/parts.css', 'parts/parts.css', 'look/depth.css']) {
-    for (const m of read(path).matchAll(/var\((--cf-(?:fw|fs-x|lh|ls|space|size|radius-x|stroke|shadow-x|mix|print|on-bar|shade-press)[a-z0-9-]*)\)/g)) used.add(m[1]);
+    for (const m of read(path).matchAll(/var\((--cf-(?:fw|fs-x|lh|ls|space|size|basis|move|radius-x|stroke|shadow-x|mix|print|paper|on-bar|shade-press)[a-z0-9-]*)\)/g)) used.add(m[1]);
   }
   assert.ok(used.size > 100);
   for (const name of used) assert.ok(defined.has(name), `${name} is read but not defined in scale.css`);

@@ -3,22 +3,22 @@
  "note": "Layer 4. Colour helps, the word always stands beside the sign. Honour NO_COLOR and a pipe: then no colour and the plain sign.",
  "colours": {
   "light": {
-   "text": "#14161a",
-   "muted": "#566070",
+   "text": "#1c2d34",
+   "muted": "#495e68",
    "positive": "#227848",
-   "info": "#1c5bd0",
+   "info": "#256d8b",
    "warning": "#955200",
    "danger": "#c02b25",
-   "command": "#4338ca"
+   "command": "#2a6d89"
   },
   "dark": {
-   "text": "#eceef2",
-   "muted": "#a3aab7",
+   "text": "#e1e9ed",
+   "muted": "#a3b2ba",
    "positive": "#66c48a",
-   "info": "#7fafff",
+   "info": "#86c8e7",
    "warning": "#f1b450",
    "danger": "#ff8d84",
-   "command": "#a9acff"
+   "command": "#89c8e5"
   }
  },
  "ansi16": {
