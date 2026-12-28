@@ -325,6 +325,89 @@ mod tests {
         assert!(own_date_warning(&record("todo", "2027-01-02"), text).is_none());
     }
 
+    /// Only a real calendar day with nothing glued to it counts, and a record
+    /// whose `created` is malformed gets no warning.
+    #[test]
+    fn only_a_real_calendar_day_counts() {
+        for not_a_day in [
+            "by 2027-13-45",
+            "by 2027-02-30",
+            "by 2027-02-29",
+            "by 2027-00-10",
+            "build x2027-01-07",
+            "build 2027-01-07x",
+            "at 2027-01-07T10:00",
+            "pin SPC-001@2027-01-07",
+        ] {
+            assert!(!holds_iso_day(not_a_day), "{not_a_day}");
+            let estimate = format!("- Remaining: 4 agent hours, {not_a_day}");
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(&estimate)).is_none(),
+                "{not_a_day}"
+            );
+        }
+        for day in ["by 2028-02-29", "on 2027-01-07.", "(2027-12-31)"] {
+            assert!(holds_iso_day(day), "{day}");
+        }
+        let milestone = body("- Milestone scenario: 2027-01-07");
+        for created in ["2026-12-27junk", "2026-12-32", "2027-1-2"] {
+            assert!(
+                own_date_warning(&record("todo", created), &milestone).is_none(),
+                "{created}"
+            );
+        }
+    }
+
+    /// Each day is judged by itself: a source covers only its own day, and a
+    /// day whose source stands with it gets no warning. The warning informs
+    /// only; it names the line and never refuses the record.
+    #[test]
+    fn each_day_is_judged_by_itself() {
+        let two = "- Outside dates: 2027-01-15, set by the regulator; 2027-01-20";
+        let warning = own_date_warning(&record("todo", "2027-01-02"), &body(two))
+            .expect("the second day names nobody who set it");
+        assert!(
+            warning.message.contains("2027-01-20"),
+            "{}",
+            warning.message
+        );
+        for line in [
+            "- Outside dates: 2027-01-15, set by the regulator; 2027-01-20, set by the user",
+            "- Remaining: 6 agent hours; review sitting 2027-01-15, set by the release owner",
+            "- Outside dates: set by the user: 2027-01-15",
+        ] {
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(line)).is_none(),
+                "{line}"
+            );
+        }
+        let glued = "- Outside dates: 2027-01-15 and 2027-01-20, set by the user";
+        assert!(
+            own_date_warning(&record("todo", "2027-01-02"), &body(glued)).is_some(),
+            "the first day has no source of its own"
+        );
+    }
+
+    /// The warning shows the line as read, without its HTML comment.
+    #[test]
+    fn the_warning_prints_the_text_without_the_comment() {
+        let estimate = "- Remaining: done by 2027-01-07 <!-- private note -->";
+        let warning = own_date_warning(&record("todo", "2027-01-02"), &body(estimate))
+            .expect("a day of its own");
+        assert!(
+            warning
+                .message
+                .contains("`- Remaining: done by 2027-01-07`"),
+            "{}",
+            warning.message
+        );
+        assert!(
+            !warning.message.contains("private note"),
+            "{}",
+            warning.message
+        );
+    }
+
     #[test]
     fn only_a_whole_day_counts() {
         assert!(holds_iso_day("by 2027-01-07"));
