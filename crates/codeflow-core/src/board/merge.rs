@@ -186,11 +186,17 @@ pub fn task_of_branch_name(branch: &crate::git::GitName) -> Option<String> {
         return None;
     }
     let digits = bytes[slash + 1..].strip_prefix(b"TSK-")?;
-    let count = digits.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let count = digits
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
     if count == 0 || !matches!(digits.get(count), None | Some(b'-')) {
         return None;
     }
-    let number: String = digits[..count].iter().map(|digit| char::from(*digit)).collect();
+    let number: String = digits[..count]
+        .iter()
+        .map(|digit| char::from(*digit))
+        .collect();
     Some(format!("TSK-{number}"))
 }
 

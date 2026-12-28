@@ -327,7 +327,10 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
             // CodeFlow names its refusal files in ASCII. One whose name is
             // not UTF-8 but starts like them cannot be read by that name,
             // so the log is not complete: say so, never count it as none.
-            if name.as_encoded_bytes().starts_with(files::REFUSALS.as_bytes()) {
+            if name
+                .as_encoded_bytes()
+                .starts_with(files::REFUSALS.as_bytes())
+            {
                 return Err(LedgerError::Corrupt(format!(
                     "{}/{} has a name that is not UTF-8, so its refusals cannot be read",
                     files::REFUSALS,
