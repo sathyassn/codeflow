@@ -6,7 +6,7 @@
   "files": {
     "board/index.ts": "ee68ccff88b05f59c4eb9a9eb710234f768b13d64bb338cb8638f28d4a6c1401",
     "board/types.ts": "e65969988e6d3a375e3d2f3023cca55e3b2d9153acdd94523fa5f2ea818d1fa3",
-    "look/MANIFEST.json": "8ae8c85e0f771502ba103e65514810615569aadc54daab6354cbeef3bfe366cd",
+    "look/MANIFEST.json": "3a51154e5515a1285cf8cb03ce9f4fe4d136f1b220421175558090dbe527fb9b",
     "look/cf-ui.css": "ea119f72acba903e5925334d4464a303bc2335b8e776baa18032ce6c210c6b04",
     "look/cf-ui.js": "70f4d49fd9ec1bb2ceb0b51a63870c1b35faa52492ce6194a7db911b40129513",
     "look/data/work.example.json": "9bff727c65023f1bcc19efa234ceac4d4bedf4cdd6df285ece49782678eeb882",
@@ -28,7 +28,7 @@
     "look/marks.json": "d617da9765109fb7641595028b0bc7ccbdf3ab8b77b060682e4b9470617c4185",
     "look/parts.css": "fce36373ed438d3727e2fa497b23a19384c3d05173c2462aaae6d57a953a4cdd",
     "look/radius.json": "774160dbe3eb8adc1592df964e808fa64ccef93c632bd16b5eb75304452251d0",
-    "look/scale.css": "241f1c609dc45e5a8e4ff1ef044f0cd8f6f183d58cec818bad0e00cd7ba94b8d",
+    "look/scale.css": "9cf9a0ce203a767142a974ab20f6658a23b39d6c4d18e179d5bccd8a42069fea",
     "look/settings.js": "45483319b420be30d8e4a753de297054d2874a0dc9c106d5f3c2d9958da42285",
     "look/states.json": "1356821a7b204d2f70baf07494a132ab1277af5e2f25286191bedbfb96684f0f",
     "look/terminal.json": "420dfd09cf937cc14e584601b4d09c9310a0cde66887e15c6657cf546e0d9bcc",

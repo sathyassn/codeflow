@@ -22,6 +22,7 @@
    spacing and sizes hold on a page that sets no theme. */
 :root, [data-cf-theme] {
   --cf-fw-regular: 400; --cf-fw-medium: 430; --cf-fw-semibold: 500; --cf-fw-bold: 700;
+  --cf-w-name: var(--cf-fw-semibold); --cf-w-label: var(--cf-fw-medium);
   --cf-fs-x-1: 10px; --cf-fs-x-2: 13px; --cf-fs-x-3: 13.5px; --cf-fs-x-4: 28px; --cf-fs-x-5: 46px;
   --cf-fs-x-em-1: .92em;
   --cf-fs-x-vw-1: 4.4vw;
