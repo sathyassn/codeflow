@@ -193,8 +193,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // Once a verdict is chosen, no text still asks for it: the restore notice
   // and the status line lose the sentence about the cleared one.
   const dropAgain = (): void => {
-    setRestoreNotice((notice) => notice?.replace(VERDICT_AGAIN, "") ?? null);
-    setStatus((current) => current.replace(VERDICT_AGAIN, ""));
+    setRestoreNotice((notice) => (notice && withoutAgain(notice)) || null);
+    setStatus((current) => withoutAgain(current) || "Ready for review.");
   };
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
@@ -2530,14 +2530,23 @@ function clearDraft(sessionId: string): void {
 const VERDICT_CLEARED = "Your verdict for the earlier version does not count for this one.";
 const VERDICT_AGAIN = ` ${VERDICT_CLEARED} Choose it again.`;
 
+/** A text without the sentence about a cleared verdict; empty when it was only that. */
+function withoutAgain(text: string): string {
+  return text === VERDICT_AGAIN.trim() ? "" : text.replace(VERDICT_AGAIN, "");
+}
+
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
   // A draft that names no revision counts as older.
   const older = draft.revision !== revision;
-  const from = older && Number.isSafeInteger(draft.revision) ? ` from revision ${draft.revision}` : "";
+  const from = older && Number.isSafeInteger(draft.revision) ? ` of revision ${draft.revision}` : "";
   const again = (older && draft.verdict) || draft.verdictCleared ? VERDICT_AGAIN : "";
-  if (!draft.notes.length) return `Restored your unsent review${from}.${again}`;
-  const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
+  // A draft may have been sent with its receipt lost: the words say "your
+  // draft", never that it was not sent.
+  const restored = draft.notes.length || draft.instruction.trim() || draft.editor || (draft.verdict && !older);
+  if (!restored) return again.trim() || null;
+  if (!draft.notes.length) return `Restored your draft${from}.${again}`;
+  const count = `${draft.notes.length} ${draft.notes.length === 1 ? "note" : "notes"} from your draft`;
   return older
     ? `Restored ${count}${from}. A note on a block that changed may be refused when you submit; edit or remove it then.${again}`
     : `Restored ${count}.${again}`;

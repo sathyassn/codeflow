@@ -37,10 +37,10 @@ export async function checkUnsentReview(browser, origin) {
   };
 
   for (const { name, entered, notice } of [
-    { name: "a verdict and a summary", entered: { verdict: "request_changes", summary: "Name the owner.", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a verdict alone", entered: { verdict: "approve", summary: "", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a summary alone", entered: { verdict: "", summary: "Only a summary.", notes: [] }, notice: "Restored your unsent review." },
-    { name: "a note, a verdict and a summary", entered: { verdict: "approve_with_notes", summary: "All three.", notes: ["A saved note."] }, notice: "Restored 1 unsent note." },
+    { name: "a verdict and a summary", entered: { verdict: "request_changes", summary: "Name the owner.", notes: [] }, notice: "Restored your draft." },
+    { name: "a verdict alone", entered: { verdict: "approve", summary: "", notes: [] }, notice: "Restored your draft." },
+    { name: "a summary alone", entered: { verdict: "", summary: "Only a summary.", notes: [] }, notice: "Restored your draft." },
+    { name: "a note, a verdict and a summary", entered: { verdict: "approve_with_notes", summary: "All three.", notes: ["A saved note."] }, notice: "Restored 1 note from your draft." },
   ]) {
     await run(`${name} come back after a reload, and not once sent or cleared`, async (page, sent) => {
       for (const body of entered.notes) await saveDocumentNote(page, body);
@@ -179,8 +179,8 @@ export async function checkUnsentReview(browser, origin) {
   // The page is at revision 1; a draft from revision 0, or one that names no
   // revision, was written for an older document.
   for (const { name, revision, notice } of [
-    { name: "an older revision", revision: 0, notice: "Restored your unsent review from revision 0. Your verdict for the earlier version does not count for this one. Choose it again." },
-    { name: "no revision", revision: undefined, notice: "Restored your unsent review. Your verdict for the earlier version does not count for this one. Choose it again." },
+    { name: "an older revision", revision: 0, notice: "Restored your draft of revision 0. Your verdict for the earlier version does not count for this one. Choose it again." },
+    { name: "no revision", revision: undefined, notice: "Restored your draft. Your verdict for the earlier version does not count for this one. Choose it again." },
   ]) {
     await run(`a verdict from a draft of ${name} is chosen again, and the summary stays`, async (page) => {
       await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
@@ -231,7 +231,7 @@ export async function checkUnsentReview(browser, origin) {
     await reload(page);
     await reload(page);
     assert.deepEqual(await shownReview(page), { verdict: "", summary: "", notes: ["A saved note."] });
-    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), `Restored 1 unsent note. ${AGAIN}`);
+    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), `Restored 1 note from your draft. ${AGAIN}`);
     assert.equal((await storedDraft(page))?.verdictCleared, true);
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     assert.equal((await storedDraft(page))?.verdictCleared, undefined, "a chosen verdict kept the mark");
@@ -684,7 +684,7 @@ export async function checkUnsentReview(browser, origin) {
     assert.match(await page.locator(".cf-revision").innerText(), /2$/, "the page did not load the newer revision");
     // The service may hold the earlier review: the words claim nothing about it.
     assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(),
-      "Restored your unsent review from revision 1. Your verdict for the earlier version does not count for this one. Choose it again.");
+      "Restored your draft of revision 1. Your verdict for the earlier version does not count for this one. Choose it again.");
     assert.equal((await page.locator("body").innerText()).includes("not sent"), false, "the page says the earlier review was not sent");
     // The verdict was cleared with the newer revision: Submit asks for it.
     await page.getByTestId("submit-all").click();

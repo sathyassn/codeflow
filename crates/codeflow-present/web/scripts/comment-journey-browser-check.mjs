@@ -261,7 +261,7 @@ try {
       await showNotes();
       await verify('restored drafts are named in the panel and can be dismissed', async () => {
         const notice = page.getByTestId('notes-dock').getByTestId('restore-notice');
-        assert.match(await notice.innerText(), /Restored 5 unsent notes/);
+        assert.match(await notice.innerText(), /Restored 5 notes from your draft/);
         assert.equal(await page.getByTestId('toast').count(), 0);
         await shot('restored');
         await notice.getByRole('button', { name: 'Dismiss' }).click();

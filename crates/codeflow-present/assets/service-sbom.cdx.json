@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-T5UMGVAO.js.br",
-      "name": "service/app-T5UMGVAO.js.br",
+      "bom-ref": "service/app-PH2X244S.js.br",
+      "name": "service/app-PH2X244S.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "935c8daca462afbc4629fefbc2cddcfbc80c301d10553e8f97bf55d2ceb0013f"
+          "content": "0fa548b81545c949a9243579f25847df2605916e7f1720c49a018029fca3afc3"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-T5UMGVAO.js.gz",
-      "name": "service/app-T5UMGVAO.js.gz",
+      "bom-ref": "service/app-PH2X244S.js.gz",
+      "name": "service/app-PH2X244S.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a9137515b964e971f8977cc2ad4c64f8e76cb8b72645fcac9afc8b39ea615d61"
+          "content": "a510746f19397cb16fac724c1511dbc4c11dbc7b7eefabaf5070fd8a26846fbd"
         }
       ]
     },
