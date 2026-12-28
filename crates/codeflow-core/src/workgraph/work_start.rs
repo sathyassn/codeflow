@@ -947,6 +947,20 @@ pub fn declared_work_target_at_revision(
     )
 }
 
+/// The id of the task record a work branch claims, read at `revision`, so a
+/// message about its declared target can name the record to correct.
+///
+/// # Errors
+///
+/// Returns an error when the policy or the records at `revision` cannot be read.
+pub fn declared_work_record_id_at_revision(
+    repo_root: &Path,
+    branch: &str,
+    revision: &str,
+) -> Result<Option<String>, WorkStartError> {
+    Ok(declared_work_record_at_revision(repo_root, branch, revision)?.map(|record| record.id))
+}
+
 /// The task record a work branch claims, read at `revision`.
 fn declared_work_record_at_revision(
     repo_root: &Path,

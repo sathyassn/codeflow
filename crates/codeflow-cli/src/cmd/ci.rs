@@ -278,6 +278,18 @@ fn resolve_step_timeout(
     resolve_step_timeout_env(environment)
 }
 
+/// The range the run compares, set once when the commit range is read, so a
+/// step that runs out of time names its base and its size.
+static COMPARED_RANGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `"; it was comparing base B with head H, N commit(s)"` once the range is
+/// known, else nothing.
+fn compared_range() -> String {
+    COMPARED_RANGE
+        .get()
+        .map_or_else(String::new, |range| format!("; it was comparing {range}"))
+}
+
 fn step_timeout_violation(
     rule: &str,
     step: &str,
@@ -292,9 +304,10 @@ fn step_timeout_violation(
     Violation::always_blocking(
         rule,
         format!(
-            "step {step} timed out after {} (limit {}{progress})",
+            "step {step} timed out after {} (limit {}{progress}{})",
             format_elapsed(elapsed),
-            format_elapsed(limit)
+            format_elapsed(limit),
+            compared_range()
         ),
         STEP_TIMEOUT_REMEDY,
     )
@@ -386,9 +399,10 @@ impl StepGuard {
                         let violation =
                             step_timeout_violation(STEP_TIMEOUT_RULE, name, None, elapsed, limit);
                         emit_progress(&format!(
-                            "codeflow ci: step {name}: timed out after {} (limit {})",
+                            "codeflow ci: step {name}: timed out after {} (limit {}{})",
                             format_elapsed(elapsed),
-                            format_elapsed(limit)
+                            format_elapsed(limit),
+                            compared_range()
                         ));
                         emit_progress(&violation.render("ci"));
                         emit_progress("codeflow ci: FAILED — 1 blocking, 0 warning(s)");
@@ -441,10 +455,11 @@ impl StepGuard {
         let elapsed = self.started.elapsed();
         if elapsed >= self.limit {
             emit_progress(&format!(
-                "codeflow ci: step {}: timed out after {} (limit {})",
+                "codeflow ci: step {}: timed out after {} (limit {}{})",
                 self.name,
                 format_elapsed(elapsed),
-                format_elapsed(self.limit)
+                format_elapsed(self.limit),
+                compared_range()
             ));
             return Err(step_timeout_violation(
                 STEP_TIMEOUT_RULE,
@@ -469,10 +484,11 @@ impl StepGuard {
         self.disarm();
         self.finished = true;
         emit_progress(&format!(
-            "codeflow ci: step {}: timed out after {} (limit {})",
+            "codeflow ci: step {}: timed out after {} (limit {}{})",
             self.name,
             format_elapsed(elapsed),
-            format_elapsed(self.limit)
+            format_elapsed(self.limit),
+            compared_range()
         ));
     }
 }
@@ -2212,6 +2228,11 @@ fn evaluate_enumerated_commits(
         total - merges,
         merges
     );
+    let _ = COMPARED_RANGE.set(format!(
+        "base {} with head {}, {total} commit(s)",
+        short(&base_sha),
+        short(head)
+    ));
     let mut violations = Vec::new();
     for (idx, commit) in commits.iter().enumerate() {
         if Instant::now() >= deadline {
@@ -6230,6 +6251,22 @@ mod tests {
         );
         assert!(v.message.contains("0.50s"), "{}", v.message);
         assert!(v.message.contains("0.25s"), "{}", v.message);
+        // Once the range is read, a timeout names its base and size. The
+        // value is process-wide, so another test may have set it first.
+        let _ = COMPARED_RANGE.set("base 0123abcd with head 4567ef01, 3671 commit(s)".into());
+        let named = step_timeout_violation(
+            STEP_TIMEOUT_RULE,
+            "work-records",
+            None,
+            Duration::from_millis(500),
+            Duration::from_millis(250),
+        );
+        assert!(
+            named.message.contains("; it was comparing base ")
+                && named.message.contains(" commit(s))"),
+            "{}",
+            named.message
+        );
         let rendered = v.render("ci");
         assert!(rendered.contains("--step-timeout-seconds"), "{rendered}");
         assert!(codeflow_core::hooks::is_rule_id(STEP_TIMEOUT_RULE));

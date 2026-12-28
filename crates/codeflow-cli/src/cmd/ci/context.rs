@@ -61,14 +61,29 @@ pub(super) fn resolve(
                     .map(|name| (name, "branch declared target"))
             })
         {
-            if let Some(tip) = local_base(
+            let tip = local_base(
                 root,
                 target,
                 source,
                 &branch,
                 &head,
                 explicit_target.is_some(),
-            )? {
+            )?;
+            // A declared target that the default branch has long passed
+            // would compare the head with every commit since the target
+            // forked; the default branch is the base instead (Platform,
+            // 2026-12-28: one commit judged against 3,671).
+            let tip = match tip {
+                Some(tip)
+                    if explicit_target.is_none()
+                        && far_behind(root, &tip, &head, &base_candidates)? =>
+                {
+                    warn_far_behind(root, target, &branch, &head, &base_candidates);
+                    None
+                }
+                tip => tip,
+            };
+            if let Some(tip) = tip {
                 base_candidates = vec![tip];
                 range_source = format!(
                     "{source} '{}' for branch '{}'",
@@ -304,8 +319,13 @@ fn local_base(
     }
     let reason = if local.is_some() {
         "exists only as a local branch, which cannot supply a declared base".to_string()
-    } else {
+    } else if explicit {
         "does not resolve".to_string()
+    } else {
+        format!(
+            "does not resolve: the target of this record no longer exists; correct integration_target in {}",
+            record_name(root, branch, head)
+        )
     };
     let warning = codeflow_core::remedy::Finding::new(
         format!("{source} '{target}' {reason}; base falls back to the policy protected branches"),
@@ -313,6 +333,71 @@ fn local_base(
     );
     println!("{}", warning.line("codeflow ci", "warning"));
     Ok(None)
+}
+
+/// Whether the declared target's tip `tip` is far behind the default branch
+/// for `head`: the head's merge-base with the default branch (the first of
+/// `defaults` that resolves) is newer than, a descendant of, its merge-base
+/// with the target. Every commit the head adds over the default branch is
+/// then also counted against the target, together with every commit the
+/// default branch gained since the target forked. Two cheap merge-base
+/// reads decide it, before any range is compared.
+fn far_behind(root: &Path, tip: &str, head: &str, defaults: &[String]) -> Result<bool, String> {
+    let Some(default_tip) = resolve_base(root, defaults)? else {
+        return Ok(false);
+    };
+    let repository = repo::open(root)?.ok_or("repository is absent")?;
+    let commit = |revision: &str| {
+        repository
+            .revparse_single(revision)
+            .and_then(|object| object.peel_to_commit())
+            .map(|commit| commit.id())
+            .map_err(|error| error.to_string())
+    };
+    let (tip, head, default_tip) = (commit(tip)?, commit(head)?, commit(&default_tip)?);
+    if tip == default_tip {
+        return Ok(false);
+    }
+    let merge_base = |other| {
+        history::merge_base_opt(&repository, head, other).map_err(|error| error.to_string())
+    };
+    let (Some(to_default), Some(to_target)) = (merge_base(default_tip)?, merge_base(tip)?) else {
+        return Ok(false);
+    };
+    Ok(to_default != to_target
+        && history::descendant_of(&repository, to_default, to_target)
+            .map_err(|error| error.to_string())?)
+}
+
+/// Say at once that the declared target is far behind the default branch,
+/// which becomes the base; the run goes on and is not refused for it.
+fn warn_far_behind(root: &Path, target: &str, branch: &str, head: &str, defaults: &[String]) {
+    let default = defaults
+        .first()
+        .map_or_else(|| "the default branch".to_string(), |name| normalize(name));
+    let warning = codeflow_core::remedy::Finding::new(
+        format!(
+            "branch declared target '{}': the target of this record is far behind {}; correct integration_target in {}; the base is {} instead, so the target's own history is not compared",
+            codeflow_core::git::display_text(target),
+            codeflow_core::git::display_text(&default),
+            record_name(root, branch, head),
+            codeflow_core::git::display_text(&default),
+        ),
+        codeflow_core::remedy::CI_BASE_UNRESOLVED.remedy(),
+    );
+    println!("{}", warning.line("codeflow ci", "warning"));
+}
+
+/// The id of the task record the branch claims at `head`, for a message
+/// that asks to correct it.
+fn record_name(root: &Path, branch: &str, head: &str) -> String {
+    match codeflow_core::workgraph::declared_work_record_id_at_revision(root, branch, head) {
+        Ok(Some(id)) => id,
+        _ => format!(
+            "the task record of branch '{}'",
+            codeflow_core::git::display_text(branch)
+        ),
+    }
 }
 
 fn head_context(
