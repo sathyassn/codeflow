@@ -4937,7 +4937,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "crates/codeflow-core/src/validate/mod.rs",
         "validate_task_frontmatter",
         "trim",
-        3,
+        2,
         "schema-reject-only",
     ),
     // TSK-1516: a record that is not UTF-8 gets no ledger-citation finding, as the separate pass's read_to_string skipped it; the same read's parse_frontmatter rejects it and lint_adrs, lint_epics or parse_task_graph_record reports it.
