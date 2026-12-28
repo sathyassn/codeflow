@@ -3744,7 +3744,7 @@ fn unknown_tilde_rest(word: &str) -> Option<&str> {
 /// The most directory entries one glob expansion reads before it stops. It
 /// bounds the expanded candidate list. At the limit, only a pattern proved
 /// contained in an unprotected directory can use that directory instead.
-const GLOB_ENTRY_LIMIT: usize = 4096;
+pub(crate) const GLOB_ENTRY_LIMIT: usize = 4096;
 pub(crate) const SECRET_ENTRY_LIMIT: usize = 65_536;
 
 /// Why a glob expansion stopped before it read every entry.

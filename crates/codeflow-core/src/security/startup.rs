@@ -1430,11 +1430,13 @@ impl Line<'_> {
             // Say what keeps the pattern from standing for its folder, so
             // the route fits a command that touches no startup file.
             return Some(format!(
-                "its glob is below `{}`, where the guard cannot list every entry, and the guard \
-                 cannot show the pattern stays in that folder: it has `..`, or the folder holds \
-                 a link that leaves it or a name the guard protects; start the pattern at a \
-                 narrower folder that holds neither, or name the files",
-                pattern.base.display()
+                "its glob is below `{}`, where the guard cannot list every entry (it lists at \
+                 most {} entries for a glob), and the guard cannot show the pattern stays in \
+                 that folder: it has `..`, or the folder holds a link that leaves it or a name \
+                 the guard protects; start the pattern at a narrower folder that holds neither, \
+                 or name the files",
+                pattern.base.display(),
+                crate::hooks::git_guard::GLOB_ENTRY_LIMIT
             ));
         }
         if self.uses_assigned(word) {
