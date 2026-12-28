@@ -535,7 +535,10 @@ mod tests {
 "#,
         );
         let log = read(&ledger).unwrap();
-        assert_eq!(log.recording_started.as_deref(), Some("2026-09-02T00:00:00Z"));
+        assert_eq!(
+            log.recording_started.as_deref(),
+            Some("2026-09-02T00:00:00Z")
+        );
         assert_eq!(log.since.as_deref(), Some("2026-07-01T00:00:00Z"));
         assert_eq!(log.refusals.len(), 1, "{log:?}");
     }
@@ -554,7 +557,11 @@ mod tests {
             r#"{"event":"refusal","timestamp":"2026-09-01T00:00:06Z","plane":"p","level":"block","rules":["git.a",2,""]}"#,
             r#"{"event":"refusal","timestamp":"2026-09-01T00:00:07Z","plane":"p","level":"block","rules":["git.a","git.a"]}"#,
         ];
-        write_lines(&ledger, "refusals.jsonl", (lines.join("\n") + "\n").as_bytes());
+        write_lines(
+            &ledger,
+            "refusals.jsonl",
+            (lines.join("\n") + "\n").as_bytes(),
+        );
         let log = read(&ledger).unwrap();
         assert_eq!(log.broken_lines, 0, "{log:?}");
         let seen: Vec<(Vec<String>, bool)> = log
@@ -582,7 +589,8 @@ mod tests {
     #[test]
     fn a_line_of_broken_utf8_is_counted_and_the_rest_is_read() {
         let (_dir, ledger) = ledger();
-        let mut bytes = br#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#.to_vec();
+        let mut bytes =
+            br#"{"event":"refusal_recording_started","timestamp":"2026-09-01T00:00:00Z"}"#.to_vec();
         bytes.extend_from_slice(b"\n{\"event\":\"refusal\",\"bad\":\"\xff\xfe\"}\n");
         bytes.extend_from_slice(
             br#"{"event":"refusal","timestamp":"2026-09-01T01:00:00Z","plane":"pre-push","level":"block","rules":["a"]}"#,
@@ -641,8 +649,11 @@ mod tests {
 "#,
         )
         .unwrap();
-        std::os::unix::fs::symlink(&outside, ledger.join("refusals").join("refusals-ses-l.jsonl"))
-            .unwrap();
+        std::os::unix::fs::symlink(
+            &outside,
+            ledger.join("refusals").join("refusals-ses-l.jsonl"),
+        )
+        .unwrap();
         assert!(read(&ledger).is_err());
     }
 }

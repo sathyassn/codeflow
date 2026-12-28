@@ -424,7 +424,8 @@ fn broken_lines_note(count: usize) -> String {
 
 fn day_not_known_note(count: usize) -> String {
     if count == 1 {
-        "1 recorded test run holds no start time, so its day is not known and it is not counted".to_string()
+        "1 recorded test run holds no start time, so its day is not known and it is not counted"
+            .to_string()
     } else {
         format!("{count} recorded test runs hold no start time, so their day is not known and they are not counted")
     }
@@ -432,7 +433,8 @@ fn day_not_known_note(count: usize) -> String {
 
 fn without_duration_note(count: usize) -> String {
     if count == 1 {
-        "1 test run in this window holds no target durations, so the total time is not known".to_string()
+        "1 test run in this window holds no target durations, so the total time is not known"
+            .to_string()
     } else {
         format!("{count} test runs in this window hold no target durations, so the total time is not known")
     }
@@ -583,9 +585,7 @@ fn tally_refusals(refusals: &[refusal::Recorded], window: &ResolvedWindow) -> Re
         *by_plane.entry(plane_key.clone()).or_insert(0) += 1;
         let at_secs = refusal::parse_rfc3339_secs(&recorded.timestamp);
 
-        let not_named = recorded
-            .rule_not_named
-            .then(|| RULE_NOT_NAMED.to_string());
+        let not_named = recorded.rule_not_named.then(|| RULE_NOT_NAMED.to_string());
         for rule in recorded.rules.iter().chain(not_named.as_ref()) {
             let acc = by_rule.entry(rule.clone()).or_default();
             acc.stops += 1;
@@ -887,7 +887,9 @@ fn collect_test_runs(
                 mode: mode.to_string(),
                 runs: stats.runs,
                 failures: stats.failures,
-                duration_ms: stats.duration_ms.map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
+                duration_ms: stats
+                    .duration_ms
+                    .map_or(KnownOrNot::NotKnown, KnownOrNot::Known),
             });
         }
     }

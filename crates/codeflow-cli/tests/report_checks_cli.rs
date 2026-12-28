@@ -179,7 +179,12 @@ fn known_counts_repeats_ordering_and_test_runs() {
     // Full run present in BOTH target/codeflow-gate and home gate-runs: counted ONCE (10_000ms).
     let full_json = r#"{"schema_version":2,"run_id":"run-full-dup","started_at":"2026-09-10T12:02:00Z","mode":"full","passed":true,"outcomes":[{"name":"rust-full","state":"passed","duration_ms":10000}]}"#;
     write_run_json(&local_gate, "run-full-dup", full_json, in_window_secs + 120);
-    write_run_json(&durable_gate, "run-full-dup", full_json, in_window_secs + 120);
+    write_run_json(
+        &durable_gate,
+        "run-full-dup",
+        full_json,
+        in_window_secs + 120,
+    );
     // Durable-only full run (failed, 5000ms) in home gate-runs.
     write_run_json(
         &durable_gate,
@@ -266,7 +271,8 @@ fn special_case_empty_log_is_said_in_words() {
         &["--since", "2026-09-10"],
     ));
     assert!(
-        text.to_lowercase().contains("no entries in the refusals log"),
+        text.to_lowercase()
+            .contains("no entries in the refusals log"),
         "{text}"
     );
     assert!(text.contains("Total stops in window: not known"), "{text}");
@@ -301,7 +307,10 @@ fn special_case_no_test_runs_reports_not_known_in_json() {
         home.path(),
         &["--since", "2026-09-10", "--until", "2026-09-15"],
     ));
-    assert!(text.contains("Recorded runs in window: not known"), "{text}");
+    assert!(
+        text.contains("Recorded runs in window: not known"),
+        "{text}"
+    );
 
     let raw = stdout_ok(&run_checks(
         repo.path(),
@@ -575,7 +584,9 @@ fn default_window_is_last_14_days_and_read_only() {
     let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
     write_refusals(repo.path(), &refs);
 
-    let ledger_path = repo.path().join(".git/codeflow/ledger/refusals/refusals.jsonl");
+    let ledger_path = repo
+        .path()
+        .join(".git/codeflow/ledger/refusals/refusals.jsonl");
     let before = std::fs::read(&ledger_path).unwrap();
 
     let raw = stdout_ok(&run_checks(repo.path(), home.path(), &["--json"]));
@@ -607,10 +618,13 @@ fn json_stays_valid_json_when_a_rule_or_plane_holds_a_hidden_character() {
         home.path(),
         &["--since", "2026-09-10", "--until", "2026-09-10", "--json"],
     ));
-    let doc: Value = serde_json::from_str(&raw)
-        .unwrap_or_else(|error| panic!("not JSON ({error}):\n{raw}"));
+    let doc: Value =
+        serde_json::from_str(&raw).unwrap_or_else(|error| panic!("not JSON ({error}):\n{raw}"));
     assert_matches_schema(&doc);
-    assert_eq!(doc["refusals"]["rules"][0]["rule"], "git.\u{200b}push\u{202e}");
+    assert_eq!(
+        doc["refusals"]["rules"][0]["rule"],
+        "git.\u{200b}push\u{202e}"
+    );
     assert_eq!(doc["refusals"]["by_plane"]["pre-\u{85}push"], 1);
     // The terminal never receives the hidden characters themselves.
     for hidden in ['\u{85}', '\u{200b}', '\u{202e}'] {
@@ -654,7 +668,8 @@ fn a_refusal_with_damaged_rules_counts_under_rule_not_named() {
 
     let ceremony = stdout_ok(&run_ceremony(repo.path(), home.path(), &window));
     assert!(
-        ceremony.contains("Refusals hit by this clone's hooks and guards: 3 (git-guard 2, pre-push 1)"),
+        ceremony
+            .contains("Refusals hit by this clone's hooks and guards: 3 (git-guard 2, pre-push 1)"),
         "{ceremony}"
     );
 }
@@ -678,7 +693,11 @@ fn an_impossible_date_is_refused_by_name() {
         assert!(stderr.contains(wrong), "{args:?}: {stderr}");
         assert!(out.stdout.is_empty(), "{args:?}");
     }
-    stdout_ok(&run_checks(repo.path(), home.path(), &["--since", "2028-02-29"]));
+    stdout_ok(&run_checks(
+        repo.path(),
+        home.path(),
+        &["--since", "2028-02-29"],
+    ));
 }
 
 /// TSK-1845 fault 6: one line that is not valid UTF-8 is one broken line;
@@ -849,7 +868,10 @@ fn the_day_of_a_run_is_its_recorded_start_never_the_file_time() {
     assert_eq!(doc["test_runs"]["day_not_known"], 3);
     assert_eq!(doc["test_runs"]["unreadable_records"], 0);
     let notes = doc["test_runs"]["notes"].to_string();
-    assert!(notes.contains("3 recorded test runs hold no start time"), "{notes}");
+    assert!(
+        notes.contains("3 recorded test runs hold no start time"),
+        "{notes}"
+    );
 }
 
 /// TSK-1845 fault 3: a run with a verdict but no target durations makes
@@ -863,7 +885,11 @@ fn a_run_without_durations_makes_the_time_not_known() {
     write_run_json(
         &gate,
         "timed",
-        &run_record("timed", started, r#"[{"name":"t","state":"passed","duration_ms":1000}]"#),
+        &run_record(
+            "timed",
+            started,
+            r#"[{"name":"t","state":"passed","duration_ms":1000}]"#,
+        ),
         at,
     );
     write_run_json(&gate, "empty", &run_record("empty", started, "[]"), at);
