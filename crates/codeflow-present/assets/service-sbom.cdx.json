@@ -5,6 +5,28 @@
   "components": [
     {
       "type": "file",
+      "bom-ref": "service/app-3CUTSMJD.js.br",
+      "name": "service/app-3CUTSMJD.js.br",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "68211a9f020da7ed2878b4e73ddae77f6f600be6e6d5865d769f611a72ac09fb"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "service/app-3CUTSMJD.js.gz",
+      "name": "service/app-3CUTSMJD.js.gz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b5944845cc42c721540b08cf3ed8d8f89cecad802f0d2af300966df7e0d69603"
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "service/app-6HDL7UBL.css.br",
       "name": "service/app-6HDL7UBL.css.br",
       "hashes": [
@@ -22,28 +44,6 @@
         {
           "alg": "SHA-256",
           "content": "8470bd58ce77692e305637ee058d9018f52d511f3fee563c9a0eec3b15b16271"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "bom-ref": "service/app-MYQ3SOV5.js.br",
-      "name": "service/app-MYQ3SOV5.js.br",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "cbd70107ad53f3d908afae020b771096ac68a11458b21e4008dc96cfa11062b9"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "bom-ref": "service/app-MYQ3SOV5.js.gz",
-      "name": "service/app-MYQ3SOV5.js.gz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "fb54e91109d6933674f6606a344c8d508da421a8ccf950c8ad7afd19d8d1edea"
         }
       ]
     },

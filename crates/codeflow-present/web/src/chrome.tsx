@@ -189,6 +189,12 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // Its notice shows at once, also with the notes closed, until a verdict is
   // chosen or the reviewer dismisses it; the question before the end stays.
   const [verdictNotice, setVerdictNotice] = useState(() => verdictCleared);
+  // Once a verdict is chosen, no text still asks for it: the restore notice
+  // and the status line lose the sentence about the cleared one.
+  const dropAgain = (): void => {
+    setRestoreNotice((notice) => notice?.replace(VERDICT_AGAIN, "") ?? null);
+    setStatus((current) => current.replace(VERDICT_AGAIN, ""));
+  };
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
@@ -2161,7 +2167,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
               value={verdict}
               aria-invalid={verdictError ? "true" : undefined}
               aria-describedby={verdictError ? "cf-verdict-error" : undefined}
-              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictNotice(false); setVerdictError(null); setInstructionError(null); }}
+              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictNotice(false); dropAgain(); setVerdictError(null); setInstructionError(null); }}
             >
               <option value="">Choose a verdict</option>
               <option value="approve">Approve</option>
@@ -2209,7 +2215,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         </div>
       ) : null}
 
-      {verdictNotice ? (
+      {/* A message drawn over it on a short screen: the notice waits for it. */}
+      {verdictNotice && !toast ? (
         <div class="cf-review-sent" role="status" data-testid="verdict-cleared">
           <span>{VERDICT_CLEARED}</span>
           <button type="button" aria-label="Dismiss cleared verdict notice" onClick={() => setVerdictNotice(false)}>Dismiss</button>
@@ -2513,13 +2520,14 @@ function clearDraft(sessionId: string): void {
 }
 
 const VERDICT_CLEARED = "The document has changed, so the verdict you chose before was cleared and is not sent.";
+const VERDICT_AGAIN = ` ${VERDICT_CLEARED} Choose it again.`;
 
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
   // A draft that names no revision counts as older.
   const older = draft.revision !== revision;
   const from = older && Number.isSafeInteger(draft.revision) ? ` from revision ${draft.revision}` : "";
-  const again = older && draft.verdict ? ` ${VERDICT_CLEARED} Choose it again.` : "";
+  const again = older && draft.verdict ? VERDICT_AGAIN : "";
   if (!draft.notes.length) return `Restored your unsent review${from}.${again}`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
   return older

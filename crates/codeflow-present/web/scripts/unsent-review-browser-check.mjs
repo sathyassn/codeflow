@@ -210,6 +210,12 @@ export async function checkUnsentReview(browser, origin) {
     assert.equal(await notice.locator("span").textContent(), CLEARED);
     await page.locator("#cf-review-verdict").selectOption("approve");
     await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // No other text still asks for it, also once the review is sent.
+    const asks = async () => (await page.locator("body").innerText()).includes(CLEARED);
+    assert.equal(await asks(), false, "a text still names the cleared verdict after a new one");
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").first().waitFor();
+    assert.equal(await asks(), false, "a text beside Review sent names the cleared verdict");
     // With the notes closed, the notice shows at once, and Dismiss closes it.
     await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
     await page.reload({ waitUntil: "networkidle" });
@@ -218,11 +224,18 @@ export async function checkUnsentReview(browser, origin) {
     assert.equal(await page.locator("#cf-feedback-panel[data-open='true']").count(), 0, "the notice needed Comment open");
     await notice.getByRole("button", { name: "Dismiss cleared verdict notice" }).click();
     await notice.waitFor({ state: "detached", timeout: 5_000 });
+    // On a short phone screen with Comment open, a message is never drawn
+    // over the notice: the notice waits while the message shows.
+    await page.setViewportSize({ width: 390, height: 500 });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
+    await reload(page);
+    await notice.waitFor({ timeout: 5_000 });
     // The question before the end still names the cleared verdict.
     await page.getByTestId("end-review").click();
     await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.equal(await notice.count(), 0, "the notice was drawn under the message");
     assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
-    assert.deepEqual(sent.map(({ step }) => step), ["end"]);
+    assert.deepEqual(sent.map(({ step }) => step), ["review", "end"]);
   });
 
   await run("a new verdict after a cleared one leaves the question as it is", async (page, sent) => {
