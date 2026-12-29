@@ -3840,6 +3840,8 @@ fn confirms_doctor_hook_wiring_unseen() {
         );
         let step = printed_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN", None);
         let parts = words(&step);
+        write(&root, "hook-check.txt", "<<<<<<< check\n");
+        git(&root, &["add", "hook-check.txt"]);
         let event = command(&parts[0], &root)
             .args(&parts[1..])
             .output()
@@ -3847,7 +3849,7 @@ fn confirms_doctor_hook_wiring_unseen() {
         if runs {
             assert!(!event.status.success(), "{label}: {}", text(&event));
             assert!(
-                text(&event).contains("git.commit_format"),
+                text(&event).contains("git.conflict_markers"),
                 "{label}: {}",
                 text(&event)
             );
@@ -3855,6 +3857,8 @@ fn confirms_doctor_hook_wiring_unseen() {
             assert!(event.status.success(), "{label}: {}", text(&event));
             git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
         }
+        git(&root, &["reset", "-q", "HEAD", "--", "hook-check.txt"]);
+        std::fs::remove_file(root.join("hook-check.txt")).unwrap();
     }
 }
 
@@ -3878,23 +3882,24 @@ fn clears_doctor_hook_manager() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     git(&root, &["switch", "-q", "-c", "feat/x"]);
-    // A real git event: a commit whose type is not in git.commit_types,
-    // which the shipped policy refuses in every project. While the manager's
+    // A real git event: a commit of a file with a conflict marker, which
+    // the shipped policy refuses in every project. While the manager's
     // hooks do not call the shims, git lets it through.
     let bad_commit = || {
+        write(&root, "hook-check.txt", "<<<<<<< check\n");
+        git(&root, &["add", "hook-check.txt"]);
         command("git", &root)
-            .args([
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "unknown: check the hooks",
-            ])
+            .args(["commit", "-q", "-m", "chore: check the hooks"])
             .output()
             .unwrap()
     };
+    let unstage_check = || {
+        git(&root, &["reset", "-q", "HEAD", "--", "hook-check.txt"]);
+        std::fs::remove_file(root.join("hook-check.txt")).unwrap();
+    };
     assert!(bad_commit().status.success(), "no shim runs yet");
     git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
+    unstage_check();
     let exec = |path: &Path| {
         #[cfg(unix)]
         {
@@ -3934,6 +3939,7 @@ fn clears_doctor_hook_manager() {
                     "git skips a hook that is not executable"
                 );
                 git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
+                unstage_check();
             }
             for name in &shims {
                 exec(&root.join(".husky").join(name));
@@ -3944,8 +3950,8 @@ fn clears_doctor_hook_manager() {
     let refused = bad_commit();
     assert!(!refused.status.success(), "{}", text(&refused));
     assert!(
-        text(&refused).contains("git.commit_format (block)")
-            && text(&refused).contains("not in the policy whitelist"),
+        text(&refused).contains("git.conflict_markers (block)")
+            && text(&refused).contains("unresolved opening conflict marker"),
         "{}",
         text(&refused)
     );

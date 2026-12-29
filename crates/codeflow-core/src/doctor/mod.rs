@@ -6618,8 +6618,11 @@ mod tests {
             );
             assert!(r.message.contains(".husky"), "{label}: {}", r.message);
             let text = remedy.to_string();
-            assert!(text.contains("git commit --allow-empty"), "{label}: {text}");
-            assert!(text.contains("git.commit_format"), "{label}: {text}");
+            assert!(
+                text.contains("git commit -m \"chore: check the hooks\""),
+                "{label}: {text}"
+            );
+            assert!(text.contains("git.conflict_markers"), "{label}: {text}");
         }
     }
 
