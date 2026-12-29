@@ -103,6 +103,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("DOCS_ADRS_UNCHECKED", Runs),
     ("FEEDBACK_INDEX_STALE", Runs),
     ("DOCS_CAPABILITIES_UNCHECKED", Runs),
+    ("DOCS_PRESENTATION", Runs),
     ("WORK_START_RECONCILE", Runs),
     ("WORK_TARGET_TIP", Runs),
     ("WORK_TARGET_UNVERIFIED", Runs),
@@ -1745,6 +1746,37 @@ fn clears_record_own_date() {
                 1,
             );
             write(&root, TASK, &planned);
+        },
+    );
+}
+
+/// TSK-1833: a record's form warns under `validate --docs`, and the
+/// warning goes once the printed path is edited back into shape.
+#[test]
+fn clears_docs_presentation() {
+    let dir = planned();
+    let root = project(&dir);
+    let shaped = read(&root, TASK);
+    let marked: String = shaped
+        .lines()
+        .map(|line| {
+            if line.starts_with("title:") {
+                "title: '{PLACEHOLDER}'"
+            } else {
+                line
+            }
+        })
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    assert_ne!(marked, shaped, "the record has a title line");
+    write(&root, TASK, &marked);
+    prove(
+        "DOCS_PRESENTATION",
+        "unfilled template sentinel",
+        || validate(&root),
+        |printed| {
+            assert!(printed.contains(&format!("edit {TASK}")), "{printed}");
+            write(&root, TASK, &shaped);
         },
     );
 }
