@@ -11,7 +11,7 @@ import { checkDocumentExcerpts, checkEntityCrops, checkCropBudget } from "./exce
 import { checkSelectionLifecycle } from "./selection-lifecycle-browser-check.mjs";
 import { checkIframeComments } from "./iframe-comment-browser-check.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
-import { cleanUpAfter, engineOptions, launchOrExplain } from "./browser-start.mjs";
+import { cleanUpAfter, engineOptions, launchOrExplain, startBrowser } from "./browser-start.mjs";
 import { storedNotes } from "./stored-notes.mjs";
 import { checkUnsentReview, holdPictures, startAreaNote } from "./unsent-review-browser-check.mjs";
 import { renderFigure } from "../src/figure-grammar.mjs";
@@ -171,7 +171,10 @@ async function closeOwned(name, instance) {
   process.stdout.write(`${name}: teardown passed: headless browser closed, its own profile under ${browserHome} removed\n`);
 }
 const executablePath = await findBrowser();
-const browser = await chromium.launch({ executablePath, headless: true });
+const browser = await startBrowser(chromium, { executablePath }).catch(async (error) => {
+  await rm(browserHome, { recursive: true, force: true });
+  throw error;
+});
 // Figure words are review text (TSK-443 AC-5): the fixture's canonical text
 // is the title, the drawn labels and the legend meanings, in the order
 // web/src/figure.ts reads them, so the guard there accepts the drawing.

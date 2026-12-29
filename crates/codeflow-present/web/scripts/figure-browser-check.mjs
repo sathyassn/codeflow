@@ -17,6 +17,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { startBrowser } from "./browser-start.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
 import { canonicalJson, checkFacts, composeFigure, figureRuleFailures, probeFigures, renderFigure, THRESHOLDS, validateDeclaration } from "../src/figure-grammar.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
@@ -79,7 +80,7 @@ try {
   sessionId = opened.match(/session ([0-9a-f-]+) ready/u)?.[1] ?? null;
   if (sessionId === null) throw new Error(`could not parse present open output: ${opened}`);
 
-  browser = await chromium.launch({ executablePath: await findBrowser(), headless: true });
+  browser = await startBrowser(chromium, { executablePath: await findBrowser() });
   await checkGuard(browser);
   const page = await browser.newPage();
   await recordPolicyViolations(page);

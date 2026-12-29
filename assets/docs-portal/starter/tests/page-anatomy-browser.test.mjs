@@ -9,7 +9,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { chromium } from "@playwright/test";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { browserPart, startBrowser } from "../scripts/process-environment.mjs";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
 import { specimen } from "./page-shapes.mjs";
 import { buildFixture, commitFixture, configureFixture, runLocalAdapter, selfContainedPortalFixture } from "./portal-fixture.mjs";
@@ -80,7 +80,7 @@ const hex = (value) => {
   return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 };
 
-test("a built page opens with its title and authored summary, keeps the S2 order in the cascade and draws toned figures", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
+test("a built page opens with its title and authored summary, keeps the S2 order in the cascade and draws toned figures", { skip: process.platform === "win32", timeout: 300_000 }, browserPart(async () => {
   const root = await selfContainedPortalFixture();
   try {
     await rm(path.join(root, "docs/seed.md"));
@@ -109,7 +109,7 @@ test("a built page opens with its title and authored summary, keeps the S2 order
     assert.equal((guideHtml.match(/data-cf-tone="(?:accent|cat1|cat2)"/g) ?? []).length >= 8, true, "the toned figure keeps its tones through the build");
 
     const site = await serveBuiltSite({ directory: path.join(root, "dist") });
-    const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    const browser = await startBrowser("chromium", chromium);
     try {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       const expected = {
@@ -156,4 +156,4 @@ test("a built page opens with its title and authored summary, keeps the S2 order
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
+}));

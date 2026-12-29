@@ -6,14 +6,14 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { browserPart, startBrowser } from "../scripts/process-environment.mjs";
 import { collectBuiltArtifacts } from "../scripts/publication.mjs";
 import { applyDisplayState, assertAltitudeTablist, observePortalPage, revealAltitudePanel } from "../scripts/browser-verify.mjs";
 import { RECORD_POINTER_COLUMNS, assertNoRecordRoutes, assertPageClassCoverage, classifyPortalPages, pageClassFailures } from "../scripts/page-classes.mjs";
 import { COMPOSED_PAGE, MISSING_CONCEPT_PAGE, MISSING_TECHNICAL_PAGE, NO_TABLE_TECHNICAL_PAGE, PANEL_DECLARATIONS, SHELL_PAGE, panelBindings, writeFigureInputs } from "./page-shapes.mjs";
 import { buildFixture, commitFixture, configureFixture, runLocalAdapter, selfContainedPortalFixture } from "./portal-fixture.mjs";
 
-test("the gate reads a real build and names every source that is not composed", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("the gate reads a real build and names every source that is not composed", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const root = await selfContainedPortalFixture();
   try {
     await configureFixture(root, {
@@ -68,7 +68,7 @@ test("the gate reads a real build and names every source that is not composed", 
       "system/architecture/present", "system/architecture/system", "system/records",
     ]);
 
-    const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    const browser = await startBrowser("chromium", chromium);
     let observations;
     try {
       const page = await browser.newPage();
@@ -99,20 +99,20 @@ test("the gate reads a real build and names every source that is not composed", 
     assert.deepEqual(pointer.pointerColumns, [...RECORD_POINTER_COLUMNS]);
     assert.equal(pointer.pointerRows, 1);
   } finally { await rm(root, { recursive: true, force: true }); }
-});
+}));
 
 // A carrier is one thing the reader sees, with something in it. The rows a
 // stage renders are its own internals, and an empty figure, table or list is a
 // shape with nothing in it, so neither can answer for the carrier an altitude
 // calls for. The rule reads the DOM, so the fixtures are authored as markup.
-test("a hollow carrier, or one inside another carrier, does not count", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+test("a hollow carrier, or one inside another carrier, does not count", { skip: process.platform === "win32", timeout: 120_000 }, browserPart(async () => {
   const stage = '<figure class="portal-stage"><div class="portal-stage-flow"><ul class="portal-stage-group"><li class="portal-stage-node"><span class="k">first</span></li></ul><table><tbody><tr><td>inside</td></tr></tbody></table></div><figcaption>a stage</figcaption></figure>';
   const panel = (name, body) => `<section class="portal-altitude" data-altitude="${name}" id="portal-panel-${name}">${body}</section>`;
   const document = (concept, architecture, technical) =>
     `<h1>Composed page</h1><div class="portal-provenance">source</div><button data-testid="portal-display-btn">Display</button>` +
     `<div class="sl-markdown-content" data-cf-page-class="explanatory">${panel("concept", concept)}${panel("architecture", architecture)}${panel("technical", technical)}</div>`;
   const chrome = { headings: 1, provenance: true, displayControls: 1, commentChrome: 0 };
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const observe = async (html) => {
@@ -153,12 +153,12 @@ test("a hollow carrier, or one inside another carrier, does not count", { skip: 
     });
     assert.deepEqual(pageClassFailures([declared], [authored]), []);
   } finally { await browser.close(); }
-});
+}));
 
 // Presence in the document is not reach: the trio is a tablist a reader can
 // operate, so each way it can come apart is broken on a real build and the
 // check is required to name it.
-test("the altitude tablist is held to three connected tabs that each open their panel", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("the altitude tablist is held to three connected tabs that each open their panel", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const root = await selfContainedPortalFixture();
   try {
     await rm(path.join(root, "docs/seed.md"));
@@ -168,7 +168,7 @@ test("the altitude tablist is held to three connected tabs that each open their 
     buildFixture(root);
     const site = await serveBuiltSite({ directory: path.join(root, "dist") });
     const built = `${site.origin}/orient/product/`;
-    const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    const browser = await startBrowser("chromium", chromium);
     try {
       const page = await browser.newPage();
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -206,9 +206,9 @@ test("the altitude tablist is held to three connected tabs that each open their 
       await assert.rejects(assertAltitudeTablist(page), /selecting the technical tab did not open its panel/);
     } finally { await browser.close(); await site.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
-});
+}));
 
-test("a strict-ID preview inside a shut panel is reached by opening that panel", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("a strict-ID preview inside a shut panel is reached by opening that panel", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const root = await selfContainedPortalFixture();
   try {
     await rm(path.join(root, "docs/seed.md"));
@@ -220,7 +220,7 @@ test("a strict-ID preview inside a shut panel is reached by opening that panel",
     runLocalAdapter(root);
     buildFixture(root);
 
-    const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    const browser = await startBrowser("chromium", chromium);
     try {
       const page = await browser.newPage();
       await page.goto(pathToFileURL(path.join(root, "dist/orient/product/index.html")).href);
@@ -237,12 +237,12 @@ test("a strict-ID preview inside a shut panel is reached by opening that panel",
       assert.equal(await revealAltitudePanel(page, page.locator("h1").first()), null);
     } finally { await browser.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
-});
+}));
 
 // A theme the page has not stored is a theme its own appearance owner can undo,
 // and a scan that lands in between reads one mode's text on the other mode's
 // canvas. Both paths through the helper are held to the same postcondition.
-test("setting the display state leaves the preference and the attribute agreeing", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+test("setting the display state leaves the preference and the attribute agreeing", { skip: process.platform === "win32", timeout: 120_000 }, browserPart(async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "portal-display-"));
   try {
     // A built page carries its component behaviour in an ES module bundle,
@@ -266,7 +266,7 @@ panel.addEventListener("click", (event) => {
 });
 </script></body></html>`);
     await writeFile(path.join(directory, "bare.html"), `<!doctype html><html data-theme="light" data-cfp-skin="graphite"><body><h1>A surface with no Display control</h1></body></html>`);
-    const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    const browser = await startBrowser("chromium", chromium);
     try {
       const page = await browser.newPage();
       for (const [file, expected] of [["control.html", "control"], ["bare.html", "preference"]]) {
@@ -282,4 +282,4 @@ panel.addEventListener("click", (event) => {
       }
     } finally { await browser.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
-});
+}));

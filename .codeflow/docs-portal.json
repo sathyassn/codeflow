@@ -70,7 +70,7 @@
     },
     "scripts/browser-verify.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "893be630445459917fa8eda36aab6a914b97041580a0e3d71dd490ff1e2380b0"
+      "pristine_sha256": "bdf366556a7960e27ac299e844dc589ed24303748e72e17435a3045eae8800ab"
     },
     "scripts/child-lifecycle.mjs": {
       "ownership": "managed",
@@ -118,7 +118,7 @@
     },
     "scripts/process-environment.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "a2fe9a138aeba430675425acd182bb9effe7e260bdf48171976980e9ebd4ef69"
+      "pristine_sha256": "c262118032d96183be817f8cfd1a2a72a7e824c57a28e436e27e4d2fc3feafca"
     },
     "scripts/publication.mjs": {
       "ownership": "managed",
@@ -230,11 +230,11 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "7849fec2ca7ce986908c0af23a7bbcff033d8b1217396f142bf750aea5b9f893"
+      "pristine_sha256": "77abac351f2604a264ba93dee1fcd289a8413936f1f45074155380ab587f487c"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "e2e4e3bab06bb13f151c8123768142a4a0cebe1e93f2a55d9d0150a6a3fe2a37"
+      "pristine_sha256": "539d15394441d436720f17966e8296ff62b1134e3ea8bb7519597bc22499f775"
     },
     "tests/chrome.test.mjs": {
       "ownership": "managed",
@@ -242,7 +242,7 @@
     },
     "tests/composition-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "11bc305840024e60e7300d802d92d50a81bf1f244ee4e1fb6d6cbf83d5979e49"
+      "pristine_sha256": "f10001798a30a1deb94d7076954a5b5c65ad530bdb7028d60144358da290042e"
     },
     "tests/composition.test.mjs": {
       "ownership": "managed",
@@ -250,7 +250,7 @@
     },
     "tests/figure-gate.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "000c37d6b37c86c1ec5bf0d364da2374fabf513cddac1f2e89266504410154d8"
+      "pristine_sha256": "4fc39d89caa6eb4a236f32e9a6f6a2de62cf69a753377ebfd37288e766c8b4af"
     },
     "tests/figure-grammar.test.mjs": {
       "ownership": "managed",
@@ -258,7 +258,7 @@
     },
     "tests/figure-rules-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "d933a1554d0449af3afb4514e77e6bf0b8c38f905b06b429cf8e7c8cf4dd68b6"
+      "pristine_sha256": "f129ce4cff503293e6af9461a636a15b76893afcc10db981c740a5585ebb830d"
     },
     "tests/fixtures/altitude-words.json": {
       "ownership": "managed",
@@ -414,7 +414,7 @@
     },
     "tests/page-anatomy-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "cba4340436a7694c21dc2c9b232ffc8996407b335399c1d7b173ab8990f86b16"
+      "pristine_sha256": "897f114d31fcec2d687689881671583612d84807cbb0dd72823739f8d62c9add"
     },
     "tests/page-shapes.mjs": {
       "ownership": "managed",

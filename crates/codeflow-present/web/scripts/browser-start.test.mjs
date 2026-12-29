@@ -45,7 +45,7 @@ test("browser-check.mjs starts Firefox and WebKit through the start-failure mess
     source.includes('from "./browser-start.mjs"'),
     "browser-check.mjs launches Firefox and WebKit without the start-failure message, so a failed start ends in a bare timeout",
   );
-  assert.ok(!source.includes("engine.launch("), "browser-check.mjs still calls engine.launch directly");
+  assert.ok(!/engine\.launch\(/u.test(source), "browser-check.mjs still calls engine.launch directly");
   assert.equal(source.split("launchOrExplain(name, engine, await engineOptions(name, browserHome))").length - 1, 2, "both engine launches use the start-failure message and this host's options");
   const conversation = await readFile(join(here, "conversation-browser-check.mjs"), "utf8");
   assert.ok(conversation.includes("...await engineOptions(engine,root)"), "conversation-browser-check.mjs starts Firefox without this host's options");
@@ -266,4 +266,99 @@ test("Firefox on macOS starts with an empty data folder inside the check's own f
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+function namedEngine(name, start) {
+  return { name: () => name, launch: start, launchPersistentContext: (profile, options) => start({ profile, ...options }) };
+}
+
+// The process a check runs in, as far as the ending needs it.
+function fakeHost() {
+  const written = [];
+  const host = {
+    once: (event, listener) => { host.event = event; host.end = listener; },
+    stdout: { write: (text) => written.push(["out", text]) },
+    stderr: { write: (text) => written.push(["err", text]) },
+    exit: (code) => written.push(["exit", code]),
+    written,
+  };
+  return host;
+}
+
+test("Chrome starts with its protection, whatever a caller asks for", async () => {
+  const { startBrowser, startBrowserProfile, launchOrExplain } = await helper();
+  const seen = [];
+  const engine = (name) => namedEngine(name, async (options) => { seen.push(options); return name; });
+  assert.equal(await startBrowser(engine("chromium"), { executablePath: "/chrome", chromiumSandbox: null }), "chromium");
+  await startBrowserProfile(engine("chromium"), "/profile", { args: ["--no-first-run"] });
+  await startBrowserProfile(engine("webkit"), "/profile", {});
+  assert.deepEqual(seen, [
+    { headless: true, executablePath: "/chrome", chromiumSandbox: true },
+    { profile: "/profile", headless: true, args: ["--no-first-run"], chromiumSandbox: true },
+    { profile: "/profile", headless: true },
+  ]);
+  await assert.rejects(launchOrExplain("chromium", engine("chromium")), /with its protection/u);
+  assert.equal(seen.length, 3);
+});
+
+test("a machine that refuses the protection ends the check as not run, never with a second start", async () => {
+  const { isNotRun, notRunLine, NOT_RUN, NOT_RUN_EXIT, startBrowser } = await helper();
+  let starts = 0;
+  const failing = (name, message) => namedEngine(name, async () => { starts += 1; throw new Error(message); });
+  for (const message of ["Browser logs:\n\nChromium sandboxing failed!\n===", "FATAL: No usable sandbox!", "Failed to move to new namespace: Operation not permitted"]) {
+    starts = 0;
+    const host = fakeHost();
+    const error = await startBrowser(failing("chromium", message), {}, host).then(() => assert.fail("must reject"), (reason) => reason);
+    assert.ok(isNotRun(error) && error.message === NOT_RUN && error.cause.message === message);
+    assert.equal(starts, 1, message);
+    assert.equal(host.event, "uncaughtException");
+    host.end(error);
+    assert.deepEqual(host.written, [["out", notRunLine(["Chrome"])], ["exit", NOT_RUN_EXIT]]);
+  }
+  assert.equal(notRunLine(["chrome 375px", "chrome 1280px"], 4), `cf-present browser check is not complete, 4 passed, 2 not run (chrome 375px, chrome 1280px: ${NOT_RUN})\n`);
+  assert.ok(![0, 1].includes(NOT_RUN_EXIT));
+
+  // Another start failure stays a failure and leaves the process alone.
+  for (const [name, message] of [["chromium", "Timeout 180000ms exceeded."], ["firefox", "No usable sandbox!"]]) {
+    const host = fakeHost();
+    await assert.rejects(startBrowser(failing(name, message), {}, host), (error) => !isNotRun(error) && error.message === message);
+    assert.equal(host.event, undefined);
+  }
+  // So does a cleanup that fails after the refusal: both errors are printed.
+  const host = fakeHost();
+  const refused = await startBrowser(failing("chromium", "No usable sandbox!"), {}, host).catch((error) => error);
+  host.end(new AggregateError([refused, new Error("folder left behind")], "cleanup failed"));
+  assert.match(host.written[0][1], /cleanup failed[\s\S]*not run[\s\S]*folder left behind/u);
+  assert.deepEqual(host.written.slice(1), [["exit", 1]]);
+});
+
+// A test browser without its protection must not come back. Only a package's
+// helper may start one, and no test program, target or workflow names a way to
+// switch the protection off. `ui/skill/scripts/test_behaviour.py` ships an
+// option of that name for its users; nothing here may pass it. The programs
+// under `docs/verification` are the evidence of closed tasks and never run.
+test("only the helpers start a browser, and nothing switches the protection off", async () => {
+  const repo = join(here, "../../../..");
+  const words = [["--no", "sandbox"], ["--disable", "setuid", "sandbox"], ["--disable", "namespace", "sandbox"]].map((parts) => parts.join("-"));
+  const start = /\.launch(?:PersistentContext|Server)?\s*\(/u;
+  const helpers = new Set(["crates/codeflow-present/web/scripts/browser-start.mjs", "assets/docs-portal/starter/scripts/process-environment.mjs", "docs-portal/scripts/process-environment.mjs"]);
+  const own = "ui/skill/scripts/test_behaviour.py";
+  const files = [".codeflow/test-config.json", "crates/codeflow-present/web/package.json", "docs-portal/package.json", "assets/docs-portal/starter/package.json"];
+  for (const folder of [
+    "crates/codeflow-present/web/scripts", "crates/codeflow-present/src", "crates/codeflow-present/tests", "crates/codeflow-cli/tests",
+    "assets/docs-portal/starter/scripts", "assets/docs-portal/starter/tests", "docs-portal/scripts", "docs-portal/tests",
+    "scripts", "evals/model-artifacts", "ui/skill/scripts", ".github/workflows",
+  ]) {
+    for (const entry of await readdir(join(repo, folder), { withFileTypes: true })) {
+      if (entry.isFile() && /\.(?:[cm]?[jt]s|py|sh|rs|ya?ml)$/u.test(entry.name)) files.push(`${folder}/${entry.name}`);
+    }
+  }
+  assert.ok(files.includes(own) && [...helpers].every((name) => files.includes(name)), "the search lost a folder");
+  const found = [];
+  for (const file of files) {
+    const source = await readFile(join(repo, file), "utf8");
+    if (file !== own && (words.some((word) => source.includes(word)) || /chromiumSandbox["']?\s*:\s*false/u.test(source))) found.push(`${file} switches the protection off`);
+    if (/js$/u.test(file) && !helpers.has(file) && start.test(source)) found.push(`${file} starts a browser past the helper`);
+  }
+  assert.deepEqual(found, []);
 });

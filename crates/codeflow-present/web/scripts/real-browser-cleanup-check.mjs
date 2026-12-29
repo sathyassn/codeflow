@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { notRunLine, NOT_RUN_EXIT } from "./browser-start.mjs";
 
 const scriptDirectory = dirname(fileURLToPath(import.meta.url));
 const qualification = resolve(scriptDirectory, "real-browser-check.mjs");
@@ -22,6 +23,10 @@ const completed = spawnSync(process.execPath, [qualification, "--inject-cleanup-
 });
 
 if (completed.error) throw completed.error;
+if (completed.status === NOT_RUN_EXIT) {
+  process.stdout.write(notRunLine(["cleanup"]));
+  process.exit(NOT_RUN_EXIT);
+}
 if (completed.status === 0) {
   throw new Error("Injected real-browser failure unexpectedly succeeded");
 }

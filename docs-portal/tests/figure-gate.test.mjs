@@ -16,7 +16,7 @@ import { REGENERATE, builtRuntimeScripts } from "../scripts/runtime-scripts.mjs"
 import { drawnValuesMatch } from "../scripts/figure-grammar.mjs";
 import { GitSnapshot } from "../scripts/git-snapshot.mjs";
 import { classifyPortalPages, declaredCarrierFailures, pageClassFailures } from "../scripts/page-classes.mjs";
-import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
+import { NOT_RUN, browserPart, launchEngine, startBrowser } from "../scripts/process-environment.mjs";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
 import { COMPOSED_PAGE, FIGURE_FACTS_PATH, SHELL_PAGE, panelBindings, specimen, writeFigureInputs } from "./page-shapes.mjs";
 import { buildFixture, commitFixture, configureFixture, runLocalAdapter, selfContainedPortalFixture, starterRoot } from "./portal-fixture.mjs";
@@ -233,7 +233,7 @@ test("the mixed fixture renders every class and the gates name only what falls s
     const site = await serveBuiltSite({ directory: path.join(root, "dist") });
     try {
       for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })) {
-        await context.test(engineName, async () => {
+        await context.test(engineName, browserPart(async () => {
           const { browser, close } = await launchEngine(engineName, engine);
           try {
           const page = await browser.newPage();
@@ -458,7 +458,7 @@ test("the mixed fixture renders every class and the gates name only what falls s
           } finally {
             await close();
           }
-        });
+        }));
       }
     } finally {
       await site.close();
@@ -695,7 +695,7 @@ test("validate --portal accepts the inserted figures and refuses a tampered sour
 // A page-level motion override must reach the isolated clean comparison too.
 // Otherwise the kit's motion variables create false rule-6 differences even
 // though the page and clean copy use exactly the same committed sheets.
-test("the figure gate matches page motion without accepting changed figure styles", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("the figure gate matches page motion without accepting changed figure styles", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const root = await selfContainedPortalFixture();
   let site;
   let browser;
@@ -718,7 +718,7 @@ test("the figure gate matches page motion without accepting changed figure style
     const kitSheets = pinnedKitSheets(snapshot, built.repository.commit, "");
     const inlineScripts = pinnedRuntimeScripts(snapshot, built.repository.commit, "", config.theme);
     site = await serveBuiltSite({ directory: path.join(root, "dist") });
-    browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+    browser = await startBrowser("chromium", chromium);
     for (const reducedMotion of ["reduce", "no-preference"]) {
       const context = await browser.newContext({ reducedMotion: reducedMotion === "reduce" ? "no-preference" : "reduce" });
       try {
@@ -740,7 +740,7 @@ test("the figure gate matches page motion without accepting changed figure style
     await site?.close();
     await rm(root, { recursive: true, force: true });
   }
-});
+}));
 
 // A fetch the clean copy cannot complete (a socket hang-up under load) fails
 // the check and the verifier still releases what it holds. Each run holds
@@ -749,7 +749,7 @@ test("the figure gate matches page motion without accepting changed figure style
 // failed fetch is recorded and the navigation fails; through a route with no
 // catch, the lifecycle takes the unhandled rejection as fatal. Either way the
 // process exits 1, with no lock, no lock candidate and no preview left.
-test("a failed clean-copy fetch fails the verifier and releases its lease and preview", { skip: process.platform === "win32", timeout: 120_000 }, async () => {
+test("a failed clean-copy fetch fails the verifier and releases its lease and preview", { skip: process.platform === "win32", timeout: 120_000 }, async (context) => {
   const root = await selfContainedPortalFixture();
   try {
     const runner = path.join(root, "fetch-failure-fixture.mjs");
@@ -761,7 +761,7 @@ test("a failed clean-copy fetch fails the verifier and releases its lease and pr
       import { chromium } from "@playwright/test";
       import { cleanDocumentRoute } from "./scripts/browser-verify.mjs";
       import { withSignalAwareChildLifecycle } from "./scripts/child-lifecycle.mjs";
-      import { hardenedChildEnvironment } from "./scripts/process-environment.mjs";
+      import { startBrowser } from "./scripts/process-environment.mjs";
       import { withWorkflowLease } from "./scripts/publication.mjs";
       const root = process.cwd();
       const guarded = process.argv[2] === "guarded";
@@ -772,7 +772,7 @@ test("a failed clean-copy fetch fails the verifier and releases its lease and pr
         const server = createServer((request) => request.socket.destroy());
         await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
         lifecycle.addCleanup(() => new Promise((resolve) => server.close(resolve)));
-        const browser = await lifecycle.acquire(chromium.launch({ headless: true, env: hardenedChildEnvironment() }), (late) => late.close());
+        const browser = await lifecycle.acquire(startBrowser("chromium", chromium), (late) => late.close());
         lifecycle.addCleanup(() => browser.close());
         const page = await browser.newPage();
         const failures = [];
@@ -790,6 +790,7 @@ test("a failed clean-copy fetch fails the verifier and releases its lease and pr
         child.once("error", reject);
         child.once("exit", (code, signal) => resolve({ code, signal }));
       });
+      if (stderr.includes(NOT_RUN)) return context.skip(NOT_RUN);
       assert.deepEqual(outcome, { code: 1, signal: null }, `${mode}: ${stderr}`);
       assert.match(stderr, /socket hang up/, mode);
       if (mode === "guarded") assert.match(stderr, /the clean copy could not load http:\/\/127\.0\.0\.1:\d+\/: .*socket hang up/, stderr);
@@ -803,9 +804,9 @@ test("a failed clean-copy fetch fails the verifier and releases its lease and pr
 
 // A passing engine is proven by its results and keeps no trace; a failing
 // engine keeps its trace for diagnosis.
-test("a passing engine leaves no trace and a failing one keeps it", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
+test("a passing engine leaves no trace and a failing one keeps it", { skip: process.platform === "win32", timeout: 60_000 }, browserPart(async () => {
   const output = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-trace-"));
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     for (const passed of [true, false]) {
       const context = await browser.newContext();
@@ -821,4 +822,4 @@ test("a passing engine leaves no trace and a failing one keeps it", { skip: proc
     await browser.close();
     await rm(output, { recursive: true, force: true });
   }
-});
+}));

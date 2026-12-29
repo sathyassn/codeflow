@@ -13,7 +13,7 @@ import { PORTAL_ACCENT_BACKGROUNDS, pinnedSourceUrl, safeRelative, validatePorta
 import { REGENERATE, RUNTIME_SCRIPTS_FILE, allowedInlineScripts, scriptSha256 } from "./runtime-scripts.mjs";
 import { canonicalJson, composeFigure, FIGURE_RULES, figureDomFailures, figureRuleFailures, probeFigures, readFigureDom, renderFigure, THRESHOLDS } from "./figure-grammar.mjs";
 import { ALTITUDE_PANELS, CARRIER_ELEMENTS, PAGE_CLASSES, RECORD_POINTER_COLUMNS, assertDeclaredCarriers, assertNoRecordRoutes, assertNoStaleSources, assertPageClassCoverage, classifyPortalPages } from "./page-classes.mjs";
-import { browserEnvironment } from "./process-environment.mjs";
+import { browserEnvironment, isNotRun, NOT_RUN_EXIT, startBrowserProfile } from "./process-environment.mjs";
 import { assertNoSymlink, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, readBoundedRegularFile, withWorkflowLease } from "./publication.mjs";
 import { serveBuiltSite } from "./site-server.mjs";
 
@@ -115,10 +115,25 @@ async function verifyPortal(lifecycle) {
     teardown_verified: teardownVerified,
   };
   const artifacts = await writeBrowserEvidence(output, evidence);
-  if (!teardownVerified || results.some((result) => result.status !== "passed") || artifacts.some((artifact) => artifact.status === "failed")) {
+  const outcome = verificationOutcome(results);
+  if (!teardownVerified || outcome.failed || artifacts.some((artifact) => artifact.status === "failed")) {
     throw new Error(`portal browser verification failed; inspect ${outputRelative}/results.json`);
   }
-  console.log(`portal browser verification passed: ${outputRelative}/results.json`);
+  console.log(`${outcome.line}: ${outputRelative}/results.json`);
+  if (outcome.notRun) process.exitCode = NOT_RUN_EXIT;
+}
+
+/** What the engines' results add up to. An engine that did not run is counted, and the run is then not passed. */
+export function verificationOutcome(results) {
+  const notRun = results.filter((result) => result.status === "not run");
+  const passed = results.filter((result) => result.status === "passed").length;
+  return {
+    failed: results.length === 0 || passed + notRun.length !== results.length,
+    notRun: notRun.length,
+    line: notRun.length === 0
+      ? "portal browser verification passed"
+      : `portal browser verification is not complete, ${passed} passed, ${notRun.length} not run (${notRun.map((result) => `${result.engine}: ${result.reason}`).join("; ")})`,
+  };
 }
 
 async function verifyEngine(name, engine, { origin, siteRoot, output, config, generated, surfaces, assignments, declarations, kitSheets, inlineScripts, lifecycle }) {
@@ -130,8 +145,7 @@ async function verifyEngine(name, engine, { origin, siteRoot, output, config, ge
   let removeContextCleanup = () => {};
   let traceStarted = false;
   try {
-    context = await lifecycle.acquire(engine.launchPersistentContext(profile, {
-      headless: true,
+    context = await lifecycle.acquire(startBrowserProfile(name, engine, profile, {
       env: browserEnvironment(name, data),
       colorScheme: "dark",
       reducedMotion: "reduce",
@@ -231,6 +245,7 @@ async function verifyEngine(name, engine, { origin, siteRoot, output, config, ge
     };
   } catch (error) {
     lifecycle.throwIfInterrupted();
+    if (isNotRun(error)) return { engine: name, status: "not run", reason: error.message };
     if (context && traceStarted) await finishTrace(context, trace, false).catch(() => {});
     return { engine: name, status: "failed", error: boundedError(error) };
   } finally {

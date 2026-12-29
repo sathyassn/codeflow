@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { browserPart } from "../docs-portal/scripts/process-environment.mjs";
 import { PAIRS, WIDTHS, runDesignKitCheck } from "./design-kit-check.mjs";
 
 // The rows every run must report, so a control that silently stops being
@@ -15,7 +16,7 @@ const EXPECTED = {
   "present 375": { rows: [...PRESENT, "no-hscroll.armed"], notApplicable: ["route"] },
 };
 
-test("both reference pages pass the kit checklist in every skin and mode", { skip: process.platform === "win32", timeout: 900_000 }, async () => {
+test("both reference pages pass the kit checklist in every skin and mode", { skip: process.platform === "win32", timeout: 900_000 }, browserPart(async () => {
   const report = await runDesignKitCheck({ log: () => {} });
   assert.deepEqual(report.failures, [], `kit check failures:\n${report.failures.join("\n")}`);
   assert.equal(report.consoleErrors, 0);
@@ -29,4 +30,4 @@ test("both reference pages pass the kit checklist in every skin and mode", { ski
   }
   assert.equal(report.motion.length, 2 * WIDTHS.length);
   assert.ok(report.motion.every((probe) => probe.ok && probe.matched), "reduced motion must leave no transition, animation or loop");
-});
+}));

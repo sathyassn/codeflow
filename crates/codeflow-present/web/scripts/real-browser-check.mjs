@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowserProfile } from "./browser-start.mjs";
 import axe from "axe-core";
 import { validateWindowsQualificationConfinement } from "./windows-qualification-scope.mjs";
 import { assertNoPolicyViolations, recordPolicyViolationsOutsidePage } from "./csp-violations.mjs";
@@ -644,9 +645,8 @@ async function portAcceptsConnections(candidatePort) {
 
 async function launchBrowser(profile) {
   assertWithinDeadline("launch browser");
-  const launched = await chromium.launchPersistentContext(profile, {
+  const launched = await startBrowserProfile(chromium, profile, {
     executablePath: browserExecutable,
-    headless: true,
     viewport: { width: 1280, height: 900 },
     env: browserEnvironment,
     // Never pass --disable-crashpad-for-testing: on Linux Chromium it makes

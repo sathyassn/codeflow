@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { startBrowser } from './browser-start.mjs';
 import { installedChrome } from './browser-executables.mjs';
 import { codeflowBinary } from './codeflow-binary.mjs';
 
@@ -41,7 +42,7 @@ async function setComment(page, armed) {
   // Let the armed rail finish moving before measuring pointer coordinates.
   await page.waitForTimeout(250);
 }
-const browser = await chromium.launch({ executablePath: await installedChrome(), headless: true });
+const browser = await startBrowser(chromium, { executablePath: await installedChrome() });
 const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 let session;
 let probe;

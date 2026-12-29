@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { startBrowser } from "./browser-start.mjs";
 import { installedChrome } from "./browser-executables.mjs";
 import { assertNoPolicyViolations, recordPolicyViolationsOutsidePage } from "./csp-violations.mjs";
 
@@ -15,7 +16,7 @@ async function expectBlockedResource(page, label, resource) {
     `${label} must refuse ${resource}, got ${refused?.message ?? "no rejection"}`);
 }
 
-const browser = await chromium.launch({ executablePath: await installedChrome(), headless: true, args: ["--site-per-process"] });
+const browser = await startBrowser(chromium, { executablePath: await installedChrome(), args: ["--site-per-process"] });
 try {
   const page = await browser.newPage();
   // Fail immediately if recording ever goes back to injecting frame scripts.

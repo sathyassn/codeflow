@@ -12,10 +12,10 @@ import { amendmentHeadings, checkoutEquivalentBytes, collectPageIds, committedDi
 import { assertExpectedPageArtifacts, assertSearchIndex, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, publishOwnedCorpus, readBoundedRegularFile, recoverOwnedCorpus, withWorkflowLease } from "../scripts/publication.mjs";
 import { boundedPathspecBatches, GitSnapshot, hardenedGitEnvironment } from "../scripts/git-snapshot.mjs";
 import { assertEvidenceEnvelope, assertEvidencePageLimits, EVIDENCE_LIMITS } from "../scripts/limits.mjs";
-import { assertArtifactClaims, discoverSurfaceRoutes, meaningfulRuntimeDiagnostics, writeBrowserEvidence } from "../scripts/browser-verify.mjs";
+import { assertArtifactClaims, discoverSurfaceRoutes, meaningfulRuntimeDiagnostics, verificationOutcome, writeBrowserEvidence } from "../scripts/browser-verify.mjs";
 import { assertReviewedInstallScripts, REVIEWED_IGNORED_LIFECYCLE_SCRIPTS } from "../scripts/install-dependencies.mjs";
 import { stopChild } from "../scripts/child-lifecycle.mjs";
-import { browserEnvironment, hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
+import { NOT_RUN, NOT_RUN_EXIT, browserEnvironment, browserPart, hardenedChildEnvironment, isNotRun, launchEngine, startBrowser, startBrowserProfile } from "../scripts/process-environment.mjs";
 import { GENERATOR, assertGeneratorIdentity } from "../scripts/generator.mjs";
 import { lockDigestFailure, REGENERATE } from "../scripts/runtime-scripts.mjs";
 import { adapterPath, buildFixture, commitFixture, configureFixture, git, initializedFixture, portalFixture, runAdapter, runLocalAdapter, selfContainedPortalFixture, starterRoot } from "./portal-fixture.mjs";
@@ -2755,10 +2755,65 @@ test("every portal check that starts Firefox gives it that folder", async () => 
   for (const name of ["browser-keyboard.test.mjs", "figure-gate.test.mjs", "figure-rules-browser.test.mjs"]) {
     const source = await readFile(new URL(name, import.meta.url), "utf8");
     assert.ok(source.includes("await launchEngine("), name);
-    assert.equal(source.includes("engine.launch("), false, `${name} starts an engine past launchEngine`);
+    assert.equal(/engine\.launch\(/u.test(source), false, `${name} starts an engine past launchEngine`);
   }
   const verifier = await readFile(new URL("../scripts/browser-verify.mjs", import.meta.url), "utf8");
   assert.ok(verifier.includes("env: browserEnvironment(name, data),"), "browser-verify.mjs");
+});
+
+test("Chromium starts with its protection, whatever a caller asks for", async () => {
+  const seen = [];
+  const engine = {
+    launch: async (options) => { seen.push(options); return "browser"; },
+    launchPersistentContext: async (profile, options) => { seen.push({ profile, ...options }); return "context"; },
+  };
+  assert.equal(await startBrowser("chromium", engine, { chromiumSandbox: null }), "browser");
+  assert.equal(await startBrowserProfile("chromium", engine, "/profile", { colorScheme: "dark" }), "context");
+  for (const name of ["firefox", "webkit"]) await startBrowser(name, engine);
+  const env = hardenedChildEnvironment();
+  assert.deepEqual(seen, [
+    { headless: true, env, chromiumSandbox: true },
+    { profile: "/profile", headless: true, env, colorScheme: "dark", chromiumSandbox: true },
+    { headless: true, env },
+    { headless: true, env },
+  ]);
+});
+
+test("a machine that refuses the protection gives a part that did not run, never a second start", async () => {
+  let starts = 0;
+  const refusing = (message) => ({ launch: async () => { starts += 1; throw new Error(message); } });
+  for (const message of [
+    "browserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\nChromium sandboxing failed!\n====",
+    "[0101/000000.1:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! If you are running on Ubuntu 23.10+",
+    "[1:1:FATAL:zygote_host_impl_linux.cc:207] Check failed: . : Failed to move to new namespace: Operation not permitted",
+  ]) {
+    starts = 0;
+    await assert.rejects(launchEngine("chromium", refusing(message)), (error) => isNotRun(error) && error.message === NOT_RUN && error.cause.message === message);
+    assert.equal(starts, 1, message);
+  }
+  // Another start failure, and any failure of another engine, stays a failure.
+  for (const [name, message] of [["chromium", "browserType.launch: Timeout 180000ms exceeded."], ["firefox", "No usable sandbox!"]]) {
+    await assert.rejects(startBrowser(name, refusing(message)), (error) => !isNotRun(error) && error.message === message);
+  }
+
+  const skipped = [];
+  const context = { skip: (reason) => skipped.push(reason) };
+  await browserPart(() => startBrowser("chromium", refusing("No usable sandbox!")))(context);
+  assert.deepEqual(skipped, [NOT_RUN]);
+  await assert.rejects(browserPart(() => startBrowser("chromium", refusing("no start")))(context), /no start/);
+  assert.equal(skipped.length, 1);
+
+  const passed = { engine: "firefox", status: "passed" };
+  const notRun = { engine: "chromium", status: "not run", reason: NOT_RUN };
+  assert.deepEqual(verificationOutcome([passed, passed]), { failed: false, notRun: 0, line: "portal browser verification passed" });
+  assert.deepEqual(verificationOutcome([notRun, passed]), {
+    failed: false,
+    notRun: 1,
+    line: `portal browser verification is not complete, 1 passed, 1 not run (chromium: ${NOT_RUN})`,
+  });
+  assert.equal(verificationOutcome([notRun, { engine: "webkit", status: "failed" }]).failed, true);
+  assert.equal(verificationOutcome([]).failed, true);
+  assert.ok(![0, 1].includes(NOT_RUN_EXIT));
 });
 
 test("all portal child classes execute without inherited provider secrets", () => {

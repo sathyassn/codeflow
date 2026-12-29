@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { startBrowser } from './browser-start.mjs';
 import { installedChrome } from './browser-executables.mjs';
 import { codeflowBinary } from './codeflow-binary.mjs';
 import { serveBuiltSite } from '../../../../docs-portal/scripts/site-server.mjs';
@@ -31,7 +32,7 @@ try {
     assert.ok(bootstrap, 'private bootstrap located');
     portal = await serveBuiltSite({ directory: join(repo, 'docs-portal/dist'), base: config.base });
     kit = await serveBuiltSite({ directory: join(repo, 'assets/base/agents/skills/cf-present/resources/design-system') });
-    browser = await chromium.launch({ executablePath: await installedChrome(), headless: true });
+    browser = await startBrowser(chromium, { executablePath: await installedChrome() });
     for (const surface of ['present', 'portal']) {
         const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
         await page.goto(surface === 'present' ? pathToFileURL(bootstrap).href : portal.origin + config.base);
