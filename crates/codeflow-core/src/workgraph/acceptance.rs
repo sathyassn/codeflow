@@ -1215,7 +1215,7 @@ pub fn bind_epic_completion(
         )),
         Some(reviewed) => {
             if let Some(problem) =
-                reviewed_span_problem(repo, epic, landing, reviewed, Stacking::Never)
+                reviewed_span_problem(repo, epic, landing, reviewed, Stacking::Never, &[])
             {
                 bind(problem);
             }
@@ -1472,7 +1472,9 @@ fn binding_source(
         }
         Carried::Transport(Transport::Direct) => Stacking::Never,
     };
-    let Some(direct) = reviewed_span_problem(repo, task, landing, reviewed, stacking) else {
+    let targets = receiving.landing_tips();
+    let Some(direct) = reviewed_span_problem(repo, task, landing, reviewed, stacking, &targets)
+    else {
         return Ok(proof);
     };
     if carried != Carried::Transport(Transport::TaskLanding) {
@@ -1496,9 +1498,14 @@ fn binding_source(
             }
         }
         Landed::Span { merge, head } => {
-            if let Some(problem) =
-                reviewed_span_problem(repo, task, Landing::Commit(head), reviewed, Stacking::Never)
-            {
+            if let Some(problem) = reviewed_span_problem(
+                repo,
+                task,
+                Landing::Commit(head),
+                reviewed,
+                Stacking::Never,
+                &targets,
+            ) {
                 return Err(format!("the landing merge {merge} brings {head}, and {problem}; review the result that landed"));
             }
             Ok(CompletionProof {
@@ -1535,6 +1542,7 @@ fn reviewed_span_problem(
     landing: Landing<'_>,
     reviewed: Oid,
     stacking: Stacking<'_>,
+    targets: &[Oid],
 ) -> Option<String> {
     if let Landing::Worktree { changed, .. } = landing {
         let outside: Vec<String> = changed
@@ -1605,7 +1613,7 @@ fn reviewed_span_problem(
         // record's status and Closeout), leading with the net change when
         // there is one and naming the commit that stopped it.
         Stacked::No(None) => {
-            later_change_finding(repo, task, &completed, reviewed, at, None)
+            later_change_finding(repo, task, &completed, (reviewed, at), targets, None)
         }
         Stacked::No(Some(stop)) => {
             let detail = match stop {
@@ -1613,7 +1621,7 @@ fn reviewed_span_problem(
                 Stop::Other(why) => why,
             };
             Some(
-                later_change_finding(repo, task, &completed, reviewed, at, Some(&detail))
+                later_change_finding(repo, task, &completed, (reviewed, at), targets, Some(&detail))
                     .unwrap_or_else(|| format!("the history after the reviewed commit {reviewed} does not stack on it ({detail}); review the result again")),
             )
         }
@@ -1708,7 +1716,7 @@ fn stacked(
                         parent,
                         cursor,
                         task.kind == RecordKind::Task,
-                        true,
+                        Some(&stacking.landing_tips()),
                     )
                     .map(LaterChange::short),
                 };
@@ -2363,14 +2371,19 @@ pub fn owned_paths(
 /// Why the diff from `reviewed` to `head` is more than the status and
 /// Closeout of the record at `path`, which reads `completed` at `head`, if
 /// it is: the first other path that changed, in its short form.
+/// `targets` are the tips of the target the work lands on: a whole record
+/// may leave after the review only when this branch added it itself after
+/// its base with them ([`added_by_branch`]).
 pub(super) fn later_change(
     repo: &Repository,
     path: &str,
     completed: &str,
     reviewed: Oid,
     head: Oid,
+    targets: &[Oid],
 ) -> Option<String> {
-    later_change_judged(repo, path, completed, reviewed, head, false, true).map(LaterChange::short)
+    later_change_judged(repo, path, completed, reviewed, head, false, Some(targets))
+        .map(LaterChange::short)
 }
 
 /// [`later_change`] without the allowance for other planning records: a
@@ -2384,7 +2397,7 @@ pub(super) fn later_change_in_pin_span(
     reviewed: Oid,
     head: Oid,
 ) -> Option<String> {
-    later_change_judged(repo, path, completed, reviewed, head, false, false).map(LaterChange::short)
+    later_change_judged(repo, path, completed, reviewed, head, false, None).map(LaterChange::short)
 }
 
 /// Whether a changed path is a planning record under `project-management/`
@@ -2427,8 +2440,8 @@ fn later_change_finding(
     repo: &Repository,
     task: &RecordView,
     completed: &str,
-    reviewed: Oid,
-    at: Oid,
+    (reviewed, at): (Oid, Oid),
+    targets: &[Oid],
     detail: Option<&str>,
 ) -> Option<String> {
     let detail = detail
@@ -2441,7 +2454,7 @@ fn later_change_finding(
         reviewed,
         at,
         task.kind == RecordKind::Task,
-        true,
+        Some(targets),
     )
     .map(|later| match later {
         LaterChange::Paths { count, first } => format!(
@@ -2461,7 +2474,7 @@ fn later_change_judged(
     reviewed: Oid,
     head: Oid,
     allow_other_closeouts: bool,
-    allow_other_records: bool,
+    other_records_onto: Option<&[Oid]>,
 ) -> Option<LaterChange> {
     let tree = |oid: Oid| repo.find_commit(oid).and_then(|commit| commit.tree()).ok();
     let (Some(before), Some(after)) = (tree(reviewed), tree(head)) else {
@@ -2471,16 +2484,21 @@ fn later_change_judged(
         return Some(LaterChange::Other("the diff cannot be read".to_string()));
     };
     // Another planning record changed after the review does not touch the
-    // reviewed work (TSK-1859); this record is judged below.
+    // reviewed work (TSK-1859); this record is judged below. `None` allows
+    // no other record at all (a pin span); `Some` holds the target tips a
+    // record that leaves is judged against.
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
         .filter(|changed| {
             changed.bytes() != path.as_bytes()
-                && !(allow_other_records
-                    && is_other_record(changed)
-                    && changed
-                        .rule_text()
-                        .is_ok_and(|path| other_record_keeps_criteria(repo, &before, &after, path)))
+                && !other_records_onto.is_some_and(|targets| {
+                    is_other_record(changed)
+                        && changed.rule_text().is_ok_and(|path| {
+                            other_record_keeps_criteria(repo, (&before, &after), path, || {
+                                added_by_branch(repo, reviewed, targets, path)
+                            })
+                        })
+                })
         })
         .filter(|changed| {
             !allow_other_closeouts
@@ -2507,16 +2525,18 @@ fn later_change_judged(
 }
 
 /// Whether another planning record that changed after the review keeps its
-/// `## Acceptance Criteria` section line for line: a record added or
-/// removed whole passes here, an unreadable one does not. TSK-1859 AC-11 lets another record's
-/// status or Closeout move on after a review; a changed or weaker criterion
-/// of another task still counts against the binding ("Scope weakened on
-/// another task" keeps blocking).
+/// criteria as the criteria parser reads them: a record added whole passes
+/// here, a record removed whole only when `left_own` says this branch added
+/// it itself, and an unreadable one does not. TSK-1859 AC-11 lets another
+/// record's status or Closeout move on after a review; a changed or weaker
+/// criterion of another task still counts against the binding ("Scope
+/// weakened on another task" keeps blocking), and so does a record of the
+/// target that is removed, moved or renamed.
 fn other_record_keeps_criteria(
     repo: &Repository,
-    before: &git2::Tree<'_>,
-    after: &git2::Tree<'_>,
+    (before, after): (&git2::Tree<'_>, &git2::Tree<'_>),
     path: &str,
+    left_own: impl FnOnce() -> bool,
 ) -> bool {
     let text = |tree: &git2::Tree<'_>| -> Result<Option<String>, ()> {
         let entry = match tree.get_path(std::path::Path::new(path)) {
@@ -2533,11 +2553,16 @@ fn other_record_keeps_criteria(
         String::from_utf8(bytes).map(Some).map_err(|_| ())
     };
     match (text(before), text(after)) {
-        // A record added or removed whole: what it does to the target's
-        // scope is judged over the range by the criteria rules
-        // (`work.criteria_frozen`), as a follow-up record that leaves its
-        // pull request (TSK-1859 AC-11).
-        (Ok(None), Ok(Some(_))) | (Ok(Some(_)), Ok(None)) => true,
+        // A record added whole: what it does to the target's scope is
+        // judged over the range by the criteria rules
+        // (`work.criteria_frozen`).
+        (Ok(None), Ok(Some(_))) => true,
+        // A record removed whole passes only when this branch added it
+        // after its base with the target, as a follow-up record that leaves
+        // its pull request (TSK-1859 AC-11). A record the target holds that
+        // is removed, moved or renamed is a change, a standalone task and a
+        // move that keeps the id and the text included.
+        (Ok(Some(_)), Ok(None)) => left_own(),
         // The criteria are read by the parser that judges them everywhere
         // else, so no criterion it sees can change unnoticed.
         (Ok(Some(old)), Ok(Some(new))) => {
@@ -2545,6 +2570,35 @@ fn other_record_keeps_criteria(
         }
         _ => false,
     }
+}
+
+/// Whether the record at `path` is one this branch added itself after its
+/// base with the target: it stands on no tip in `targets` and on no common
+/// base of `reviewed` with one. Without a target tip, or where the history
+/// or a tree cannot be read, it is not, so its removal counts as a change.
+fn added_by_branch(repo: &Repository, reviewed: Oid, targets: &[Oid], path: &str) -> bool {
+    let stands = |at: Oid| -> Result<bool, ()> {
+        let tree = repo
+            .find_commit(at)
+            .and_then(|commit| commit.tree())
+            .map_err(|_| ())?;
+        match tree.get_path(std::path::Path::new(path)) {
+            Ok(_) => Ok(true),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
+            Err(_) => Err(()),
+        }
+    };
+    !targets.is_empty()
+        && targets.iter().all(|tip| {
+            let bases = match history::merge_bases(repo, reviewed, *tip) {
+                Ok(bases) => bases,
+                Err(error) if error.code() == git2::ErrorCode::NotFound => Vec::new(),
+                Err(_) => return false,
+            };
+            std::iter::once(*tip)
+                .chain(bases)
+                .all(|at| stands(at) == Ok(false))
+        })
 }
 
 /// A regular task record changes only its status and Closeout as it completes.
@@ -6708,10 +6762,10 @@ mod tests {
         let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
         let added = "project-management/tasks/TSK-003.md";
         let script = commit_with_mode(&repo, added, 0o100_755, b"#!/bin/sh\n");
-        assert!(later_change(&repo, OWN, "own", first, script).is_some());
+        assert!(later_change(&repo, OWN, "own", first, script, &[first]).is_some());
         let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
         let link = commit_with_mode(&repo, added, 0o120_000, b"../../src/main.rs");
-        assert!(later_change(&repo, OWN, "own", first, link).is_some());
+        assert!(later_change(&repo, OWN, "own", first, link, &[first]).is_some());
         let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
         let made_executable = commit_with_mode(
             &repo,
@@ -6719,10 +6773,10 @@ mod tests {
             0o100_755,
             b"## Acceptance Criteria\n\n- AC-1 x\n",
         );
-        assert!(later_change(&repo, OWN, "own", first, made_executable).is_some());
+        assert!(later_change(&repo, OWN, "own", first, made_executable, &[first]).is_some());
         let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
         let notes = commit_with_mode(&repo, "project-management/notes.md", 0o100_644, b"n");
-        assert!(later_change(&repo, OWN, "own", first, notes).is_some());
+        assert!(later_change(&repo, OWN, "own", first, notes, &[first]).is_some());
         let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
         let status = commit_with_mode(
             &repo,
@@ -6730,7 +6784,10 @@ mod tests {
             0o100_644,
             b"## Acceptance Criteria\n\n- AC-1 x\n\n## Closeout\n\ndone\n",
         );
-        assert_eq!(later_change(&repo, OWN, "own", first, status), None);
+        assert_eq!(
+            later_change(&repo, OWN, "own", first, status, &[first]),
+            None
+        );
     }
 
     /// The criteria of another record are compared as the criteria parser
@@ -6742,7 +6799,7 @@ mod tests {
         let (_dir, repo, first) = reviewed_pair(before);
         let after = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 weaker\n";
         let changed = commit_with_mode(&repo, OTHER, 0o100_644, after);
-        assert!(later_change(&repo, OWN, "own", first, changed).is_some());
+        assert!(later_change(&repo, OWN, "own", first, changed, &[first]).is_some());
     }
 
     /// A completion's changes outside its record are named by their exact

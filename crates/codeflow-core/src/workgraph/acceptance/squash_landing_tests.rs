@@ -212,7 +212,7 @@ fn only_other_records_changed_after_the_review_passes() {
     let git = Repository::open(repo.root()).unwrap();
     let completed = record("complete");
     assert_eq!(
-        super::later_change(&git, RECORD, &completed, reviewed, head),
+        super::later_change(&git, RECORD, &completed, reviewed, head, &[reviewed]),
         None
     );
 }
@@ -230,6 +230,6 @@ fn a_program_file_changed_after_the_review_is_refused() {
     let head = repo.commit("feat: a later change");
     let git = Repository::open(repo.root()).unwrap();
     let completed = record("complete");
-    let found = super::later_change(&git, RECORD, &completed, reviewed, head);
+    let found = super::later_change(&git, RECORD, &completed, reviewed, head, &[reviewed]);
     assert_eq!(found.as_deref(), Some("src/a.rs changed"));
 }

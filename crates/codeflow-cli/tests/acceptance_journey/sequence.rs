@@ -1435,6 +1435,142 @@ fn a_waiver_survives_the_reopen_that_removes_a_follow_up_record() {
     }
 }
 
+/// TSK-1859 AC-11 lets only a record this branch added itself after its
+/// base with the target leave after the review. A record the target holds
+/// that is removed, moved or renamed after the review is a change, and the
+/// binding names it: another task's record, the same record moved with its
+/// id and its text, the epic record renamed to its folder form with the
+/// same id, and a standalone task nothing depends on. The branch's own
+/// follow-up record, filed before the review and taken away after it,
+/// still leaves without ending the review.
+#[test]
+#[allow(clippy::too_many_lines)] // One fixture keeps each record that leaves and its control.
+fn a_target_record_that_leaves_after_the_review_is_a_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    planned_project(&root, true);
+    // A standalone task that nothing depends on stands on the line.
+    git(&root, &["switch", "-q", "-c", "plan/alone", LINE]);
+    let before_alone = git(&root, &["rev-parse", "HEAD"]);
+    ok(
+        &codeflow(
+            &root,
+            &[
+                "task",
+                "new",
+                "--standalone-reason",
+                "one bounded correction",
+                "--into",
+                LINE,
+                "alone",
+            ],
+        ),
+        "task new for the standalone task",
+    );
+    let filed_alone = commit(&root, "docs(records): file a standalone task");
+    let alone = added_task(&root, &before_alone, &filed_alone);
+    merge(&root, LINE, "plan/alone", "chore: land the standalone task");
+
+    let own = "task/TSK-001-first";
+    git(&root, &["switch", "-q", "-c", own, LINE]);
+    ok(
+        &codeflow(&root, &["work", "start", "TSK-001"]),
+        "work start",
+    );
+    // The branch files a follow-up record of its own before the review.
+    let before_follow_up = git(&root, &["rev-parse", "HEAD"]);
+    ok(
+        &codeflow(
+            &root,
+            &["task", "new", "--epic", "EPC-001", "--into", LINE, "later"],
+        ),
+        "task new for the follow-up",
+    );
+    let filed = commit(&root, "docs(records): file the TSK-001 follow-up");
+    let follow_up = added_task(&root, &before_follow_up, &filed);
+    write(&root, "src/first.rs", "pub fn first() {}\n");
+    let reviewed = commit(&root, "feat: add the first function");
+    let block = task_block(dir.path(), "first", &reviewed, "verified | ran");
+    ok(
+        &status(
+            &root,
+            "task",
+            "TSK-001",
+            &[
+                "complete",
+                "--acceptance",
+                &block,
+                "--base",
+                LINE,
+                "--into",
+                LINE,
+            ],
+        ),
+        "the completion",
+    );
+    let completed = commit(&root, "chore: complete TSK-001");
+
+    let moved_task = "project-management/epics/EPC-001/tasks/TSK-002.md";
+    let renamed_epic = "project-management/epics/EPC-001/EPC-001.md";
+    for (case, from, to) in [
+        ("another task's record removed", SECOND, None),
+        (
+            "a task record moved with its id and its text",
+            SECOND,
+            Some(moved_task),
+        ),
+        (
+            "the epic record renamed with the same id",
+            EPIC,
+            Some(renamed_epic),
+        ),
+        ("a standalone task removed", alone.as_str(), None),
+    ] {
+        git(&root, &["reset", "-q", "--hard", &completed]);
+        match to {
+            None => {
+                git(&root, &["rm", "-q", from]);
+            }
+            Some(to) => {
+                std::fs::create_dir_all(root.join(to).parent().unwrap()).unwrap();
+                git(&root, &["mv", from, to]);
+            }
+        }
+        let left = commit(&root, &format!("docs(records): {case}"));
+        assert_ne!(left, completed, "{case}: the commit changes nothing");
+        let refused = task_ci(&root, own, "TSK-001");
+        for reason in [
+            format!("changed between the reviewed commit {reviewed}"),
+            format!("first: {from}"),
+            "review the result again".to_string(),
+        ] {
+            fails(&refused, case, &reason);
+        }
+    }
+
+    // The control: the branch's own follow-up record leaves, and the epic
+    // record goes back to how the target holds it.
+    git(&root, &["reset", "-q", "--hard", &completed]);
+    git(&root, &["rm", "-q", &follow_up]);
+    git(&root, &["checkout", &before_follow_up, "--", EPIC]);
+    commit(&root, "docs(records): remove the TSK-001 follow-up");
+    let passed = ok(
+        &task_ci(&root, own, "TSK-001"),
+        "the branch's own follow-up record leaves after the review",
+    );
+    assert!(!passed.contains("review the result again"), "{passed}");
+}
+
+/// The one task record a commit range adds.
+fn added_task(root: &Path, from: &str, to: &str) -> String {
+    git(root, &["diff", "--name-only", "--diff-filter=A", from, to])
+        .lines()
+        .find(|path| path.starts_with("project-management/tasks/"))
+        .expect("an added task record")
+        .to_string()
+}
+
 /// Issue #217, comment of 2026-10-26: the two-base shape. Two tasks are
 /// complete on `main` through a checkpoint; the line reopens and completes
 /// each again through its own task pull request, with reviews that exist

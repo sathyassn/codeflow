@@ -267,11 +267,25 @@ impl<'repo> TaskClosures<'repo> {
             let reviewed = Oid::from_str(&block.reviewed).map_err(|error| error.to_string())?;
             self.refuse_revert(reviewed)?;
             let at_source = self.record_at(source, task)?;
+            // The target is the line the landing went onto: a record that
+            // stood there may not leave after the review unseen.
+            let target = self
+                .repo
+                .find_commit(landing)
+                .and_then(|commit| history::parent_id(self.repo, &commit, 0))
+                .map_err(|error| error.to_string())?;
             let current = self.same_tree(reviewed, landing)?
                 || (history::descendant_of(self.repo, source, reviewed)
                     .map_err(|error| error.to_string())?
-                    && later_change(self.repo, &task.path, &at_source.content, reviewed, source)
-                        .is_none());
+                    && later_change(
+                        self.repo,
+                        &task.path,
+                        &at_source.content,
+                        reviewed,
+                        source,
+                        &[target],
+                    )
+                    .is_none());
             if reviewed == source || current {
                 let author = block
                     .review
