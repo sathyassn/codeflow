@@ -3919,10 +3919,20 @@ fn reading_sizes(
             .push((set.measure(guidelines.instructions_lines), file));
     }
 
+    // Everything the scaffold can ship, every `cf-ui` part included.
+    let every_part = crate::scaffold::UiConfig {
+        parts: [
+            crate::scaffold::manifest::UiPart::Skill,
+            crate::scaffold::manifest::UiPart::Terminal,
+            crate::scaffold::manifest::UiPart::Web,
+        ]
+        .into_iter()
+        .collect(),
+    };
     let mut shipped_skills = BTreeSet::new();
     let mut shipped_agents = BTreeSet::new();
     for tier in [Tier::Minimal, Tier::Standard, Tier::Full] {
-        let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier);
+        let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier, &every_part);
         shipped_skills.extend(inventory.skills);
         shipped_agents.extend(inventory.agents);
     }

@@ -24,7 +24,7 @@
 use std::path::Path;
 
 use crate::scaffold::rule_map::{is_skill_pointer, Kernel, Moment, KERNEL};
-use crate::scaffold::{ScaffoldManifest, Tier};
+use crate::scaffold::{ScaffoldManifest, Tier, UiConfig};
 
 use super::policy::{read_project_toml, Policy};
 
@@ -265,15 +265,22 @@ pub struct Inventory {
 }
 
 /// The skills (`.agents/skills/<name>/SKILL.md`) and agents
-/// (`.claude/agents/<name>.md`) the manifest source installs at `tier`, or
-/// an empty inventory when the source does not parse.
+/// (`.claude/agents/<name>.md`) the manifest source installs at `tier`
+/// under the repository's `[ui]` selection `ui`, or an empty inventory when
+/// the source does not parse. An entry that belongs to a `cf-ui` part
+/// (`ui_parts`) counts only where the project chose that part, as the
+/// scaffold installs it ([`crate::scaffold::manifest::ManifestEntry::applies_for_ui`]).
 #[must_use]
-pub fn installed_inventory(manifest: &str, tier: Tier) -> Inventory {
+pub fn installed_inventory(manifest: &str, tier: Tier, ui: &UiConfig) -> Inventory {
     let Ok(manifest) = toml::from_str::<ScaffoldManifest>(manifest) else {
         return Inventory::default();
     };
     let mut inventory = Inventory::default();
-    for entry in manifest.entries.iter().filter(|e| e.tiers.contains(&tier)) {
+    for entry in manifest
+        .entries
+        .iter()
+        .filter(|e| e.tiers.contains(&tier) && e.applies_for_ui(ui))
+    {
         let dest = entry.dest.as_str();
         if let Some(name) = dest
             .strip_prefix(".agents/skills/")
@@ -420,10 +427,20 @@ pub fn session_guidance_with(
             return Some(shown);
         }
     };
+    // The skills the guidance names are the ones this repository has: a
+    // `cf-ui` part counts only where `[ui] parts` chose it.
+    let ui = match UiConfig::load(root) {
+        Ok(ui) => ui,
+        Err(error) => {
+            let mut shown = crate::git::TextBlock::new();
+            shown.push_str(&format!("cannot read the [ui] parts: {error}"));
+            return Some(shown);
+        }
+    };
     let kernel = Kernel::parse(kernel).ok()?;
     Some(guidance_block(
         &kernel,
-        &installed_inventory(SCAFFOLD_MANIFEST, tier),
+        &installed_inventory(SCAFFOLD_MANIFEST, tier, &ui),
         tier,
     ))
 }
@@ -553,7 +570,7 @@ mod tests {
     fn guidance_holds_the_kernel_and_the_whole_inventory_at_every_tier() {
         let kernel = Kernel::shipped();
         for tier in Kernel::tiers() {
-            let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier);
+            let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier, &UiConfig::default());
             let block = guidance_block(&kernel, &inventory, tier);
             for rule in kernel.rules_for(tier) {
                 assert!(block.contains(&rule.title), "{tier}: {}", rule.title);
@@ -614,9 +631,9 @@ mod tests {
 
     #[test]
     fn inventory_keeps_agents_apart_from_skills() {
-        let minimal = installed_inventory(SCAFFOLD_MANIFEST, Tier::Minimal);
+        let minimal = installed_inventory(SCAFFOLD_MANIFEST, Tier::Minimal, &UiConfig::default());
         assert!(minimal.skills.is_empty() && minimal.agents.is_empty());
-        let standard = installed_inventory(SCAFFOLD_MANIFEST, Tier::Standard);
+        let standard = installed_inventory(SCAFFOLD_MANIFEST, Tier::Standard, &UiConfig::default());
         assert!(standard.agents.iter().any(|a| a == "cf-reviewer"));
         assert!(!standard.skills.iter().any(|s| s == "cf-reviewer"));
         for name in [
@@ -629,9 +646,45 @@ mod tests {
             assert!(standard.skills.iter().any(|s| s == name), "{name}");
         }
         assert_eq!(
-            installed_inventory("not toml", Tier::Full),
+            installed_inventory("not toml", Tier::Full, &UiConfig::default()),
             Inventory::default()
         );
+    }
+
+    /// `cf-ui` is a part a project chooses (`[ui] parts`): the inventory
+    /// lists it only where the project chose the part that installs it.
+    #[test]
+    fn inventory_lists_cf_ui_only_where_the_project_chose_it() {
+        for tier in [Tier::Standard, Tier::Full] {
+            let unchosen = installed_inventory(SCAFFOLD_MANIFEST, tier, &UiConfig::default());
+            assert!(!unchosen.skills.iter().any(|s| s == "cf-ui"), "{tier}");
+            let chosen = UiConfig {
+                parts: [crate::scaffold::manifest::UiPart::Skill]
+                    .into_iter()
+                    .collect(),
+            };
+            let chosen = installed_inventory(SCAFFOLD_MANIFEST, tier, &chosen);
+            assert!(chosen.skills.iter().any(|s| s == "cf-ui"), "{tier}");
+            let others: Vec<&String> = chosen.skills.iter().filter(|s| *s != "cf-ui").collect();
+            assert_eq!(others, unchosen.skills.iter().collect::<Vec<_>>(), "{tier}");
+        }
+    }
+
+    /// The guidance after compaction names `cf-ui` only in a project whose
+    /// `project.toml` chose its skill part.
+    #[test]
+    fn session_guidance_names_cf_ui_only_where_the_project_chose_it() {
+        let dir = tempfile::tempdir().unwrap();
+        write_project(dir.path(), "standard");
+        let block = session_guidance(dir.path(), "compact").unwrap();
+        assert!(!block.contains("cf-ui"), "{block:?}");
+        std::fs::write(
+            dir.path().join(".codeflow/project.toml"),
+            "tier = \"standard\"\n\n[ui]\nparts = [\"skill\"]\n",
+        )
+        .unwrap();
+        let block = session_guidance(dir.path(), "compact").unwrap();
+        assert!(block.contains("cf-ui"), "{block:?}");
     }
 
     #[test]

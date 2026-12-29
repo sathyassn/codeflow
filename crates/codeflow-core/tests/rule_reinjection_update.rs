@@ -479,7 +479,11 @@ fn guidance_lists_every_installed_skill_and_agent_at_every_tier() {
             skills: listed(".agents/skills", true),
             agents: listed(".claude/agents", false),
         };
-        let inventory = guidance::installed_inventory(guidance::SCAFFOLD_MANIFEST, tier);
+        // A fresh scaffold chose no `cf-ui` part, so the guidance names
+        // only what it installed (the chosen case is a unit test of
+        // `installed_inventory`).
+        let ui = codeflow_core::scaffold::UiConfig::load(root).unwrap();
+        let inventory = guidance::installed_inventory(guidance::SCAFFOLD_MANIFEST, tier, &ui);
         assert_eq!(
             inventory, installed,
             "{tier}: inventory differs from the scaffold"
