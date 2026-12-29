@@ -307,9 +307,20 @@ pub fn installed_inventory(manifest: &str, tier: Tier, ui: &UiConfig) -> Invento
 /// by its first pointer, and the tier's installed skills and agents.
 #[must_use]
 pub fn guidance_block(kernel: &Kernel, inventory: &Inventory, tier: Tier) -> crate::git::TextBlock {
+    let mut out = crate::git::TextBlock::new();
+    write_guidance(&mut out, kernel, inventory, tier);
+    out
+}
+
+/// Appends the [`guidance_block`] lines to `out`.
+fn write_guidance(
+    out: &mut crate::git::TextBlock,
+    kernel: &Kernel,
+    inventory: &Inventory,
+    tier: Tier,
+) {
     // Rule titles and moments come from the checkout's AGENTS.md: each
     // `writeln!` is one line under the block rule (TSK-388).
-    let mut out = crate::git::TextBlock::new();
     let _ = writeln!(out, "## Rules after compaction or resume ({tier} tier)");
     let _ = writeln!(
         out,
@@ -338,7 +349,6 @@ pub fn guidance_block(kernel: &Kernel, inventory: &Inventory, tier: Tier) -> cra
     if !inventory.agents.is_empty() {
         let _ = writeln!(out, "Agents: {}.", inventory.agents.join(", "));
     }
-    out
 }
 
 /// The project's tier from `.codeflow/project.toml`, or `None` when the file
@@ -428,21 +438,24 @@ pub fn session_guidance_with(
         }
     };
     // The skills the guidance names are the ones this repository has: a
-    // `cf-ui` part counts only where `[ui] parts` chose it.
+    // `cf-ui` part counts only where `[ui] parts` chose it. A wrong value
+    // is reported, the choice counts as empty and the guidance follows.
+    let mut shown = crate::git::TextBlock::new();
     let ui = match UiConfig::load(root) {
         Ok(ui) => ui,
         Err(error) => {
-            let mut shown = crate::git::TextBlock::new();
-            shown.push_str(&format!("cannot read the [ui] parts: {error}"));
-            return Some(shown);
+            let _ = writeln!(shown, "cannot read the [ui] parts: {error}");
+            UiConfig::default()
         }
     };
     let kernel = Kernel::parse(kernel).ok()?;
-    Some(guidance_block(
+    write_guidance(
+        &mut shown,
         &kernel,
         &installed_inventory(SCAFFOLD_MANIFEST, tier, &ui),
         tier,
-    ))
+    );
+    Some(shown)
 }
 
 /// [`session_guidance_with`] over the shipped kernel.
@@ -685,6 +698,26 @@ mod tests {
         .unwrap();
         let block = session_guidance(dir.path(), "compact").unwrap();
         assert!(block.contains("cf-ui"), "{block:?}");
+    }
+
+    /// A wrong `[ui] parts` value is reported, and the usual guidance
+    /// still follows it with no `cf-ui` part chosen.
+    #[test]
+    fn session_guidance_survives_a_wrong_ui_part() {
+        let dir = tempfile::tempdir().unwrap();
+        write_project(dir.path(), "standard");
+        std::fs::write(
+            dir.path().join(".codeflow/project.toml"),
+            "tier = \"standard\"\n\n[ui]\nparts = [\"nonsense\"]\n",
+        )
+        .unwrap();
+        let block = session_guidance(dir.path(), "compact").unwrap();
+        let text = block.as_str();
+        assert!(text.contains("cannot read the [ui] parts"), "{text}");
+        assert!(text.contains("Work to the outcome"), "{text}");
+        assert!(text.contains("workflow-discipline.md"), "{text}");
+        assert!(text.contains("cf-review"), "{text}");
+        assert!(!text.contains("cf-ui"), "{text}");
     }
 
     #[test]
