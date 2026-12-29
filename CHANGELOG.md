@@ -394,11 +394,13 @@ records now warn instead of blocking; a review you have not sent is kept.
   closes only while something is not saved yet, and says so when a save
   fails. A review with a saved draft is not closed for being idle. One window at
   a time saves the draft and can send or end the review; a second window
-  opened only to look takes nothing. A read-only window keeps what it shows
-  and offers **Edit here**, which loads the saved draft and keeps the words
-  it had not saved in a block "Not saved from this window" with a Copy
-  button. A stored review is taken out of the draft in the same step, so it
-  is never sent twice.
+  opened only to look takes nothing. Once the writing window leaves, an
+  unchanged read-only window refreshes from the saved draft and becomes
+  editable on its own. A read-only window with diverging edits of its own
+  keeps what it shows and waits for **Edit here**, which loads the saved
+  draft and keeps the words it had not saved in a block "Not saved from this
+  window" with a Copy button. A stored review is taken out of the draft in
+  the same step, so it is never sent twice.
   The raw service bundle limit is 1,150,000 bytes to accommodate draft recovery.
 
 <!-- codeflow:release-impact patch -->

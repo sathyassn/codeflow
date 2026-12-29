@@ -857,12 +857,65 @@ try {
     }
     await first.unroute("**/app/api/draft/save");
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    // Edit here on an already-saved open editor must not copy it into notSaved,
+    // so the stored draft still matches first's open editor.
+    await delay(600);
+    if (await second.getByTestId("not-saved-here").count()) {
+      throw new Error("Edit here copied an already-saved open editor into not-saved-here");
+    }
+    const storedAfterTakeover = await serviceDraft(id);
+    if (storedAfterTakeover?.notSaved) {
+      throw new Error(`Edit here wrote spurious notSaved for a saved editor: ${JSON.stringify(storedAfterTakeover.notSaved)}`);
+    }
+    if (storedAfterTakeover?.editor?.body !== "Still typing this note.") {
+      throw new Error(`stored editor drifted after Edit here: ${JSON.stringify(storedAfterTakeover?.editor)}`);
+    }
     await second.close();
     await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
     if (await first.getByTestId("tool-whole-doc").isDisabled()) throw new Error("first stayed read-only over an identical open editor");
     if (await first.getByTestId("composer-text").inputValue() !== "Still typing this note.") {
       throw new Error("the open editor text changed during reconciliation");
     }
+    if (await first.getByTestId("not-saved-here").count()) {
+      throw new Error("reconciliation added a spurious not-saved-here block");
+    }
+
+    // A differing local open editor still goes into notSaved on Edit here.
+    run(codeflow, ["present", "show", id]);
+    const third = await reviewPage(first);
+    let diffSaveArrived;
+    const waitDiffSave = new Promise((resolvePromise) => { diffSaveArrived = resolvePromise; });
+    let releaseDiffSave;
+    const holdDiffSave = new Promise((resolvePromise) => { releaseDiffSave = resolvePromise; });
+    let heldDiff = false;
+    await first.route("**/app/api/draft/save", async (route) => {
+      if (!heldDiff) {
+        heldDiff = true;
+        diffSaveArrived();
+        await holdDiffSave;
+        await route.continue().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await first.getByTestId("composer-text").fill("Different unsaved editor words.");
+      await waitDiffSave;
+      await openNotes(third);
+      await third.getByTestId("edit-here").click();
+      await third.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    } finally {
+      releaseDiffSave();
+    }
+    await first.unroute("**/app/api/draft/save");
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Note being written: Different unsaved editor words." }).waitFor({ timeout: 10_000 });
+    if (await first.getByTestId("composer-text").inputValue() !== "Still typing this note.") {
+      throw new Error("Edit here did not restore the saved open editor");
+    }
+    await third.close();
   });
 
   // P1: before the repair a first load that never answered kept the

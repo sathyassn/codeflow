@@ -3000,7 +3000,7 @@ function unsavedWords(shown: Draft | null, saved: Draft | null): string {
     if (body && !savedBodies.has(body) && !savedRemoved.has(body)) lines.push(`Removed note: ${body}`);
   }
   const typing = shown.editor?.body.trim();
-  if (typing && !savedBodies.has(typing)) lines.push(`Note being written: ${typing}`);
+  if (typing && !savedBodies.has(typing) && typing !== (saved?.editor?.body ?? "").trim()) lines.push(`Note being written: ${typing}`);
   const summary = shown.instruction.trim();
   if (summary && summary !== (saved?.instruction ?? "").trim()) lines.push(`Summary: ${summary}`);
   for (const [key, form] of Object.entries(shown.forms ?? {})) {
