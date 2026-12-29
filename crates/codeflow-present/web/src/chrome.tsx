@@ -208,6 +208,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // save. Words restored from the tab's copy are not in the service yet, so
   // they are saved at once.
   const skipSaveRef = useRef(!draft || draft === stored?.draft);
+  // Whether this window holds changes made here that have not been confirmed
+  // saved to the service; separate from what was only displayed from disk.
+  const localDirtyRef = useRef(Boolean(draft && draft !== stored?.draft));
   if (!syncRef.current) {
     syncRef.current = new DraftSync<Draft>(
       stored,
@@ -221,7 +224,10 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       (state) => {
         setSaveState(state);
         // The service has every word: the tab's copy is no longer newer.
-        if (state === "saved") markTabSaved(config.session_id);
+        if (state === "saved") {
+          localDirtyRef.current = false;
+          markTabSaved(config.session_id);
+        }
         if (state === "failed") announceNotice("Your draft is not saved. Keep this window open; it tries again with your next change.");
         else if (state === "too_large") announceNotice("Your draft is too large to save. Send the review, or remove a picture.");
       },
@@ -232,6 +238,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       () => {
         // The service had stored this review already and kept none of it.
         skipSaveRef.current = true;
+        localDirtyRef.current = false;
         notesRef.current = [];
         setNotes([]);
         setInstruction("");
@@ -568,7 +575,10 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // A page whose service has not given it the draft yet keeps the tab's
     // copy only, until a later load works (R2). A read-only window saves
     // nothing: DraftSync keeps its words as unsaved.
-    if (!skipSaveRef.current && serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
+    if (!skipSaveRef.current) {
+      localDirtyRef.current = true;
+      if (serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
+    }
     skipSaveRef.current = false;
   }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed, notSaved, verdictCleared]);
   // A failed first load is tried again until the service answers (R2).
@@ -596,15 +606,16 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (load.stored.writer === null) {
         setReadOnly(true);
         announceNotice(OTHER_WINDOW_TEXT);
-        if (saved && !(shown && hasDraft(shown))) applyDraft(saved);
+        if (saved && !localDirtyRef.current) applyDraft(saved);
         return;
       }
-      if (saved && shown && hasDraft(shown)) {
+      if (saved && localDirtyRef.current && shown && hasDraft(shown)) {
+        void releaseServiceDraft(load.stored.writer);
         sync.standAside();
         return;
       }
-      if (saved) applyDraft(saved);
-      else if (shown && hasDraft(shown)) sync.schedule(shown);
+      if (saved && !localDirtyRef.current) applyDraft(saved);
+      else if (localDirtyRef.current && shown && hasDraft(shown)) sync.schedule(shown);
     };
     timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
     return () => { stopped = true; window.clearTimeout(timer); };
@@ -661,7 +672,12 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const kept = [saved?.notSaved ?? "", notSaved, aside].filter(Boolean).filter((text, at, all) => all.indexOf(text) === at).join("\n");
     setNotSaved(kept);
     // The block is saved with the draft at once, so a reload keeps it.
-    if (kept !== (saved?.notSaved ?? "")) skipSaveRef.current = false;
+    if (kept !== (saved?.notSaved ?? "")) {
+      localDirtyRef.current = true;
+      skipSaveRef.current = false;
+    } else {
+      localDirtyRef.current = false;
+    }
     setReadOnly(false);
     setStaleCopy(false);
     setToast(null);
@@ -688,23 +704,28 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (stopped || closedRef.current) return;
       if (probed.state === "ok" && probed.free) {
         const saved = usableDraft(probed.draft);
-        const localOnly = unsavedWords(shownDraftRef.current, saved) !== "";
-        // Never overwrite local unsaved words or merge diverging drafts.
-        if (localOnly && saved !== null) return;
+        const editedHere = localDirtyRef.current && unsavedWords(shownDraftRef.current, saved) !== "";
+        // Never overwrite words typed in this window or merge diverging drafts.
+        if (editedHere && saved !== null) return;
         const claimed = await claimServiceDraft<Draft>(false);
         if (stopped || closedRef.current) return;
         if (claimed.state === "loaded" && claimed.stored.writer !== null) {
           const claimedSaved = usableDraft(claimed.stored.draft);
-          const claimedLocalOnly = unsavedWords(shownDraftRef.current, claimedSaved) !== "";
-          if (claimedLocalOnly && claimedSaved !== null) {
+          const claimedEditedHere = localDirtyRef.current && unsavedWords(shownDraftRef.current, claimedSaved) !== "";
+          if (claimedEditedHere && claimedSaved !== null) {
             void releaseServiceDraft(claimed.stored.writer);
             return;
           }
           syncRef.current!.claim(claimed.stored);
-          if (!claimedLocalOnly && claimedSaved && JSON.stringify(claimedSaved) !== JSON.stringify(shownDraftRef.current)) {
+          if (claimedEditedHere) {
+            if (shownDraftRef.current && hasDraft(shownDraftRef.current)) {
+              syncRef.current!.schedule(shownDraftRef.current);
+            }
+          } else {
+            // Nothing was changed in this window: adopt the service state as is
+            // (including an empty draft after another window submitted) and save nothing.
+            localDirtyRef.current = false;
             applyDraft(claimedSaved);
-          } else if (claimedLocalOnly && shownDraftRef.current && hasDraft(shownDraftRef.current)) {
-            syncRef.current!.schedule(shownDraftRef.current);
           }
           setReadOnly(false);
           setToast((current) => (current === OTHER_WINDOW_TEXT ? null : current));
@@ -2974,12 +2995,46 @@ function usableDraft(draft: Draft | null): Draft | null {
  * words in the block "Not saved from this window". The tab's copy has no
  * pictures.
  */
+/** Comparable content of a draft without transient sync or attempt metadata. */
+function draftContentKey(draft: Draft): string {
+  return JSON.stringify({
+    revision: draft.revision ?? null,
+    notes: draft.notes.map(withoutPicture),
+    verdict: draft.verdict,
+    instruction: draft.instruction,
+    editor: draft.editor ?? null,
+    forms: draft.forms ?? {},
+    removed: (draft.removed ?? []).map(({ note, index }) => ({ note: withoutPicture(note), index })),
+    notSaved: draft.notSaved ?? "",
+    verdictCleared: Boolean(draft.verdictCleared),
+  });
+}
+
+/**
+ * Whether the tab's copy and the service's saved draft hold the same content
+ * (same words and pictures; when the tab's copy lacks pictures because
+ * `writeDraft` strips them, the service's copy still matches and keeps its
+ * pictures).
+ */
+function sameDraftContent(local: Draft, kept: Draft): boolean {
+  if (draftContentKey(local) !== draftContentKey(kept)) return false;
+  return local.notes.every((note, index) => (
+    !note.excerpt?.image || JSON.stringify(note.excerpt.image) === JSON.stringify(kept.notes[index]?.excerpt?.image)
+  )) && (local.removed ?? []).every(({ note }, index) => (
+    !note.excerpt?.image || JSON.stringify(note.excerpt.image) === JSON.stringify(kept.removed?.[index]?.note.excerpt?.image)
+  ));
+}
+
 function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { readonly draft: Draft | null; readonly readOnly: boolean; readonly staleCopy: boolean } {
   if (!stored) return { draft: local, readOnly: false, staleCopy: false };
   const kept = usableDraft(stored.draft);
   // A copy with no mark was saved; once the service has a version, a draft
   // it no longer holds was sent or discarded, and does not come back (4).
   if (!local || local.unsavedSince === undefined) return { draft: kept ?? (stored.version === 0 ? local : null), readOnly: false, staleCopy: false };
+  // Compare content first: a goodbye save before reload raises the service
+  // version while sessionStorage still holds `unsavedSince`. Matching content
+  // is not stale, and returning `kept` preserves the service's pictures.
+  if (kept && sameDraftContent(local, kept)) return { draft: kept, readOnly: false, staleCopy: false };
   if (local.unsavedSince !== stored.version) return { draft: local, readOnly: true, staleCopy: true };
   if (!kept) return { draft: local, readOnly: false, staleCopy: false };
   const pictures = new Map(kept.notes.map((note) => [note.client_id, note]));

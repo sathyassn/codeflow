@@ -23,7 +23,7 @@ import { REQUEST_HEADER } from "./contracts";
 
 /** The largest draft the service takes, as in `draft::MAX_DRAFT_BYTES`. */
 export const MAX_DRAFT_BYTES = 1024 * 1024;
-/** A keepalive request may carry at most 64 KiB in every browser. */
+/** Keepalive requests are capped at 60 KiB of the whole request body. */
 const KEEPALIVE_BYTES = 60 * 1024;
 const SAVE_DELAY_MS = 300;
 const RETRY_DELAY_MS = 5000;
@@ -312,9 +312,9 @@ export class DraftSync<T> {
    * while an earlier save is still in flight.
    *
    * Limits that cannot be overcome in the browser: a goodbye payload above
-   * the browser's 64 KiB keepalive cap (drafts with large pictures) cannot be
-   * guaranteed across page close, and a disk refusing the write at close
-   * cannot be recovered once the tab is gone.
+   * the 60 KiB whole-request limit for keepalive requests (drafts with large
+   * pictures) cannot be sent with keepalive across page close, and a disk
+   * refusing the write at close cannot be recovered once the tab is gone.
    */
   public flushOnHide(): void {
     if (this.others || this.writer === null) return;
