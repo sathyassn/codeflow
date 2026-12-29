@@ -2494,8 +2494,8 @@ fn later_change_judged(
                 && !other_records_onto.is_some_and(|targets| {
                     is_other_record(changed)
                         && changed.rule_text().is_ok_and(|path| {
-                            other_record_keeps_criteria(repo, (&before, &after), path, || {
-                                added_by_branch(repo, reviewed, targets, path)
+                            other_record_keeps_criteria(repo, (&before, &after), path, |removed| {
+                                added_by_branch(repo, reviewed, targets, path, removed)
                             })
                         })
                 })
@@ -2536,7 +2536,7 @@ fn other_record_keeps_criteria(
     repo: &Repository,
     (before, after): (&git2::Tree<'_>, &git2::Tree<'_>),
     path: &str,
-    left_own: impl FnOnce() -> bool,
+    left_own: impl FnOnce(&str) -> bool,
 ) -> bool {
     let text = |tree: &git2::Tree<'_>| -> Result<Option<String>, ()> {
         let entry = match tree.get_path(std::path::Path::new(path)) {
@@ -2562,7 +2562,7 @@ fn other_record_keeps_criteria(
         // its pull request (TSK-1859 AC-11). A record the target holds that
         // is removed, moved or renamed is a change, a standalone task and a
         // move that keeps the id and the text included.
-        (Ok(Some(_)), Ok(None)) => left_own(),
+        (Ok(Some(removed)), Ok(None)) => left_own(&removed),
         // The criteria are read by the parser that judges them everywhere
         // else, so no criterion it sees can change unnoticed.
         (Ok(Some(old)), Ok(Some(new))) => {
@@ -2572,21 +2572,36 @@ fn other_record_keeps_criteria(
     }
 }
 
-/// Whether the record at `path` is one this branch added itself after its
-/// base with the target: it stands on no tip in `targets` and on no common
-/// base of `reviewed` with one. Without a target tip, or where the history
-/// or a tree cannot be read, it is not, so its removal counts as a change.
-fn added_by_branch(repo: &Repository, reviewed: Oid, targets: &[Oid], path: &str) -> bool {
+/// Whether the record at `path`, which read `removed` before it left, is one
+/// this branch added itself after its base with the target: neither its
+/// path nor the record stands on a tip in `targets` or on a common base of
+/// `reviewed` with one. The record is known by its file name, its `id` and
+/// its `uid` ([`RecordIdentity`]), so a record of the target the branch
+/// moved or renamed before the review is still the target's. Without a
+/// target tip, where the history or a tree cannot be read, or where the
+/// removed record's frontmatter cannot be read, it is not, so its removal
+/// counts as a change.
+fn added_by_branch(
+    repo: &Repository,
+    reviewed: Oid,
+    targets: &[Oid],
+    path: &str,
+    removed: &str,
+) -> bool {
+    let Some(identity) = RecordIdentity::of(path, removed) else {
+        return false;
+    };
     let stands = |at: Oid| -> Result<bool, ()> {
         let tree = repo
             .find_commit(at)
             .and_then(|commit| commit.tree())
             .map_err(|_| ())?;
         match tree.get_path(std::path::Path::new(path)) {
-            Ok(_) => Ok(true),
-            Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(false),
-            Err(_) => Err(()),
+            Ok(_) => return Ok(true),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(_) => return Err(()),
         }
+        identity.stands_in(repo, &tree)
     };
     !targets.is_empty()
         && targets.iter().all(|tip| {
@@ -2599,6 +2614,118 @@ fn added_by_branch(repo: &Repository, reviewed: Oid, targets: &[Oid], path: &str
                 .chain(bases)
                 .all(|at| stands(at) == Ok(false))
         })
+}
+
+/// What a task or epic record is known by: its file name and, from its
+/// frontmatter, its `id` and its `uid` when it has one.
+struct RecordIdentity {
+    names: std::collections::BTreeSet<String>,
+    uid: Option<String>,
+}
+
+impl RecordIdentity {
+    /// The identity of the record at `path` that reads `text`, or `None`
+    /// where its frontmatter cannot be read.
+    fn of(path: &str, text: &str) -> Option<Self> {
+        let frontmatter = crate::validate::parse_frontmatter_map(text.as_bytes()).ok()?;
+        let field = |key: &str| {
+            frontmatter
+                .get(key)
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_string)
+        };
+        let mut names = std::collections::BTreeSet::new();
+        if let Some(stem) = record_stem(path) {
+            names.insert(stem);
+        }
+        names.extend(field("id"));
+        Some(Self {
+            names,
+            uid: field("uid"),
+        })
+    }
+
+    /// Whether a task or epic record in `tree` shares this identity: its
+    /// file name or `id` is one of [`Self::names`], or its `uid` is
+    /// [`Self::uid`]. A tree, a record or a frontmatter that cannot be read
+    /// is an error, so the removal it would judge counts as a change.
+    fn stands_in(&self, repo: &Repository, tree: &git2::Tree<'_>) -> Result<bool, ()> {
+        let home = match tree.get_path(std::path::Path::new("project-management")) {
+            Ok(home) => home,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
+            Err(_) => return Err(()),
+        };
+        let mut records = Vec::new();
+        record_blobs(
+            repo,
+            home.id(),
+            &crate::git::GitName::from_text("project-management"),
+            0,
+            &mut records,
+        )?;
+        for (path, blob) in records {
+            if record_stem(&path).is_some_and(|stem| self.names.contains(&stem)) {
+                return Ok(true);
+            }
+            let bytes = crate::board::read_blob_limited(repo, blob).map_err(|_| ())?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
+            let other = Self::of(&path, text).ok_or(())?;
+            if other.names.iter().any(|name| self.names.contains(name))
+                || (self.uid.is_some() && other.uid == self.uid)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The deepest folder [`record_blobs`] walks into under
+/// `project-management/`; a deeper tree is not read.
+const RECORD_TREE_DEPTH: usize = 8;
+
+/// Push every task and epic record blob under the tree `id` at `dir` into
+/// `records`, with its path. An entry name that is not text, a tree that
+/// cannot be read or one deeper than [`RECORD_TREE_DEPTH`] is an error.
+fn record_blobs(
+    repo: &Repository,
+    id: Oid,
+    dir: &crate::git::GitName,
+    depth: usize,
+    records: &mut Vec<(String, Oid)>,
+) -> Result<(), ()> {
+    if depth > RECORD_TREE_DEPTH {
+        return Err(());
+    }
+    let tree = repo.find_tree(id).map_err(|_| ())?;
+    for entry in &tree {
+        let path = dir.joined(b"/").joined(entry.name_bytes());
+        match entry.kind() {
+            Some(git2::ObjectType::Tree) => {
+                record_blobs(repo, entry.id(), &path, depth + 1, records)?;
+            }
+            Some(git2::ObjectType::Blob) => {
+                let text = path.rule_text().map_err(|_| ())?;
+                if matches!(
+                    super::work_start::record_kind_for_tree_path(text),
+                    Some(RecordKind::Task | RecordKind::Epic)
+                ) {
+                    records.push((text.to_string(), entry.id()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The file name of a record path without its `.md` extension.
+fn record_stem(path: &str) -> Option<String> {
+    let file = path.rsplit('/').next()?;
+    let (stem, extension) = file.rsplit_once('.')?;
+    extension
+        .eq_ignore_ascii_case("md")
+        .then(|| stem.to_string())
 }
 
 /// A regular task record changes only its status and Closeout as it completes.
@@ -6831,6 +6958,85 @@ mod tests {
         let after = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 weaker\n";
         let changed = commit_with_mode(&repo, OTHER, 0o100_644, after);
         assert!(later_change(&repo, OWN, "own", first, changed, &[first]).is_some());
+    }
+
+    /// Commits exactly `files`, each an ordinary file, as the whole tree on
+    /// top of HEAD: a path left out is removed.
+    fn commit_exactly(repo: &Repository, files: &[(&str, &[u8])]) -> Oid {
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut index = git2::Index::new().unwrap();
+        for (path, data) in files {
+            let entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100_644,
+                uid: 0,
+                gid: 0,
+                file_size: 0,
+                id: repo.blob(data).unwrap(),
+                flags: u16::try_from(path.len()).unwrap(),
+                flags_extended: 0,
+                path: path.as_bytes().to_vec(),
+            };
+            index.add(&entry).unwrap();
+        }
+        let tree = repo.find_tree(index.write_tree_to(repo).unwrap()).unwrap();
+        let signature = git2::Signature::now("t", "t@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "m", &tree, &[&head])
+            .unwrap()
+    }
+
+    /// A record of the target the branch moved, or renamed keeping its id or
+    /// its uid, before the review and removed after it is still the
+    /// target's record: its removal is a change, though its last path stands
+    /// on no target tip and no base. A record the branch filed itself still
+    /// leaves without ending the review.
+    #[test]
+    fn a_target_record_moved_before_the_review_and_removed_after_is_a_change() {
+        const RECORD: &[u8] =
+            b"---\nid: TSK-002\nuid: u-target-2\n---\n## Acceptance Criteria\n\n- AC-1 x\n";
+        const MOVED: &str = "project-management/epics/EPC-001/tasks/TSK-002.md";
+        const RENAMED: &str = "project-management/tasks/TSK-009.md";
+        let same_uid: &[u8] =
+            b"---\nid: TSK-009\nuid: u-target-2\n---\n## Acceptance Criteria\n\n- AC-1 x\n";
+        for (case, moved_to, text) in [
+            ("moved with its id", MOVED, RECORD),
+            ("renamed keeping its id", RENAMED, RECORD),
+            ("renamed keeping its uid", RENAMED, same_uid),
+        ] {
+            let (_dir, repo, target) = reviewed_pair(RECORD);
+            commit_exactly(&repo, &[(OWN, b"own"), (moved_to, text)]);
+            let reviewed =
+                commit_exactly(&repo, &[(OWN, b"own"), (moved_to, text), ("src.rs", b"x")]);
+            let removed = commit_exactly(&repo, &[(OWN, b"own"), ("src.rs", b"x")]);
+            assert!(
+                later_change(&repo, OWN, "own", reviewed, removed, &[target]).is_some(),
+                "{case}"
+            );
+        }
+        // The control: a record the branch filed itself, with its own id and
+        // uid, leaves after the review. Every record of the target can be
+        // read: one that cannot would count the removal as a change.
+        let (_dir, repo, _) = reviewed_pair(RECORD);
+        let mine: &[u8] = b"---\nid: TSK-001\n---\nown";
+        let target = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD)]);
+        let own: &[u8] =
+            b"---\nid: TSK-003\nuid: u-branch-3\n---\n## Acceptance Criteria\n\n- AC-1 y\n";
+        let filed = "project-management/tasks/TSK-003.md";
+        let reviewed = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD), (filed, own)]);
+        let removed = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD)]);
+        let own_text = "---\nid: TSK-001\n---\nown";
+        assert_eq!(
+            later_change(&repo, OWN, own_text, reviewed, removed, &[target]),
+            None
+        );
+        // The same removal where a record of the target cannot be read.
+        let (_dir, repo, target) = reviewed_pair(RECORD);
+        let reviewed = commit_exactly(&repo, &[(OWN, b"own"), (OTHER, RECORD), (filed, own)]);
+        let removed = commit_exactly(&repo, &[(OWN, b"own"), (OTHER, RECORD)]);
+        assert!(later_change(&repo, OWN, "own", reviewed, removed, &[target]).is_some());
     }
 
     /// A completion's changes outside its record are named by their exact

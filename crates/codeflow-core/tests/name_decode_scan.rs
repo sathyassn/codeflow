@@ -5258,6 +5258,22 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // A record path not found on a target tip or base lets the identity check run; any other read error counts the removal as a change.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance.rs",
+        "added_by_branch",
+        "obtain-absent:get_path",
+        1,
+        "unproven",
+    ),
+    // A tree without project-management holds no record to match; any other read error counts the removal as a change.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance.rs",
+        "RecordIdentity::stands_in",
+        "obtain-absent:get_path",
+        1,
+        "unproven",
+    ),
     // Whitespace-only narrative journey reasons are rejected; retained reason text never names a revision, branch, path or identity.
     (
         "crates/codeflow-core/src/workgraph/acceptance.rs",
