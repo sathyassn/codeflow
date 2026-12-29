@@ -144,14 +144,14 @@ call it.
 Run `codeflow init` from the project root at the lowest tier whose conventions
 the project accepts.
 
-1. Change to the project root; `init` and `update` act on the current
-   directory and do not walk up for a Git root.
-2. Inventory existing source and build units, deployables, release and data
+1. Change to the intended project root. `init` and `update` act on the current
+   directory and do not look for a Git root.
+2. Inventory what exists: source and build units, deployables, release and data
    owners, instructions, docs, work tracking, hooks and CI.
-3. Pick a tier. Init does not rearrange product source; it installs the fixed
-   homes below, which no link or config relocates.
+3. Pick a tier. Init does not rearrange product source. It installs the fixed
+   homes in the table below, and no link or config setting relocates them.
 4. For an existing repository, create an adoption branch and run
-   `codeflow init --minimal` or higher. For a new one:
+   `codeflow init --minimal` or a higher tier. For a new one, run:
 
    ```sh
    mkdir myproject && cd myproject && git init -b main
@@ -159,14 +159,15 @@ the project accepts.
    ```
 
 5. Inspect every created, skipped or merged file. Init preserves existing
-   content mechanically, so reconcile any skipped or combined instruction file
-   by hand; never use `--force` past a collision.
-6. At standard or full, run `/cf-customize` to verify harness settings and
-   tools and walk the project's docs, instructions, manifests, CI commands,
-   policy and required Model Context Protocol (MCP) servers. CodeFlow never
-   invents facts or silently edits global harness settings; review and commit.
+   content mechanically, but a skipped file or combined instruction file may
+   still need reconciling by hand. Do not use `--force` to get past a collision.
+6. At standard or full, run `/cf-customize`. It verifies the installed harness
+   settings and tools, then walks the project's own docs, instructions,
+   manifests, CI commands, policy and required Model Context Protocol (MCP)
+   servers. CodeFlow never invents these facts or silently changes global
+   harness settings, so review them and commit.
 7. With an empty remote, push the scaffold commit yourself with the
-   override (lifting protected-branch rules only):
+   override, which lifts only the protected-branch rules:
 
    ```sh
    git remote add origin <url>
@@ -332,14 +333,12 @@ the table below gives the commands.
 
 ### Update
 
-Upgrade the binary once, then run `codeflow update` in each repository.
-
 | Motion | How | Effect |
 |---|---|---|
 | Upgrade the binary | Re-run an install path: the `curl \| sh` installer again, or `git pull` then `cargo install --locked --path crates/codeflow-cli`, or download the newer archive (see Install). There is no self-updater (`install-updater = false`) | Improves every repo at once, because hooks call `codeflow` from `PATH` |
 | `codeflow update` per repo | Run it in the repository | Refreshes scaffold files. Until you do, every command prints a version-skew warning |
 
-1. Upgrade the `codeflow` on `PATH` first. The hooks run that binary. A binary
+1. Upgrade the `codeflow` on `PATH` first. A binary
    older than a [new policy key](policy-reference.md#where-a-new-key-goes)
    rejects the policy file, which blocks every commit until you upgrade.
 2. Run `codeflow update --plan` to see which files the update would add, change,
@@ -415,8 +414,6 @@ The other CI templates carry the same pin:
 | Security review levels | The `security review` job reads `git.security_review`, `git.dep_audit` and the `osv-scanner.toml` suppressions from the trusted commit (the pull request's base, or the pushed commit), so a pull request cannot lower them; osv-scanner runs with `--no-ignore`. A missing file, key or unknown value fails the job, so add a missing key by hand and land it before the 3.1.0 workflow; `codeflow update` does not restore a deleted key. `codeflow ci` names a change that lowers either key or edits the setup hook. When the `ignoreUntil` date of an `[[IgnoredVulns]]` entry has passed, the entry still applies and the job prints a warning with the `codeflow task new` line for its review, which a person runs. A new advisory, a failed or incomplete scan and an advisory whose `[[PackageOverrides]]` entry ended at its `effectiveUntil` fail the job only where one of the two keys is `block`; both ship as `warn`, which reports them |
 | Project exception hook | A project that records dependency-audit exceptions in its own reviewed register commits `.codeflow/audit-exceptions.sh`, so the managed step needs no local edit. When the audit finds advisories and the trusted commit holds the hook, the step exports the trusted commit's files to a folder outside the checkout, runs the hook there with `bash` and passes only when the hook accepts every finding. Inputs: `CODEFLOW_AUDIT_FINDINGS`, a file with one finding per line (advisory id, package, version, ecosystem, lockfile, aliases, tab separated), plus `CODEFLOW_TRUSTED_SHA` and `CODEFLOW_TRUSTED_ROOT`. Exit contract: print the accepted findings unchanged, one per line; a failing exit or a line that is no finding accepts nothing, and a scan that logged any error, such as a lockfile it could not read, never reaches the hook. The hook and the register it reads come from the trusted commit, so a pull request cannot accept its own findings; the failure advice names the hook when it exists, and without it the `osv-scanner.toml` route is as before. The hook alone judges the dates in the register: a hook that drops a row at its date still fails the job that day, so change it as the example in the CI guide shows if a passed date shall only open a task. Details: `assets/base/ci/README.md` |
 | `codeflow doctor --check ci-perimeter` | Names the check CI applies on the target (pinned digests or `sha256.sum` alone), a table it would refuse, a table the checkout changes, and the setup hook with its first command |
-
-Details: `assets/base/ci/README.md`.
 
 | Host | Target commit |
 |---|---|
@@ -624,8 +621,6 @@ adopted its own workflow changes.
 
 ### The daily flow
 
-Each task follows these steps, and each step has a check.
-
 ```text
   codeflow orient
         |
@@ -645,28 +640,30 @@ Each task follows these steps, and each step has a check.
   land on the integration line     or a human merges into main
 ```
 
-1. **Orient and route.** Read the SessionStart digest or run `codeflow orient`.
-   "Route by touched paths" in `AGENTS.md` names work that starts with
-   `/cf-model-orchestrator`; other edits go direct.
-2. **Attach to a task and branch in a worktree.** Name a task before
-   substantive work starts and work on `task/TSK-NNN-<slug>` (or another
-   `{prefix}/{kebab-name}`) in a worktree, never the root checkout.
-3. **Commit small.** The hooks below check every commit, merge and push. Keep
-   `codeflow test --mode quick` and `codeflow validate --docs` green before
-   push, and merge the task's latest declared target into the branch before
-   review, resolving conflicts on the task branch.
-4. **Open one PR for the whole task.** Include a `Task:` line, the template
-   sections and test evidence (revision and command). [How work moves to
-   main](delivery.md) gives the forms of that line and when Release impact is
-   required.
-5. **One review, then land.** Another model lineage reviews the whole change
-   once; fix material findings in the same PR. Reviewed heads for an
-   integration line join its next batch; a human merges PRs into `main` once
-   required checks are evidenced green, and agent `gh pr merge` into a
-   protected base is blocked.
+1. **Orient and route.** Read the SessionStart digest, or run `codeflow orient`.
+   The paths a change touches decide its entry: "Route by touched paths" in
+   your `AGENTS.md` names the work that starts with `/cf-model-orchestrator`.
+   Other edits go direct.
+2. **Attach to a task and branch in a worktree.** Every change names a task
+   before substantive work starts. Work on a
+   `task/TSK-NNN-<slug>` branch, or another `{prefix}/{kebab-name}`, in a
+   worktree, never on the root checkout.
+3. **Commit small.** The hooks in the table below check every commit, merge and
+   push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
+   before push. Before review, merge the latest head of the task's declared
+   target into its branch and resolve conflicts on the task branch.
+4. **Open one PR for the whole task.** Its body carries a `Task:` line,
+   the template sections, and the test evidence with revision and command. [How
+   work moves to main](delivery.md) gives the forms of that line and says when
+   Release impact is required.
+5. **One review, then land.** A seat of the other model lineage reviews the
+   whole change once, and a material finding is fixed in the same PR. A
+   reviewed head for an integration line joins its next batch. When the PR
+   targets `main`, a human merges it once the required checks are evidenced
+   green. An agent's `gh pr merge` into a protected base is blocked.
 6. **With no remote**, land with `codeflow integrate <branch> --into <target>`.
-   A human overrides the git layer for a local merge or protected push with
-   `CODEFLOW_HUMAN_OVERRIDE=1`.
+   A human can override the git layer for a local merge or a protected
+   push with `CODEFLOW_HUMAN_OVERRIDE=1`.
 
 | Hook | Checks |
 |---|---|
