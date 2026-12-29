@@ -482,8 +482,8 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   const network = await installNetworkAudit(context, page);
   const consoleErrors = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !isExpectedAttackConsoleError(message, origin)) {
-      consoleErrors.push(message.text());
+    if (message.type() === "error" && !isExpectedAttackConsoleError(message, origin) && !isDraftLoadRefusal(message, origin)) {
+      consoleErrors.push(`${message.text()} (${message.location().url})`);
     }
   });
   await recordPolicyViolations(page);
@@ -1156,6 +1156,15 @@ async function selectFixtureText(page) {
     selection?.removeAllRanges();
     selection?.addRange(range);
   });
+}
+
+/**
+ * This fixture stands for a service that keeps no drafts: the page asks for
+ * one when it opens, gets 404, and the browser logs that. No other address
+ * and no other status is accepted.
+ */
+function isDraftLoadRefusal(message, origin) {
+  return message.location().url === `${origin}/app/api/draft/load` && message.text().includes("status of 404");
 }
 
 function isExpectedAttackConsoleError(message, origin) {
