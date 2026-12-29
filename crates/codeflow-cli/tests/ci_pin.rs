@@ -2709,14 +2709,21 @@ fn default_and_integration_targets(origin: &Path) -> (String, String) {
     git(origin, &["commit", "-m", "chore: add the policy"]);
 
     git(origin, &["checkout", "-q", "-b", "integration/check"]);
-    std::fs::write(
-        origin.join(".codeflow/policy.json"),
-        policy.replace(
+    let line_policy = policy
+        .replace(
+            "\"commit_format\": \"warn\",",
+            "\"commit_format\": \"block\",",
+        )
+        .replace(
             "\"commit_desc_max_len\": 50,",
             "\"commit_desc_max_len\": 10,\n    \"commit_length\": \"block\",",
-        ),
-    )
-    .unwrap();
+        );
+    assert!(
+        line_policy.contains("\"commit_format\": \"block\","),
+        "the integration line sets commit_format to block so commit_length can block"
+    );
+    assert!(line_policy.contains("\"commit_desc_max_len\": 10,"));
+    std::fs::write(origin.join(".codeflow/policy.json"), line_policy).unwrap();
     std::fs::write(origin.join(".codeflow/project.toml"), project_toml("1.2.4")).unwrap();
     git(origin, &["add", "."]);
     git(origin, &["commit", "-m", "chore: tighten"]);
