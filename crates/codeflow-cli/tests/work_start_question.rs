@@ -882,10 +882,26 @@ fn a_hostile_environment_changes_nothing_and_runs_nothing() {
     let before = snapshot(fx.parent.path());
     let binary = std::env::var_os("CODEFLOW_TEST_BINARY")
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_codeflow").into());
+    // A binary built for coverage writes its profile where
+    // LLVM_PROFILE_FILE says, else into the current folder, which is the
+    // asked repository. The cleared environment keeps the run's own profile
+    // path, or a folder outside both repositories, so the snapshots below
+    // still see every other change. The variable steers no git or tool.
+    let profiles = tempfile::tempdir().unwrap();
+    // A relative path would land in the asked repository again.
+    let profile = std::env::var_os("LLVM_PROFILE_FILE")
+        .filter(|path| Path::new(path).is_absolute())
+        .unwrap_or_else(|| {
+            profiles
+                .path()
+                .join("codeflow-%p-%m.profraw")
+                .into_os_string()
+        });
     let out = Command::new(binary)
         .current_dir(&wt)
         .args(["work", "start", "TSK-001", "--no-fetch", "--json"])
         .env_clear()
+        .env("LLVM_PROFILE_FILE", profile)
         .env("PATH", tools.path())
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
