@@ -89,6 +89,21 @@ impl Repo {
         )
         .unwrap();
     }
+    /// [`Repo::policy`] with `git.root_checkout_commits` at block: the milder
+    /// defaults only warn on a commit at the root checkout, so a journey
+    /// that proves which policy refuses that commit sets the rule itself.
+    fn policy_blocking_root_commits(&self, level: &str) {
+        std::fs::create_dir_all(self.root().join(".codeflow")).unwrap();
+        std::fs::write(
+            self.root().join(".codeflow/policy.json"),
+            json!({
+                "security": {"headless_peer_runs": level},
+                "git": {"root_checkout_commits": "block"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
     fn remote(&self) {
         self.git(&["init", "-q", "--bare", "remote.git"]);
         self.git(&[
@@ -1718,9 +1733,14 @@ fn edit_guard_write(repo: &Repo, file: &str) -> Output {
 
 /// A remote that has refs but no `origin/HEAD`: the authority is unset.
 fn unresolved_authority_repo() -> Repo {
+    unresolved_authority_repo_with(Repo::policy)
+}
+
+/// [`unresolved_authority_repo`] whose pushed policy `write` writes.
+fn unresolved_authority_repo_with(write: fn(&Repo, &str)) -> Repo {
     let repo = Repo::new();
     repo.remote();
-    repo.policy("block");
+    write(&repo, "block");
     repo.git(&["add", ".codeflow/policy.json"]);
     repo.git(&["commit", "-qm", "chore: policy"]);
     repo.git(&["push", "-q", "origin", "HEAD:trunk"]);
@@ -1826,9 +1846,11 @@ fn ac2_unresolved_authority_allows_exactly_the_read_only_git_set() {
 fn ac4_amendment_in_flight_with_a_resolved_authority_judges_by_the_default_branch() {
     // A task record with one target on origin/main and another on the
     // branch: records are no longer a policy source, so nothing refuses.
+    // The landed policy sets root-checkout commits to block, so the commit
+    // below is refused by the default branch's policy.
     let repo = Repo::new();
     repo.remote();
-    repo.policy("block");
+    repo.policy_blocking_root_commits("block");
     std::fs::create_dir_all(repo.root().join("project-management/tasks")).unwrap();
     let record =
         |target: &str| format!("---\nid: TSK-1\nintegration_target: \"{target}\"\n---\n# TSK-1\n");
@@ -1874,7 +1896,9 @@ fn ac4_amendment_in_flight_with_a_resolved_authority_judges_by_the_default_branc
 
 #[test]
 fn ac6_unset_origin_head_journey_reads_pass_commit_names_set_head_then_clears() {
-    let repo = unresolved_authority_repo();
+    // The pushed policy sets root-checkout commits to block, so once the
+    // authority resolves, the ordinary verdict on the commit is a refusal.
+    let repo = unresolved_authority_repo_with(Repo::policy_blocking_root_commits);
     let mut report = String::new();
     for cmd in ["git status", "git log -1", "git rev-parse HEAD"] {
         for hook in ["git-guard", "exec-guard"] {

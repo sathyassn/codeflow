@@ -1243,7 +1243,11 @@ mod tests {
         // Report renders.
         let report = outcome.to_string();
         assert!(report.contains("integrated 'feat/x' into 'main'"));
-        assert!(report.contains("test gate: passed"));
+        // The verdict carries its cf-ui sign and state word (TSK-1844).
+        assert!(
+            report.contains("Passed (executed 1; skipped 0; gate)"),
+            "{report}"
+        );
     }
 
     // codex round-2 (CF-11): the mandated topology keeps `main` checked out at
@@ -1543,8 +1547,16 @@ mod tests {
             TestGateSummary::SkippedNoTargets { .. }
         ));
         let report = outcome.to_string();
-        assert!(report.contains("SKIPPED"));
-        assert!(report.contains("NOT test-verified"));
+        // The verdict carries its cf-ui sign and state word (TSK-1844); the
+        // loud warning is unchanged.
+        assert!(
+            report.contains("Skipped (executed 0; skipped 0; not complete)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Warning: no tests ran; this merge is NOT test-verified"),
+            "{report}"
+        );
     }
 
     #[test]

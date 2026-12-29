@@ -1185,9 +1185,10 @@ fn multi_worktree_bwrap_config_lock_warns_without_stripping_protection() {
     .unwrap();
 
     // Doctor emits a non-blocking warning (exit 0) without advising removal.
+    // Doctor prints the level as its cf-ui sign and word (TSK-1844).
     let warn_out = doctor_startup_files_output(&project);
     assert!(
-        warn_out.contains("warn")
+        warn_out.contains("! Warning  startup-files:")
             && warn_out.contains("/**/.git/config.lock")
             && warn_out.contains("bwrap")
             && warn_out.contains("cap concurrent Linux seats")
@@ -1227,7 +1228,8 @@ fn multi_worktree_bwrap_config_lock_warns_without_stripping_protection() {
     // Doctor still emits the non-blocking warning after update.
     let after_out = doctor_startup_files_output(&project);
     assert!(
-        after_out.contains("warn") && after_out.contains("/**/.git/config.lock"),
+        after_out.contains("! Warning  startup-files:")
+            && after_out.contains("/**/.git/config.lock"),
         "expected non-blocking warning to persist after update:\n{after_out}"
     );
 

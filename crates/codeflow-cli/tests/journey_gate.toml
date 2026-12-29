@@ -136,7 +136,7 @@ fault = ["codeflow-cli --test acceptance_cli a_waiver_names_its_amendment_on_the
 [[journey]]
 text = "a PR that names no task and no epic is refused whatever it touches"
 control = ["codeflow-cli --test classification_cli each_class_passes_and_an_unclassified_pull_request_blocks"]
-fault = ["codeflow-cli --test classification_cli a_pr_that_names_no_task_or_epic_is_refused_whatever_it_touches"]
+fault = ["codeflow-cli --test classification_cli an_unclassified_request_warns_and_product_work_needs_a_journey"]
 
 [[journey]]
 text = "a product PR with no classification"
