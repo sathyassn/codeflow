@@ -2,6 +2,11 @@
 //! program asks before it starts a task. Each test runs the real binary in a
 //! real repository and reads the one `work-start/v1` document on stdout.
 
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "support/drain_pipe.rs"]
+mod drain_pipe;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -548,16 +553,25 @@ fn ask_within(dir: &Path, seconds: u64) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stdout = drain_pipe::drain_pipe(child.stdout.take());
+    let stderr = drain_pipe::drain_pipe(child.stderr.take());
     let started = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
         if started.elapsed() > std::time::Duration::from_secs(seconds) {
             child.kill().unwrap();
             child.wait().unwrap();
             panic!("work start did not finish within {seconds} seconds");
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
-    child.wait_with_output().unwrap()
 }
 
 #[cfg(unix)]

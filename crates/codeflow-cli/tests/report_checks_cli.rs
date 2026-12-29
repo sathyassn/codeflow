@@ -1,6 +1,10 @@
 //! End-to-end tests for `codeflow report checks` (TSK-1845).
 #![cfg(unix)]
 
+#[allow(dead_code)]
+#[path = "support/drain_pipe.rs"]
+mod drain_pipe;
+
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -771,16 +775,25 @@ fn a_pipe_in_the_refusals_folder_is_refused_without_waiting() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
+    let stdout = drain_pipe::drain_pipe(child.stdout.take());
+    let stderr = drain_pipe::drain_pipe(child.stderr.take());
     let started = Instant::now();
-    while child.try_wait().unwrap().is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
         if started.elapsed() > Duration::from_secs(10) {
             child.kill().unwrap();
             let _ = child.wait();
             panic!("report checks waited on a pipe in the refusals folder");
         }
         std::thread::sleep(Duration::from_millis(50));
-    }
-    let raw = stdout_ok(&child.wait_with_output().unwrap());
+    };
+    let raw = stdout_ok(&Output {
+        status,
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
+    });
     let doc: Value = serde_json::from_str(&raw).unwrap();
     assert_matches_schema(&doc);
     assert_eq!(doc["refusals"]["status"], "unreadable");
