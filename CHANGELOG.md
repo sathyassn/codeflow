@@ -241,19 +241,24 @@ records now warn instead of blocking; a review you have not sent is kept.
   the target, and for a standalone task that nothing depends on. Once the
   epic line carries the completion, the line is read as it stood before
   that work landed on it, so the branch's own follow-up record can still
-  be removed. A squashed landing judges the commits after it by the same
-  rule. A program, a link or any other file there still counts. A change
-  to code, or to another record's criteria, still refuses completion. A
+  be removed. After a squashed landing, a commit without a pull request
+  number is judged by the same rule; later merges and commits with a pull
+  request number are not judged there. A program, a link or any other
+  file there still counts. Up to the landing, a change to code, or to
+  another record's criteria, still refuses completion; what is not judged
+  after a landing stands under the known limits. A
   reviewed pin that a later task builds on still covers only changes to
   its own record's status and Closeout.
 
 <!-- codeflow:release-impact patch -->
-- **Known limits until 4.4.1.** Two removals of another record after a
-  review are judged too leniently. After a squash or merge landing, a
-  record of the target that a later merge or a later pull request removes
-  does not cancel the review. A record that the target added after the
-  branch began, kept by the squash and removed later, can be taken for the
-  branch's own record. In four other cases completion asks for a new
+- **Known limits until 4.4.1.** Some later changes are judged too
+  leniently. After a squashed landing, later merges and commits with a
+  pull request number are not judged at all: neither a removed record of
+  the target nor a change to another task's criteria cancels the review.
+  After a merge landing, later merges are not judged, and in later commits
+  only changes outside the planning records are. A record that the target
+  added after the branch began, kept by the squash and removed later, can
+  be taken for the branch's own record. In four other cases completion asks for a new
   review: when a branch removes its own follow-up record after the review
   and is then squashed; when a record of the target cannot be read; when
   the work reached the line by a fast-forward and the branch removed its

@@ -305,7 +305,9 @@ Related rules:
 - With tracking on, a pull request that names no task and no epic, on a
   branch that carries none, draws a warning and is judged as code:
   docs-only work passes, and product work blocks without a task whose
-  journey criterion covers it. The `Task: none` route is gone, and
+  journey criterion covers it. A release range, an `integration/` branch
+  and a change covered by a secret-scan exemption are still refused
+  without one. The `Task: none` route is gone, and
   `git.direct_changes` is accepted and ignored.
 - Where tracking is inactive, the `Task:` line names the harness's tracked
   unit.
