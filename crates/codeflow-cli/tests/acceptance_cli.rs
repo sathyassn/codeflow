@@ -522,9 +522,14 @@ fn an_adopter_facing_range_needs_a_journey() {
     let dir = repo(&tasks, ", \"work_records\": \"warn\"");
     let root = dir.path();
     code_change(root, "task/TSK-002-work", "pub fn two() {}\n");
-    let warned = ci(root, "task/TSK-002-work", "TSK-002");
-    assert_passes(&warned, "warn level");
-    assert!(warned.1.contains("work.journey_criterion"), "{}", warned.1);
+    // A missing journey criterion on adopter-facing work keeps blocking at
+    // every work_records level (lean checks paper, line 64; policy
+    // reference, `git.work_records`).
+    assert_blocks(
+        &ci(root, "task/TSK-002-work", "TSK-002"),
+        "warn level",
+        &["work.journey_criterion", "has no `(journey)` criterion"],
+    );
 }
 
 fn status_complete(root: &Path, id: &str) -> (i32, String) {
@@ -5765,7 +5770,9 @@ fn a_line_carries_merges_only_for_the_tasks_that_target_it() {
                     "work.acceptance_binding",
                     "TSK-001",
                     "changed between the reviewed commit",
-                    "first: project-management/tasks/TSK-002.md",
+                    // TSK-002's status and Closeout may move on after the
+                    // review (TSK-1859 AC-11); the line's code still counts.
+                    "first: src/side.rs",
                     "not on the first-parent line of the target tip",
                 ],
             );
