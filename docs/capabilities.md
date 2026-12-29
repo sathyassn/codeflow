@@ -498,7 +498,7 @@ area: engine
 status: building
 verified_by: ["codeflow-core tests/board_export.rs", "cargo test board::"]
 epics: [EPC-064]
-adrs: [ADR-NNNN]
+adrs: [ADR-0108]
 ```
 
 `codeflow board export` writes one `board/v1` JSON document for the

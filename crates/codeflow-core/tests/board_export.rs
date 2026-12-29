@@ -1,4 +1,4 @@
-//! `codeflow board export` on fixture repositories (TSK-1741, ADR-NNNN).
+//! `codeflow board export` on fixture repositories (TSK-1741, ADR-0108).
 //!
 //! Each test builds a small repository with libgit2, so no `git` process
 //! and no network is involved. The cases are the ones the order of 25

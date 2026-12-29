@@ -1,4 +1,4 @@
-//! Find each task's merge on `main` from Git alone (ADR-NNNN point 6).
+//! Find each task's merge on `main` from Git alone (ADR-0108 point 6).
 //!
 //! One pass over the first-parent history of `main` builds one index for
 //! every task. For each first-parent commit `F`, the commits that `F`

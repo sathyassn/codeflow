@@ -1,4 +1,4 @@
-//! Calculate states from facts (ADR-NNNN points 3, 5 and 7).
+//! Calculate states from facts (ADR-0108 points 3, 5 and 7).
 //!
 //! Every function here is pure: it takes facts the export read and returns
 //! a value with its reasons. Nothing here reads a file, Git or the host, so
@@ -31,7 +31,7 @@ pub struct FullTest {
     pub at: Option<i64>,
 }
 
-/// The age at which evidence is old (ADR-NNNN point 2): 24 hours.
+/// The age at which evidence is old (ADR-0108 point 2): 24 hours.
 pub const EVIDENCE_LIMIT_SECS: i64 = 24 * 60 * 60;
 
 /// Why evidence given at `at` does not count at `as_of`: it has no time,

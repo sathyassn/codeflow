@@ -3,7 +3,7 @@
 `codeflow board export` writes one `board/v1` JSON document for a repository.
 It holds the repository stamp, the goal, the epics and the tasks, with the
 state of each task calculated from Git, test runs and review records. The
-rules behind the format are in ADR-NNNN (`docs/decisions/`). The Rust types
+rules behind the format are in ADR-0108 (`docs/decisions/`). The Rust types
 are in `crates/codeflow-core/src/board/doc.rs` and `board/model.rs`; where
 this page and those types differ, the types are right and this page is
 wrong.
@@ -81,7 +81,7 @@ a change of the format.
 ## The goal
 
 The goal record is `project-management/goal.md`, read from the commit of
-`main`; its form is in ADR-NNNN. The view in the export:
+`main`; its form is in ADR-0108. The view in the export:
 
 | Field | Content |
 |---|---|
@@ -180,7 +180,7 @@ When a review or a test covers the head through records-only commits, its
 own time stays.
 
 `found_by` is one of `branch_tip`, `merge_subject`, `squash_subject`,
-`line_merge`, `reviewed_commit` or `host_pr`; ADR-NNNN defines each rule.
+`line_merge`, `reviewed_commit` or `host_pr`; ADR-0108 defines each rule.
 `commit` is the commit on the first-parent history of `main` that brought
 the work in. `witness` is the commit that matched, when it is not `commit`
 itself. For `reviewed_commit`, `commit` is the merge that first brought

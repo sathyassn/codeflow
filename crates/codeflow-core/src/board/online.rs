@@ -1,4 +1,4 @@
-//! The online part of `codeflow board export` (ADR-NNNN points 5, 6, 12).
+//! The online part of `codeflow board export` (ADR-0108 points 5, 6, 12).
 //!
 //! It asks the host, through the bounded `gh` route of `ceremony::host`,
 //! for pull requests and checks, and adds what it finds to the task inputs

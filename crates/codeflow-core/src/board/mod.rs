@@ -1,6 +1,6 @@
 //! Work boards: the `board/v1` export of a repository's goal and work, with
 //! every state calculated from Git, test runs and review records
-//! (ADR-NNNN, `docs/architecture/work-boards.md`).
+//! (ADR-0108, `docs/architecture/work-boards.md`).
 //!
 //! - `model`: the goal record and the shared result types (goal-record
 //!   session).

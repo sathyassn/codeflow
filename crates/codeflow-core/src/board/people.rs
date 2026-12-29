@@ -1,5 +1,5 @@
 //! `repository.people`: whether a repository allows names in its records
-//! (ADR-NNNN point 8).
+//! (ADR-0108 point 8).
 //!
 //! The setting is the `[people]` table of TSK-1792
 //! (`workgraph::people::People`). This version is built before TSK-1792 is

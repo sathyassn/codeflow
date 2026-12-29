@@ -1,5 +1,5 @@
 //! `codeflow board`: the `board/v1` export of this repository and its
-//! check (TSK-1741, ADR-NNNN, `docs/architecture/work-boards.md`).
+//! check (TSK-1741, ADR-0108, `docs/architecture/work-boards.md`).
 //!
 //! `export` is written by the export session; `check` by the goal-record
 //! session, whose handler is `cmd::board_check::run`.

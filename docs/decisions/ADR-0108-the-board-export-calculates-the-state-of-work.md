@@ -1,5 +1,6 @@
 ---
-id: ADR-NNNN
+id: ADR-0108
+uid: 3bb6726c-cf7b-417c-b9de-6a1462a7e4d3
 title: The board export calculates the state of work from its sources
 date: 2026-12-25
 status: proposed          # proposed | accepted | superseded
@@ -7,11 +8,7 @@ superseded_by: null       # ADR id, set on supersession; a dated Note may also b
 architecture_impact: docs/architecture.md gains a Work boards entry that points to docs/architecture/work-boards.md
 ---
 
-<!-- The number is not reserved yet. `codeflow adr new` reserves it with a
-     push to the id registry, and this task may not push. The number is
-     filled in when the reservation is made. -->
-
-# ADR-NNNN: The board export calculates the state of work from its sources
+# ADR-0108: The board export calculates the state of work from its sources
 
 ## Context
 
