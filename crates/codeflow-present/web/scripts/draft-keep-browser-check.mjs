@@ -690,6 +690,181 @@ try {
     if (bodies.join("|") !== "Saved by first window.") throw new Error(`the saved draft was overwritten: ${JSON.stringify(bodies)}`);
   });
 
+  // Delayed goodbye: A lands while its reply is held, edit B is made, reload
+  // finishes initial load into provisional staleCopy before goodbye lands,
+  // then goodbye stores A+B and releases; the reloaded page reconciles on its
+  // own without clicking Edit here.
+  await runCase("reload reconciles automatically after a delayed goodbye lands with matching content", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    let aLanded;
+    const waitALanded = new Promise((resolvePromise) => { aLanded = resolvePromise; });
+    let releaseA;
+    const holdA = new Promise((resolvePromise) => { releaseA = resolvePromise; });
+    let goodbyeArrived;
+    const waitGoodbyeArrived = new Promise((resolvePromise) => { goodbyeArrived = resolvePromise; });
+    let releaseGoodbye;
+    const holdGoodbye = new Promise((resolvePromise) => { releaseGoodbye = resolvePromise; });
+    let heldA = false;
+    let heldGoodbye = false;
+    await page.route("**/app/api/draft/save", async (route) => {
+      const postData = route.request().postData() ?? "{}";
+      const body = JSON.parse(postData);
+      if (!body.goodbye && !heldA) {
+        heldA = true;
+        await route.fetch();
+        aLanded();
+        await holdA;
+        await route.abort().catch(() => {});
+        return;
+      }
+      if (body.goodbye && !heldGoodbye) {
+        heldGoodbye = true;
+        const allHeaders = await route.request().allHeaders();
+        const replayHeaders = {};
+        for (const name of ["content-type", "cookie", "origin", "x-cf-present"]) {
+          if (allHeaders[name]) replayHeaders[name] = allHeaders[name];
+        }
+        const captured = {
+          url: route.request().url(),
+          headers: replayHeaders,
+          body: postData,
+        };
+        goodbyeArrived();
+        await holdGoodbye;
+        try {
+          await route.continue();
+        } catch {
+          // If navigation detached the keepalive route, deliver the exact
+          // captured goodbye request so the service stores A+B and releases.
+          await fetch(captured.url, { method: "POST", headers: captured.headers, body: captured.body });
+        }
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await saveNote(page, "Delayed goodbye edit A.");
+      await waitALanded;
+      await saveNote(page, "Delayed goodbye edit B.");
+      await page.reload();
+      await waitGoodbyeArrived;
+      await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+      await openNotes(page);
+      await page.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
+      releaseGoodbye();
+    } finally {
+      releaseA();
+      releaseGoodbye();
+    }
+    await page.unroute("**/app/api/draft/save");
+    await page.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the reloaded page stayed read-only after delayed goodbye");
+    const rows = await page.getByTestId("note-row").allInnerTexts();
+    for (const body of ["Delayed goodbye edit A.", "Delayed goodbye edit B."]) {
+      if (!rows.some((row) => row.includes(body))) throw new Error(`the reconciled page lost "${body}": ${JSON.stringify(rows)}`);
+    }
+    await saveNote(page, "Edit C after auto-reconcile.");
+    await waitSaved(page);
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    for (const body of ["Delayed goodbye edit A.", "Delayed goodbye edit B.", "Edit C after auto-reconcile."]) {
+      if (!bodies.includes(body)) throw new Error(`the draft lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+  });
+
+  // Full-content reconciliation (1): a locally removed note with Undo state
+  // must not be overwritten when another writer leaves with the note still saved.
+  await runCase("read-only recovery preserves a local note removal and Undo state", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Note to remove locally.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    // Hold first's save of the removal so second takes over before it lands.
+    let removalSaveArrived;
+    const waitRemovalSave = new Promise((resolvePromise) => { removalSaveArrived = resolvePromise; });
+    let releaseRemovalSave;
+    const holdRemovalSave = new Promise((resolvePromise) => { releaseRemovalSave = resolvePromise; });
+    let heldRemoval = false;
+    await first.route("**/app/api/draft/save", async (route) => {
+      if (!heldRemoval) {
+        heldRemoval = true;
+        removalSaveArrived();
+        await holdRemovalSave;
+        await route.continue().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await first.getByTestId("note-remove").click();
+      await waitRemovalSave;
+      await openNotes(second);
+      await second.getByTestId("edit-here").click();
+      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    } finally {
+      releaseRemovalSave();
+    }
+    await first.unroute("**/app/api/draft/save");
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.close();
+    await first.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 15_000 });
+    if (!await first.getByTestId("other-window").isVisible()) throw new Error("read-only recovery overwrote a local note removal");
+    if (await first.getByTestId("note-row").count()) throw new Error("the locally removed note came back over Undo state");
+    if (!await first.getByTestId("undo-bar").isVisible()) throw new Error("the Undo bar was lost");
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    if (bodies.join("|") !== "Note to remove locally.") throw new Error(`the saved draft changed unexpectedly: ${JSON.stringify(bodies)}`);
+  });
+
+  // Full-content reconciliation (2): an open editor matching saved.editor must
+  // reconcile cleanly without false divergence when the other writer leaves.
+  await runCase("read-only recovery reconciles an open editor that matches saved.editor", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await openNotes(first);
+    await first.getByTestId("tool-whole-doc").click();
+    await first.getByTestId("composer-text").fill("Still typing this note.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    // Mark first locally dirty while keeping its open editor text identical to
+    // saved.editor, then let second take over and leave.
+    let dirtySaveArrived;
+    const waitDirtySave = new Promise((resolvePromise) => { dirtySaveArrived = resolvePromise; });
+    let releaseDirtySave;
+    const holdDirtySave = new Promise((resolvePromise) => { releaseDirtySave = resolvePromise; });
+    let heldDirty = false;
+    await first.route("**/app/api/draft/save", async (route) => {
+      if (!heldDirty) {
+        heldDirty = true;
+        dirtySaveArrived();
+        await holdDirtySave;
+        await route.continue().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await first.getByTestId("composer-text").fill("Still typing this note.x");
+      await first.getByTestId("composer-text").fill("Still typing this note.");
+      await waitDirtySave;
+      await openNotes(second);
+      await second.getByTestId("edit-here").click();
+      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    } finally {
+      releaseDirtySave();
+    }
+    await first.unroute("**/app/api/draft/save");
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.close();
+    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    if (await first.getByTestId("tool-whole-doc").isDisabled()) throw new Error("first stayed read-only over an identical open editor");
+    if (await first.getByTestId("composer-text").inputValue() !== "Still typing this note.") {
+      throw new Error("the open editor text changed during reconciliation");
+    }
+  });
+
   // P1: before the repair a first load that never answered kept the
   // review panel from starting at all.
   await runCase("a first load that hangs gives up after 5 seconds and the page starts", async () => {

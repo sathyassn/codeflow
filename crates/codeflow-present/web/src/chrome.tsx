@@ -599,6 +599,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       const sync = syncRef.current!;
       const shown = shownDraftRef.current;
       const saved = usableDraft(load.stored.draft);
+      const dirty = localDirtyRef.current;
       sync.claim(load.stored);
       serviceRef.current = true;
       setServiceReady(true);
@@ -606,16 +607,21 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (load.stored.writer === null) {
         setReadOnly(true);
         announceNotice(OTHER_WINDOW_TEXT);
-        if (saved && !localDirtyRef.current) applyDraft(saved);
+        if (saved && !dirty) applyDraft(saved);
         return;
       }
-      if (saved && localDirtyRef.current && shown && hasDraft(shown)) {
+      if (saved && dirty && !draftsMatch(shown, saved)) {
         void releaseServiceDraft(load.stored.writer);
         sync.standAside();
         return;
       }
-      if (saved && !localDirtyRef.current) applyDraft(saved);
-      else if (localDirtyRef.current && shown && hasDraft(shown)) sync.schedule(shown);
+      if (saved) {
+        localDirtyRef.current = false;
+        applyDraft(saved);
+      } else if (dirty && shown && hasDraft(shown)) {
+        localDirtyRef.current = true;
+        sync.schedule(shown);
+      }
     };
     timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
     return () => { stopped = true; window.clearTimeout(timer); };
@@ -691,10 +697,13 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   }, []);
   // A window that is read-only because of another writer asks calmly until the
   // 90-second lease would have ended, and becomes editable when the claim
-  // succeeds without overwriting anything typed here. A stale local copy stays
-  // read-only until Edit here, and two live windows stay as they are.
+  // succeeds without overwriting anything changed here. A provisional stale
+  // copy (for example a reload whose own goodbye was still in flight) also
+  // asks, and recovers automatically only when the service now holds the exact
+  // same draft content; any differing or missing draft stays read-only until
+  // Edit here. Two live windows stay as they are.
   useEffect(() => {
-    if (!readOnly || staleCopy || !serviceReady || closedRef.current) return undefined;
+    if (!readOnly || !serviceReady || closedRef.current) return undefined;
     let stopped = false;
     let timer = 0;
     let attempts = 0;
@@ -704,33 +713,61 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (stopped || closedRef.current) return;
       if (probed.state === "ok" && probed.free) {
         const saved = usableDraft(probed.draft);
-        const editedHere = localDirtyRef.current && unsavedWords(shownDraftRef.current, saved) !== "";
-        // Never overwrite words typed in this window or merge diverging drafts.
-        if (editedHere && saved !== null) return;
-        const claimed = await claimServiceDraft<Draft>(false);
-        if (stopped || closedRef.current) return;
-        if (claimed.state === "loaded" && claimed.stored.writer !== null) {
-          const claimedSaved = usableDraft(claimed.stored.draft);
-          const claimedEditedHere = localDirtyRef.current && unsavedWords(shownDraftRef.current, claimedSaved) !== "";
-          if (claimedEditedHere && claimedSaved !== null) {
-            void releaseServiceDraft(claimed.stored.writer);
-            return;
-          }
-          syncRef.current!.claim(claimed.stored);
-          if (claimedEditedHere) {
-            if (shownDraftRef.current && hasDraft(shownDraftRef.current)) {
-              syncRef.current!.schedule(shownDraftRef.current);
+        const shown = usableDraft(shownDraftRef.current);
+        if (staleCopy) {
+          // Automatic recovery from a stale copy is allowed only when the
+          // service now holds the exact same draft (e.g. a delayed goodbye
+          // landed and released the lease). Never auto-claim when the draft
+          // is gone or differs.
+          if (saved === null || shown === null || !sameDraftContent(shown, saved)) return;
+          const claimed = await claimServiceDraft<Draft>(false);
+          if (stopped || closedRef.current) return;
+          if (claimed.state === "loaded" && claimed.stored.writer !== null) {
+            const claimedSaved = usableDraft(claimed.stored.draft);
+            const currentShown = usableDraft(shownDraftRef.current);
+            if (claimedSaved === null || currentShown === null || !sameDraftContent(currentShown, claimedSaved)) {
+              void releaseServiceDraft(claimed.stored.writer);
+              return;
             }
-          } else {
-            // Nothing was changed in this window: adopt the service state as is
-            // (including an empty draft after another window submitted) and save nothing.
+            syncRef.current!.claim(claimed.stored);
             localDirtyRef.current = false;
             applyDraft(claimedSaved);
+            setStaleCopy(false);
+            setReadOnly(false);
+            setToast((current) => (current === OTHER_WINDOW_TEXT || current === STALE_COPY_TEXT ? null : current));
+            setStatus("This window can edit the draft now.");
+            return;
           }
-          setReadOnly(false);
-          setToast((current) => (current === OTHER_WINDOW_TEXT ? null : current));
-          setStatus("This window can edit the draft now.");
-          return;
+        } else {
+          const editedHere = localDirtyRef.current && !draftsMatch(shownDraftRef.current, saved);
+          // Never overwrite edits made in this window or merge diverging drafts.
+          if (editedHere && saved !== null) return;
+          const claimed = await claimServiceDraft<Draft>(false);
+          if (stopped || closedRef.current) return;
+          if (claimed.state === "loaded" && claimed.stored.writer !== null) {
+            const claimedSaved = usableDraft(claimed.stored.draft);
+            const claimedEditedHere = localDirtyRef.current && !draftsMatch(shownDraftRef.current, claimedSaved);
+            if (claimedEditedHere && claimedSaved !== null) {
+              void releaseServiceDraft(claimed.stored.writer);
+              return;
+            }
+            syncRef.current!.claim(claimed.stored);
+            if (claimedEditedHere) {
+              if (shownDraftRef.current && hasDraft(shownDraftRef.current)) {
+                localDirtyRef.current = true;
+                syncRef.current!.schedule(shownDraftRef.current);
+              }
+            } else {
+              // Nothing diverges in this window: adopt the service state as is
+              // (including an empty draft after another window submitted) and save nothing.
+              localDirtyRef.current = false;
+              applyDraft(claimedSaved);
+            }
+            setReadOnly(false);
+            setToast((current) => (current === OTHER_WINDOW_TEXT ? null : current));
+            setStatus("This window can edit the draft now.");
+            return;
+          }
         }
       }
       attempts += 1;
@@ -3023,6 +3060,15 @@ function sameDraftContent(local: Draft, kept: Draft): boolean {
   )) && (local.removed ?? []).every(({ note }, index) => (
     !note.excerpt?.image || JSON.stringify(note.excerpt.image) === JSON.stringify(kept.removed?.[index]?.note.excerpt?.image)
   ));
+}
+
+/** Whether two drafts hold the same usable content (both empty counts as matching). */
+function draftsMatch(local: Draft | null, saved: Draft | null): boolean {
+  const left = usableDraft(local);
+  const right = usableDraft(saved);
+  if (left === null && right === null) return true;
+  if (left === null || right === null) return false;
+  return sameDraftContent(left, right);
 }
 
 function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { readonly draft: Draft | null; readonly readOnly: boolean; readonly staleCopy: boolean } {

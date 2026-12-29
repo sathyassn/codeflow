@@ -100,6 +100,8 @@ when you submit them.
      use only shows the review, and so does a duplicated tab. A window that another window took over turns
      read-only at its next change or when you click into it. Both say "This
      review is open in another window. You can go on here with Edit here."
+     Once the writing window leaves, a read-only window with no diverging edits
+     of its own refreshes from the saved draft and becomes editable on its own.
      What a read-only window shows stays there to read and copy, and nothing
      of it is saved or sent. **Edit here** makes that window the one that
      saves and loads the saved draft. Anything it showed and had not saved
