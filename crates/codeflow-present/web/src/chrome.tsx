@@ -1974,6 +1974,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
                 return notes.map((note, index) => {
                 const at = spots[index];
                 if (!at) return null;
+                const kind = targetKindOf(note);
+                const label = kind === "document" ? kindLabels[kind] : `${kindLabels[kind]}: ${noteQuote(note)}`;
                 return (
                   <button
                     key={note.client_id}
@@ -1981,8 +1983,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
                     class="cf-marker"
                     data-testid="note-marker"
                     style={`left:${at.left}px;top:${at.top}px;width:${at.width}px`}
-                    aria-label={`Note ${index + 1}, ${kindLabels[targetKindOf(note)]}: ${noteQuote(note)}`}
-                    title={`#${index + 1} ${kindLabels[targetKindOf(note)]}: ${noteQuote(note)}`}
+                    aria-label={`Note ${index + 1}, ${label}`}
+                    title={`#${index + 1} ${label}`}
                     onClick={(e) => openNoteEditor(note, { x: e.clientX, y: e.clientY })}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">

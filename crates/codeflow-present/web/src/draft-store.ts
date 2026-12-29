@@ -61,23 +61,39 @@ export function currentWriter(): string | null {
 }
 
 /**
+ * Brief waits when `/app/api/draft/load` reports another writer: on a same-tab
+ * reload the unloading page's `pagehide` keepalive release or goodbye save
+ * races with the new page's load over loopback. A genuine other window stays
+ * alive across both retries and remains the writer.
+ */
+const RELOAD_CLAIM_WAITS_MS = [150, 350] as const;
+
+/**
  * Loads the draft the service holds. The window writes when no window
  * writes and its claim works; otherwise it gets the draft with no writer
  * and shows it read-only. A load or claim that takes over 5 seconds takes
  * nothing.
  */
 export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
-  const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", {});
-  if (loaded.state !== "ok") return loaded.state === "absent" ? { state: "absent" } : { state: "failed" };
-  const body = loaded.body;
-  if (typeof body.version !== "number") return { state: "failed" };
-  const draft = (body.draft ?? null) as T | null;
-  if (body.free === true) {
-    const claimed = await claimServiceDraft<T>(false);
-    if (claimed.state === "loaded") return claimed;
+  let attempt = 0;
+  for (;;) {
+    const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", {});
+    if (loaded.state !== "ok") return loaded.state === "absent" ? { state: "absent" } : { state: "failed" };
+    const body = loaded.body;
+    if (typeof body.version !== "number") return { state: "failed" };
+    const draft = (body.draft ?? null) as T | null;
+    if (body.free === true) {
+      const claimed = await claimServiceDraft<T>(false);
+      if (claimed.state === "loaded") return claimed;
+    }
+    const wait = RELOAD_CLAIM_WAITS_MS[attempt];
+    attempt += 1;
+    if (wait === undefined) {
+      activeWriter = null;
+      return { state: "loaded", stored: { version: body.version, draft, writer: null } };
+    }
+    await new Promise<void>((resolve) => { window.setTimeout(resolve, wait); });
   }
-  activeWriter = null;
-  return { state: "loaded", stored: { version: body.version, draft, writer: null } };
 }
 
 /**
