@@ -161,6 +161,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("COPY_THEN_RUN", Runs),
     ("WORKTREE_DELETE", Runs),
     ("OTHER_CHECKOUT_WRITE", Runs),
+    ("OTHER_CHECKOUT_UNREAD", Runs),
     ("JUDGE_SOURCE_DRIFT", Excluded(HumanAuthority)),
     ("COMMIT_TYPE", Runs),
     ("COMMIT_LENGTH", Runs),

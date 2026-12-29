@@ -81,8 +81,18 @@ pub fn check_commit_format(subject: &str, allowed_types: &[String]) -> Option<St
     check_release_type(subject, allowed_types).or_else(|| check_subject_shape(subject))
 }
 
+/// Whether git or a tool wrote `subject`, so its form is not judged.
+fn format_exempt(subject: &str) -> bool {
+    FORMAT_EXEMPT_PREFIXES
+        .iter()
+        .any(|p| subject.starts_with(p))
+}
+
 /// Report a conventional type that is absent from the policy whitelist.
-pub(super) fn check_release_type(subject: &str, allowed_types: &[String]) -> Option<String> {
+fn check_release_type(subject: &str, allowed_types: &[String]) -> Option<String> {
+    if format_exempt(subject) {
+        return None;
+    }
     let caps = release_subject_re().captures(subject)?;
     let ctype = &caps["type"];
     (!allowed_types.iter().any(|t| t == ctype)).then(|| {
@@ -93,11 +103,8 @@ pub(super) fn check_release_type(subject: &str, allowed_types: &[String]) -> Opt
     })
 }
 
-pub(super) fn check_subject_shape(subject: &str) -> Option<String> {
-    if FORMAT_EXEMPT_PREFIXES
-        .iter()
-        .any(|p| subject.starts_with(p))
-    {
+fn check_subject_shape(subject: &str) -> Option<String> {
+    if format_exempt(subject) {
         return None;
     }
     let Some(caps) = conventional_re().captures(subject) else {
@@ -141,11 +148,55 @@ pub fn check_subject_separator(message: &str) -> Option<String> {
 /// clean, otherwise the reason.
 #[must_use]
 pub fn check_breaking_footer(subject: &str, message: &str) -> Option<String> {
+    breaking_footers(subject, message)
+        .into_iter()
+        .find(|footer| !footer.exact)
+        .map(|footer| {
+            format!(
+                "breaking-change footer {:?} must be exactly `BREAKING CHANGE:` or \
+                 `BREAKING-CHANGE:` (uppercase) to register as a breaking change",
+                footer.token
+            )
+        })
+}
+
+/// A footer with the exact token that the release parser still does not read:
+/// a space before the colon, no description, or no blank line after the
+/// subject. 4.3.1 let it pass, so its finding is a warning at most.
+pub(super) fn check_breaking_footer_form(subject: &str, message: &str) -> Option<String> {
+    breaking_footers(subject, message)
+        .into_iter()
+        .find(|footer| footer.exact && !footer.read)
+        .map(|footer| {
+            format!(
+                "breaking-change footer {:?} is not read by the release parser: write \
+                 `BREAKING CHANGE:` or `BREAKING-CHANGE:` with a description, after the \
+                 subject's blank line",
+                footer.token
+            )
+        })
+}
+
+/// One line of a message that reads as a breaking-change footer.
+struct BreakingFooter<'m> {
+    /// The words before the colon, as written.
+    token: &'m str,
+    /// The token is spelled exactly.
+    exact: bool,
+    /// The release parser reads the line: in the body, the colon at the
+    /// token, and a description on this line or after it.
+    read: bool,
+}
+
+/// The breaking-change footers of `message` below its subject, none when the
+/// subject carries `!`.
+fn breaking_footers<'m>(subject: &str, message: &'m str) -> Vec<BreakingFooter<'m>> {
+    let mut footers = Vec::new();
     if release_subject_re()
         .captures(subject)
         .is_some_and(|c| c.name("bang").is_some())
     {
-        return None;
+        return footers;
     }
     let mut in_body = false;
     let mut lines = message.trim_start_matches(['\r', '\n']).lines();
@@ -171,25 +222,21 @@ pub fn check_breaking_footer(subject: &str, message: &str) -> Option<String> {
             continue;
         }
         let token = &line[..token_len];
-        let text = line[token_len..].strip_prefix(':');
-        if !in_body
-            || !matches!(token, "BREAKING CHANGE" | "BREAKING-CHANGE")
-            || text.is_none_or(|text| {
-                text.trim().is_empty() && !lines.clone().any(|line| !line.trim().is_empty())
-            })
-        {
-            return Some(format!(
-                "breaking-change footer {token:?} must use `BREAKING CHANGE:` or \
-                 `BREAKING-CHANGE:` with a description after the subject's blank line"
-            ));
-        }
+        let described = line[token_len..].strip_prefix(':').is_some_and(|text| {
+            !text.trim().is_empty() || lines.clone().any(|line| !line.trim().is_empty())
+        });
+        footers.push(BreakingFooter {
+            token,
+            exact: matches!(token, "BREAKING CHANGE" | "BREAKING-CHANGE"),
+            read: in_body && described,
+        });
     }
-    None
+    footers
 }
 
 /// Report a subject with a breaking marker that the release parser cannot read.
 pub(super) fn check_breaking_subject(subject: &str) -> Option<String> {
-    if release_subject_re().is_match(subject) {
+    if format_exempt(subject) || release_subject_re().is_match(subject) {
         return None;
     }
     let prefix = subject.split_once(':').map_or_else(

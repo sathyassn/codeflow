@@ -2929,10 +2929,15 @@ const PATCH_OPTIONS: [&str; 10] = [
     "--submodule=short",
 ];
 
-/// macOS sets this attribute itself on a file that a tracked process writes,
-/// and sets it again on the file Git writes back, so a reset loses nothing
-/// the person set.
-const SYSTEM_SET_ATTRIBUTES: [&str; 1] = ["com.apple.provenance"];
+/// Attributes the system sets itself, so a reset loses nothing the person
+/// set: macOS marks a file a tracked process writes, a downloaded one and
+/// the day it was last opened; SELinux labels every file.
+const SYSTEM_SET_ATTRIBUTES: [&str; 4] = [
+    "com.apple.provenance",
+    "com.apple.quarantine",
+    "com.apple.lastuseddate#PS",
+    "security.selinux",
+];
 
 /// A scratch index whose new objects go to a private object folder, with
 /// the repository's own objects as its alternate. The check before the

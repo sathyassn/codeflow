@@ -74,6 +74,15 @@ impl ValidationWarning {
         }
     }
 
+    /// A `place` or `first` value `work next` does not read.
+    fn order(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            message: message.into(),
+            clearing: &crate::remedy::RECORD_SHAPE,
+        }
+    }
+
     /// The warning for the record at `path`, with its remedy filled in.
     #[must_use]
     pub fn finding(&self, path: &Path) -> crate::remedy::Finding {
@@ -844,7 +853,7 @@ fn validate_task_frontmatter(
         });
     }
     errs.extend(task_parent_line_error(&data));
-    errs.extend(task_order_errors(&data));
+    warns.extend(task_order_warnings(&data));
 
     // Enum validations.
     errs.extend(validate_enum(&data, "status", TASK_STATUS_VALUES));
@@ -1189,25 +1198,24 @@ fn task_parent_line_error(data: &HashMap<String, serde_yaml::Value>) -> Option<V
 
 /// The order fields of a task (TSK-1838): `place` belongs on the epic, and a
 /// `first` mark on an open task holds exactly `by`, `reason` and `at`. A mark
-/// on a complete or cancelled task has ended and is not judged.
-fn task_order_errors(data: &HashMap<String, serde_yaml::Value>) -> Vec<ValidationError> {
+/// on a complete or cancelled task has ended and is not judged. Both keys
+/// are new, and a project may use either for something of its own, so another
+/// value warns and is left out of the order.
+fn task_order_warnings(data: &HashMap<String, serde_yaml::Value>) -> Vec<ValidationWarning> {
     use crate::workgraph::first_mark::{is_closed, parse_first, FIRST_FIELD, PLACE_FIELD};
-    let mut errs = Vec::new();
+    let mut found = Vec::new();
     if data.get(PLACE_FIELD).is_some_and(|value| !value.is_null()) {
-        errs.push(ValidationError {
-            field: PLACE_FIELD.into(),
-            message: "a place belongs to the feature; remove it from the task and set it on the task's epic".into(),
-        });
+        found.push(ValidationWarning::order(
+            PLACE_FIELD,
+            "a place belongs to the feature and is not read here; remove it from the task and set it on the task's epic",
+        ));
     }
     if !is_closed(&get_string_field(data, "status")) {
         if let Err(message) = parse_first(data.get(FIRST_FIELD)) {
-            errs.push(ValidationError {
-                field: FIRST_FIELD.into(),
-                message,
-            });
+            found.push(ValidationWarning::order(FIRST_FIELD, message));
         }
     }
-    errs
+    found
 }
 
 /// Validate an epic markdown file at the given path.
@@ -1314,10 +1322,7 @@ fn validate_epic_frontmatter(
     }
     let place = crate::workgraph::first_mark::PLACE_FIELD;
     if let Err(message) = crate::workgraph::first_mark::parse_place(data.get(place)) {
-        errs.push(ValidationError {
-            field: place.into(),
-            message,
-        });
+        warns.push(ValidationWarning::order(place, message));
     }
 
     let body_text = String::from_utf8_lossy(&body);
@@ -2230,14 +2235,16 @@ Criteria
 
     /// TSK-1838: an epic's `place` is a whole number or absent; a task never
     /// carries `place`; an open task's `first` mark holds by, reason and a
-    /// UTC time; a closed task's mark has ended and is not judged.
+    /// UTC time; a closed task's mark has ended and is not judged. Another
+    /// value warns, since 4.3.1 read neither key.
     #[test]
     fn order_fields_validate_place_on_epics_and_the_first_mark_on_open_tasks() {
         let dir = tempfile::tempdir().unwrap();
         let epic = dir.path().join("EPC-022.md");
-        for (value, refused) in [
+        for (value, noted) in [
             ("1", false),
             ("1000000", false),
+            ("Copenhagen", true),
             ("null", false),
             ("0", true),
             ("1000001", true),
@@ -2248,16 +2255,18 @@ Criteria
             let content =
                 valid_epic_content().replacen("---\n", &format!("---\nplace: {value}\n"), 1);
             std::fs::write(&epic, content).unwrap();
-            let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            let (errors, warnings) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
             assert_eq!(
-                errors.iter().any(|e| e.field == "place"),
-                refused,
-                "{value}: {errors:?}"
+                warnings.iter().any(|w| w.field == "place"),
+                noted,
+                "{value}: {warnings:?}"
             );
+            assert!(errors.iter().all(|e| e.field != "place"), "{errors:?}");
         }
         let task = dir.path().join("TSK-022.md");
         let good = "{by: ana, reason: outage, at: \"2026-12-27T15:04:05Z\"}";
-        for (status, field, value, refused) in [
+        for (status, field, value, noted) in [
+            ("in_progress", "first", "true", true),
             ("in_progress", "place", "2", true),
             ("in_progress", "first", good, false),
             (
@@ -2283,11 +2292,12 @@ Criteria
                 )
                 .replacen("---\n", &format!("---\n{field}: {value}\n"), 1);
             std::fs::write(&task, content).unwrap();
-            let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            let (errors, warnings) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert!(errors.iter().all(|e| e.field != field), "{errors:?}");
             assert_eq!(
-                errors.iter().any(|e| e.field == field),
-                refused,
-                "{status} {field}: {value}: {errors:?}"
+                warnings.iter().any(|w| w.field == field),
+                noted,
+                "{status} {field}: {value}: {warnings:?}"
             );
         }
     }

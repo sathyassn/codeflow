@@ -522,6 +522,7 @@ pub(super) fn bodyless_line_check(
 /// classification rules wait for the body.
 pub(super) fn branch_journey(
     root: &Path,
+    git: &GitPolicy,
     branch: &str,
     range: Option<&Range<'_>>,
     stacked: &[codeflow_core::workgraph::work_start::ReviewedPin],
@@ -575,7 +576,7 @@ pub(super) fn branch_journey(
         }
     };
     match journey_paths(root, range.base, range.head, stack.as_deref()) {
-        Ok(files) => journey(root, &task_id, range.head, &files, tagged),
+        Ok(files) => journey(root, git, &task_id, range.head, &files, tagged),
         Err(error) => push_unlisted(tagged, &error),
     }
 }
@@ -612,12 +613,13 @@ fn journey_paths(
 /// The journey rule for a pull request's task over its whole range.
 fn range_journey(
     root: &Path,
+    git: &GitPolicy,
     task_id: &str,
     range: &Range<'_>,
     tagged: &mut Vec<super::TaggedViolation>,
 ) {
     match journey_paths(root, range.base, range.head, None) {
-        Ok(paths) => journey(root, task_id, range.head, &paths, tagged),
+        Ok(paths) => journey(root, git, task_id, range.head, &paths, tagged),
         Err(error) => push_unlisted(tagged, &error),
     }
 }
@@ -767,21 +769,27 @@ pub(super) fn dispatch(
         one_task: git.pr_one_task_level(),
     };
     let class = report_classification(&input, (root, range), &changes, release, tagged)?;
-    if !matches!(&class, Class::PlanningOnly { .. }) || !branch.starts_with("plan/") {
+    // 4.3.1 refused every request without a class, so one judged as code
+    // keeps both rules on any branch. Elsewhere they reach what they reached
+    // there: no selection rule on `plan/`, and a spike's scope only for a
+    // request that names a task.
+    let as_code = matches!(&class, Class::Code);
+    if as_code || !branch.starts_with("plan/") {
         selection_check(root, branch, range, &files, tagged);
     }
-    if branch.starts_with("spike/") {
+    if branch.starts_with("spike/") && (as_code || class.task_id().is_some()) {
         spike_paths(class.task_id().unwrap_or_default(), &files, tagged);
     }
     announce(&class, epic_line.as_ref(), &task_shown(root, range, &input));
     match &class {
         Class::Code => {
-            range_journey(root, "", range, tagged);
+            range_journey(root, git, "", range, tagged);
         }
         Class::Tracked { task_id } | Class::SecretScanExemption(ExemptionWork::Task(task_id)) => {
             let anchor = Anchor {
                 own_branch: input.branch_task.as_deref() == Some(task_id.as_str()),
                 level: git.work_planning_level(),
+                records: git.work_records_level(),
                 one_task: input.one_task,
                 branch,
                 base: range.base,
@@ -789,10 +797,10 @@ pub(super) fn dispatch(
                 exemption: class.is_secret_scan_exemption(),
             };
             tracked(root, task_id, anchor, &files, &changes, tagged);
-            range_journey(root, task_id, range, tagged);
+            range_journey(root, git, task_id, range, tagged);
         }
         Class::ReleaseIntegration { task_id } => {
-            range_journey(root, task_id, range, tagged);
+            range_journey(root, git, task_id, range, tagged);
         }
         _ => {}
     }
@@ -1206,6 +1214,8 @@ fn push_one_task(tagged: &mut Vec<super::TaggedViolation>, level: PolicyLevel, m
 struct Anchor<'a> {
     own_branch: bool,
     level: PolicyLevel,
+    /// The `git.work_records` level, for a request that closes two tasks.
+    records: PolicyLevel,
     /// The `git.pr_one_task` level, for another task's new record.
     one_task: PolicyLevel,
     /// The branch under judgement and the head its records are read at:
@@ -1368,14 +1378,27 @@ fn task_record_additions(
             .any(|(_, path)| !is_added_work_record(path.bytes()))
     {
         match sibling_completions(root, task_id, anchor, &imported_paths) {
-            Ok(siblings) => {
+            Ok((own, siblings)) => {
+                // 4.3.1 refused two closeouts in one request at the
+                // `git.work_records` level, since each changed the result
+                // the other's review named. It took a sibling's alone.
+                let level = if own {
+                    anchor.records
+                } else {
+                    PolicyLevel::Warn
+                };
                 for sibling in siblings {
-                    push(
-                        tagged,
-                        "work.one_task",
-                        format!("the request for {task_id} also completes {sibling}"),
-                        "give the sibling a pull request of its own, or merge the finished tasks into the epic's integration line and send the line in one pull request",
-                    );
+                    let message = format!("the request for {task_id} also completes {sibling}");
+                    if level == PolicyLevel::Block {
+                        push(
+                            tagged,
+                            "work.one_task",
+                            message,
+                            "give the sibling a pull request of its own, or merge the finished tasks into the epic's integration line and send the line in one pull request",
+                        );
+                    } else {
+                        push_one_task(tagged, level, message);
+                    }
                 }
             }
             Err(error) => push(
@@ -1388,24 +1411,26 @@ fn task_record_additions(
     }
 }
 
-/// Another completed record in a task request that also changes work.
-/// Record-only closeouts and records imported from proven history keep
+/// Whether a task request that also changes work completes its own task,
+/// and the other tasks it completes. Record-only closeouts and records imported from proven history keep
 /// their existing review and acceptance checks.
 fn sibling_completions(
     root: &Path,
     task_id: &str,
     anchor: Anchor<'_>,
     imported_paths: &[String],
-) -> Result<Vec<String>, String> {
+) -> Result<(bool, Vec<String>), String> {
     let repo = git2::Repository::discover(root).map_err(|error| error.to_string())?;
     let mut candidates = Graph::from_revision(&repo, anchor.head)?;
-    candidates.records.retain(|id, record| {
-        id != task_id
-            && record.kind == RecordKind::Task
+    candidates.records.retain(|_, record| {
+        record.kind == RecordKind::Task
             && record.status == "complete"
             && !imported_paths.contains(&record.path)
     });
-    task_completions_in_range(&repo, anchor.base, anchor.head, &candidates)
+    let mut completed = task_completions_in_range(&repo, anchor.base, anchor.head, &candidates)?;
+    let all = completed.len();
+    completed.retain(|id| id != task_id);
+    Ok((completed.len() < all, completed))
 }
 
 /// A spike outside its scope blocks even when the tracking state cannot be
@@ -1463,10 +1488,12 @@ fn spike_paths(task_id: &str, files: &[GitName], tagged: &mut Vec<super::TaggedV
 }
 
 /// A range touching the adopter-facing path set belongs to a task with a
-/// journey criterion or one serving its epic's journey (R-53). The task is
-/// read at the head.
+/// journey criterion or one serving its epic's journey (R-53), at the
+/// `git.work_records` level. The task is read at the head. A range with no
+/// task (`task_id` empty) blocks: 4.3.1 refused it as unclassified.
 fn journey(
     root: &Path,
+    git: &GitPolicy,
     task_id: &str,
     head: &str,
     files: &[String],
@@ -1506,7 +1533,7 @@ fn journey(
             sha: None,
             violation: Violation::new(
                 JOURNEY_RULE,
-                PolicyLevel::Block,
+                git.work_records_level(),
                 message,
                 codeflow_core::remedy::JOURNEY_CRITERION
                     .with(&[("path", &format!("project-management/tasks/{task_id}.md"))]),
@@ -1669,6 +1696,7 @@ mod tests {
                         exemption: false,
                         own_branch,
                         level: PolicyLevel::Off,
+                        records: PolicyLevel::Block,
                         one_task: PolicyLevel::Block,
                         branch: "task/TSK-001-test",
                         base: &head,
@@ -1786,6 +1814,7 @@ mod tests {
                     exemption: false,
                     own_branch,
                     level: PolicyLevel::Off,
+                    records: PolicyLevel::Block,
                     one_task: PolicyLevel::Block,
                     branch: "spike/TSK-001-test",
                     base: &head,

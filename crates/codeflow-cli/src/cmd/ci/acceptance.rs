@@ -14,8 +14,8 @@ use std::path::Path;
 use codeflow_core::hooks::{GitPolicy, PolicyLevel, Violation};
 use codeflow_core::workgraph::acceptance::{
     is_correction, is_landed_review, is_landing_marker, pull_request_findings_into, Criteria,
-    Finding, OwnLine, ReceivingTip, Replaced, Scope, AUTHORITY_NOTE, BINDING_RULE, COPIES_NOTE,
-    FROZEN_RULE, IMPORT_RULE, REMOVAL_RULE, SCOPE_NOTE,
+    Finding, OwnLine, ReceivingTip, Replaced, Scope, AUTHORITY_NOTE, COPIES_NOTE, FROZEN_RULE,
+    IMPORT_RULE, REMOVAL_RULE, SCOPE_NOTE,
 };
 use codeflow_core::workgraph::amendment::AMENDMENT_RULE;
 use codeflow_core::workgraph::release_line;
@@ -99,9 +99,7 @@ pub(super) fn dispatch(
     match found {
         Ok(found) => {
             for found in found {
-                if found.rule == REMOVAL_RULE && !found.note {
-                    tagged.push(must_removal(found));
-                } else if found.rule == REMOVAL_RULE {
+                if found.rule == REMOVAL_RULE {
                     if let Some(refused) = removal(body, &found) {
                         tagged.push(refused);
                     }
@@ -626,14 +624,33 @@ fn planning_amendment_range(root: &Path, range: &Range<'_>) -> Result<bool, Stri
     )
 }
 
-/// Criteria frozen and a planning amendment's epic scope always block
-/// (R-80, ADR-0078); the binding and journey rules take the
-/// `git.work_records` level.
 /// A criterion `found` names (`<task> <criterion>`) that a task removes
-/// from its own record (TSK-451). Print every removal and warn when the body
-/// gives no reason. A push has no body yet.
+/// from its own record (TSK-451): the pull request body gives the reason on
+/// a visible line naming the criterion and its removal. Without one the run
+/// warns, and refuses where the target marks the criterion `(must)`
+/// (`found.note` is false), as 4.3.1 refused every such removal. Any other
+/// text is a finished sentence and only warns. A push has no body yet and is
+/// judged on its pull request.
 fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation> {
+    let warned = |message: String| {
+        Violation::new(
+            REMOVAL_RULE,
+            PolicyLevel::Warn,
+            message,
+            codeflow_core::remedy::CRITERIA_DELTA.remedy(),
+        )
+    };
+    let tag = |violation| {
+        Some(super::TaggedViolation {
+            sha: None,
+            violation,
+        })
+    };
     let (task, criterion) = found.message.split_once(' ')?;
+    if criterion.contains(' ') {
+        // A finished sentence: a mark taken off, or the whole record.
+        return tag(warned(found.message.clone()));
+    }
     let Some(body) = body else {
         let note = codeflow_core::remedy::Finding::new(
             format!("{REMOVAL_RULE}: {task} removes {criterion}; its pull request body gives the reason"),
@@ -646,38 +663,22 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
         println!("codeflow ci: {task} removes {criterion}, with the reason in the PR body");
         return None;
     }
-    Some(super::TaggedViolation {
-        sha: None,
-        violation: Violation::new(
+    tag(if found.note {
+        warned(format!(
+            "{task} removes its criterion {criterion}, and the PR body gives no reason for it"
+        ))
+    } else {
+        Violation::always_blocking(
             REMOVAL_RULE,
-            PolicyLevel::Warn,
-            format!(
-                "{task} removes its criterion {criterion}, and the PR body gives no reason for it"
-            ),
-            codeflow_core::remedy::CRITERIA_DELTA.remedy(),
-        ),
+            format!("{task} removes its criterion {criterion}, which the target marks `(must)`, and the PR body gives no reason for it"),
+            "give the reason in the PR body on a line naming the criterion, for example `- AC-2 removed: <why the remaining criteria suffice>`, or keep the criterion",
+        )
     })
 }
 
-/// A criterion the target marks `(must)` that a task deletes or takes the
-/// mark off (`found` is a [`REMOVAL_RULE`] refusal, not a note): it blocks at
-/// every level, with or without a body, and no reason in the body lifts it.
-/// Its step is an edit to the record the message names.
-fn must_removal(found: Finding) -> super::TaggedViolation {
-    super::TaggedViolation {
-        sha: None,
-        violation: Violation {
-            level_fixed: true,
-            ..Violation::new(
-                REMOVAL_RULE,
-                PolicyLevel::Block,
-                found.message,
-                codeflow_core::remedy::RECORD_SHAPE.with(&[("path", "the record named above")]),
-            )
-        },
-    }
-}
-
+/// Criteria frozen and a planning amendment's epic scope always block
+/// (R-80, ADR-0078); the binding and journey rules take the
+/// `git.work_records` level.
 fn violation(git: &GitPolicy, found: Finding) -> super::TaggedViolation {
     let violation = if found.rule == FROZEN_RULE {
         Violation::always_blocking(
@@ -706,12 +707,7 @@ fn violation(git: &GitPolicy, found: Finding) -> super::TaggedViolation {
             None if is_landing_marker(&found) => codeflow_core::remedy::LANDING_MARKER.remedy(),
             None => codeflow_core::remedy::ACCEPTANCE_BINDING.with(&[("note", SCOPE_NOTE)]),
         };
-        let level = if found.rule == BINDING_RULE {
-            PolicyLevel::Block
-        } else {
-            git.work_records_level()
-        };
-        Violation::new(found.rule, level, found.message, remedy)
+        Violation::new(found.rule, git.work_records_level(), found.message, remedy)
     };
     super::TaggedViolation {
         sha: None,

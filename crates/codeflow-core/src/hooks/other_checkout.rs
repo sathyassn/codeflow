@@ -11,7 +11,8 @@
 //! submodule is. Git's shared directory belongs to no checkout: the
 //! `git.hook_integrity` rule judges it.
 //!
-//! What cannot be read is an error, and edit-guard refuses on an error.
+//! What cannot be read is an error: edit-guard refuses on it where the rule
+//! blocks and warns ([`unread`]) where the rule warns.
 
 use std::path::{Path, PathBuf};
 
@@ -92,6 +93,18 @@ impl Crossing {
             crate::remedy::OTHER_CHECKOUT_WRITE.with(&[("other", &other), ("own", &own)]),
         )
     }
+}
+
+/// The finding for an edit whose checkout cannot be worked out, where the
+/// rule does not refuse.
+#[must_use]
+pub fn unread(error: &EditError, level: PolicyLevel) -> Violation {
+    Violation::new(
+        RULE,
+        level,
+        format!("cannot tell which checkout of this repository the file edit lands in: {error}"),
+        crate::remedy::OTHER_CHECKOUT_UNREAD.remedy(),
+    )
 }
 
 /// A directory's identity, which an alias of its path cannot change.

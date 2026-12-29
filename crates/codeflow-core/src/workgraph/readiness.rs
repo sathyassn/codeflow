@@ -243,6 +243,10 @@ pub struct Backlog {
     pub skipped: Vec<SkippedRecord>,
 }
 
+/// Why a record whose file name is not UTF-8 is left out. 4.3.1 left such a
+/// file out without a word, so it does not change the exit of `work next`.
+pub const NAME_NOT_UTF8: &str = "the file name is not UTF-8, so the record is not read";
+
 /// A record left out of the backlog because it cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkippedRecord {
@@ -1086,7 +1090,7 @@ fn declared_targets(
             skipped.push(SkippedRecord {
                 path: shown(),
                 at: "working tree".to_string(),
-                reason: "the file name is not UTF-8, so the record is not read".to_string(),
+                reason: NAME_NOT_UTF8.to_string(),
                 may_hide_target: true,
             });
             continue;
@@ -2231,7 +2235,7 @@ fn tasks_of_tip<'a>(
 /// Returns the reason when the repository or a target tip cannot be read.
 pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
     let _view = super::work_start::records_once();
-    backlog(repo_root)
+    compute_backlog(repo_root, false)
 }
 
 /// The [`backlog`] for `work next`: shares one record view, counts how many
@@ -2250,11 +2254,20 @@ pub fn backlog_for_next(repo_root: &Path) -> Result<Backlog, String> {
 /// Every read of a record opens and checks its blob, unless the caller has
 /// opened a view of its own ([`backlog_to_show`]).
 ///
+/// The board export asks here and reads only what the clone holds. A partial
+/// clone may lack objects a landing check needs, and Git would fetch them, so
+/// readiness is not read there at all. `work next`, `status` and `orient`
+/// keep the answer 4.3.1 gave in such a clone.
+///
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 #[allow(clippy::too_many_lines)]
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
+    let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
+    if let Some(why) = partial_clone(&repo) {
+        return Err(why);
+    }
     compute_backlog(repo_root, false)
 }
 
@@ -2315,12 +2328,6 @@ impl NextOrder {
 fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
-    // Readiness reads only what is here. A partial clone may lack objects
-    // that a landing check needs, and Git would fetch them; so readiness
-    // is not read there at all.
-    if let Some(why) = partial_clone(&repo) {
-        return Err(why);
-    }
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
     let mut out = Backlog {
@@ -3010,9 +3017,7 @@ thread_local! {
 fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
-    // No fetch: an object that is not here is an error, never a download.
     let out = history::command()
-        .env("GIT_NO_LAZY_FETCH", "1")
         .arg("-C")
         .arg(repo_root)
         .args(args)

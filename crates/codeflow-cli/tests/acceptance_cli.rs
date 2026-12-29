@@ -522,14 +522,9 @@ fn an_adopter_facing_range_needs_a_journey() {
     let dir = repo(&tasks, ", \"work_records\": \"warn\"");
     let root = dir.path();
     code_change(root, "task/TSK-002-work", "pub fn two() {}\n");
-    // A missing journey criterion on adopter-facing work keeps blocking at
-    // every work_records level (lean checks paper, line 64; policy
-    // reference, `git.work_records`).
-    assert_blocks(
-        &ci(root, "task/TSK-002-work", "TSK-002"),
-        "warn level",
-        &["work.journey_criterion", "has no `(journey)` criterion"],
-    );
+    let warned = ci(root, "task/TSK-002-work", "TSK-002");
+    assert_passes(&warned, "warn level");
+    assert!(warned.1.contains("work.journey_criterion"), "{}", warned.1);
 }
 
 fn status_complete(root: &Path, id: &str) -> (i32, String) {
@@ -819,14 +814,11 @@ fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
     );
 }
 
-/// AC-1, AC-6: a stale review leaves the task open at every active level.
+/// AC-1, AC-6: `task status complete` applies the same binding before it
+/// writes; `warn` completes with a warning.
 #[test]
-fn task_status_complete_refuses_a_stale_review_at_each_active_level() {
-    for policy in [
-        "",
-        ", \"work_records\": \"warn\"",
-        ", \"work_records\": \"block\"",
-    ] {
+fn task_status_complete_binds_the_block() {
+    for (policy, blocks) in [("", true), (", \"work_records\": \"warn\"", false)] {
         let dir = repo(&[("TSK-001", OWN_JOURNEY)], policy);
         let root = dir.path();
         let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
@@ -856,17 +848,14 @@ fn task_status_complete_refuses_a_stale_review_at_each_active_level() {
             result.1
         );
         let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
-        assert_ne!(
-            result.0, 0,
-            "{policy}: stale review must refuse: {}",
-            result.1
-        );
-        assert!(
-            result.1.contains(SCOPE),
-            "{policy}: scope note: {}",
-            result.1
-        );
-        assert!(record.contains("status: in_progress"), "{policy}: {record}");
+        if blocks {
+            assert_ne!(result.0, 0, "block level refuses: {}", result.1);
+            assert!(result.1.contains(SCOPE), "scope note: {}", result.1);
+            assert!(record.contains("status: in_progress"), "{record}");
+        } else {
+            assert_eq!(result.0, 0, "warn level completes: {}", result.1);
+            assert!(record.contains("status: complete"), "{record}");
+        }
     }
 }
 

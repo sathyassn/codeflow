@@ -3578,7 +3578,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Owns physical text-line framing for this complete message/document reader. Commit message content and trailer syntax use the existing conventional-commit whitespace contract; these operations do not normalize a Git ref or filesystem operand.
     (
         "crates/codeflow-core/src/hooks/standards.rs",
-        "check_breaking_footer",
+        "breaking_footers",
         "lines",
         1,
         "framing:conventional-commits-lines",
@@ -3586,7 +3586,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Commit message content and trailer syntax use the existing conventional-commit whitespace contract; these operations do not normalize a Git ref or filesystem operand.
     (
         "crates/codeflow-core/src/hooks/standards.rs",
-        "check_breaking_footer",
+        "breaking_footers",
         "trim_start",
         1,
         "grammar:conventional-commits",
@@ -7456,7 +7456,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // A line of only white space opens the body here as it does in check_subject_separator, which runs on the same message, so both checks agree on where the body starts; a token is compared byte for byte, and an empty description is refused.
     (
         "crates/codeflow-core/src/hooks/standards.rs",
-        "check_breaking_footer",
+        "breaking_footers",
         "trim",
         3,
         "grammar:conventional-commits",
@@ -7464,7 +7464,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Drops only the line breaks before the subject, as Git drops leading blank lines.
     (
         "crates/codeflow-core/src/hooks/standards.rs",
-        "check_breaking_footer",
+        "breaking_footers",
         "trim_start_matches",
         1,
         "grammar:conventional-commits",
@@ -7622,7 +7622,7 @@ const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
     (
         "conventional-commits-lines",
         "crates/codeflow-core/src/hooks/standards.rs",
-        "check_breaking_footer",
+        "breaking_footers",
     ),
     (
         "conventional-commits-lines",

@@ -854,12 +854,11 @@ mod tests {
         .collect()
     }
 
-    /// TSK-1830 AC-1: at the default `block` each name or pattern form is
-    /// refused, at `warn` it is reported and runs, at `off` nothing is
-    /// reported. The default policy is `block`.
+    /// TSK-1830 AC-1: at `block` each name or pattern form is refused, at the
+    /// default `warn` it is reported and runs, at `off` nothing is reported.
     #[test]
     fn a_kill_by_name_or_pattern_follows_the_process_kill_level() {
-        assert_eq!(SecuritySection::default().process_kill, PolicyLevel::Block);
+        assert_eq!(SecuritySection::default().process_kill, PolicyLevel::Warn);
         for form in crate::security::process_kill::REFUSED_FORMS {
             let block = process_kill_findings(form, PolicyLevel::Block);
             assert_eq!(block.len(), 1, "block: {form}: {block:?}");

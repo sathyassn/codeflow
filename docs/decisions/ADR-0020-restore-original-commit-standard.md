@@ -269,3 +269,17 @@ This ships with 4.3.0.
 
 What this costs: a project that wants the relief has to ask for it, so some
 projects keep refusals they do not need until somebody reads the note.
+
+## Note (2026-12-29): a minor release refuses nothing new
+
+4.4.0 ships `git.commit_format`, `git.ai_attribution` and `git.commit_emoji`
+at `warn` for new projects; a project keeps the levels in its policy file.
+
+- The commit type and the breaking-change marks follow `git.commit_format`,
+  as in 4.3.1. At `warn` an unknown type is noted and the commit goes on.
+- `git.commit_length` stays never stricter than a `git.commit_format` the
+  file sets. In a file without that key an explicit length level applies as
+  written, since the default was `block` before.
+- A check 4.3.1 did not have warns by default. A project sets it to `block`.
+- `crates/codeflow-cli/tests/last_release_compat.rs` runs projects with the
+  settings of the last release through the new binary and holds this rule.

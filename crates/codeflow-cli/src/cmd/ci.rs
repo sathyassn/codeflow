@@ -1660,7 +1660,15 @@ fn work_checks<'a>(
             classification::bodyless_line_check(root, branch, range_parts.as_ref(), tagged, ran);
         }
         classification::cancellation_push_check(root, branch, range_parts.as_ref(), tagged);
-        classification::branch_journey(root, branch, range_parts.as_ref(), stacked, tagged, ran);
+        classification::branch_journey(
+            root,
+            git,
+            branch,
+            range_parts.as_ref(),
+            stacked,
+            tagged,
+            ran,
+        );
         None
     };
     acceptance::dispatch(
@@ -1751,7 +1759,7 @@ fn review_row_check(
         Err(error) => {
             return Some(Violation::new(
                 codeflow_core::workgraph::acceptance::BINDING_RULE,
-                PolicyLevel::Block,
+                git.work_records_level(),
                 format!("cannot read {task_id}'s record to check its review row: {error}"),
                 codeflow_core::remedy::REVIEW_ROW_BINDING.with(&[("sha", head)]),
             ))

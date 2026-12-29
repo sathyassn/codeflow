@@ -4086,7 +4086,7 @@ fn own_task_findings(
     found
 }
 
-/// The [`REMOVAL_RULE`] refusal for a task record the pull request removes
+/// The [`REMOVAL_RULE`] note for a task record the pull request removes
 /// whole while the target's version, `before`, marks criteria `(must)`
 /// ([`Criterion::is_marked_must`]); `None` when it marks none.
 fn removed_record_must(before: &RecordView) -> Option<Finding> {
@@ -4101,47 +4101,35 @@ fn removed_record_must(before: &RecordView) -> Option<Finding> {
         epic_record: None,
         rule: REMOVAL_RULE,
         message: format!(
-            "{} removes its record, and with it {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep each criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
+            "{} removes its record {}, and with it {}, which the target marks `(must)`",
             before.id,
+            before.path,
             must.join(", "),
-            before.path
         ),
-        note: false,
+        note: true,
     })
 }
 
 /// The [`REMOVAL_RULE`] findings for the criteria of `old`, the target's
-/// version of `record` (TSK-451). A criterion `record` no longer holds is a
-/// note, `<task> <criterion>`, whose pull request body gives the reason. A
-/// criterion `old` marks `(must)` ([`Criterion::is_marked_must`]) that is
-/// deleted, or that keeps its id but loses the mark, is a refusal
-/// (`note: false`) that no reason in the body lifts; a planning amendment
-/// judges its criteria by its own rules. An unmarked criterion stays a
-/// note, although the template reads no mark as `must`.
+/// version of `record` (TSK-451). A criterion `record` no longer holds is
+/// `<task> <criterion>`, whose reason the pull request body gives: a note
+/// where a missing reason only warns, a finding (`note: false`) where `old`
+/// marks the criterion `(must)` ([`Criterion::is_marked_must`]), since 4.3.1
+/// refused that. A `(must)` mark taken off is a sentence of its own and a
+/// note: 4.3.1 let it pass.
 fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
     old.iter()
         .filter_map(|item| {
-            let next = record
-                .criteria
-                .items
-                .iter()
-                .find(|next| next.id == item.id);
+            let next = record.criteria.items.iter().find(|next| next.id == item.id);
             let must = item.is_marked_must();
             let (message, note) = match next {
-                None if must => (
-                    format!(
-                        "{} removes its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
-                        record.id, item.id, record.path
-                    ),
-                    false,
-                ),
-                None => (format!("{} {}", record.id, item.id), true),
+                None => (format!("{} {}", record.id, item.id), !must),
                 Some(next) if must && !next.is_marked_must() => (
                     format!(
-                        "{} takes the `(must)` mark off its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
+                        "{} takes the `(must)` mark off its criterion {} in {}",
                         record.id, item.id, record.path
                     ),
-                    false,
+                    true,
                 ),
                 Some(_) => return None,
             };

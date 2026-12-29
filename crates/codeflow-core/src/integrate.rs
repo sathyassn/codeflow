@@ -767,7 +767,14 @@ fn check_ignored(
         ranges: vec![format!("{target_oid}..{branch_oid}")],
     };
     let mut places = vec![repo_root.to_path_buf()];
-    places.extend(target_worktrees(repo_root, target).map_err(IntegrateError::Preflight)?);
+    // A worktree whose folder is gone holds no file to lose; the refresh
+    // after the landing names it.
+    places.extend(
+        target_worktrees(repo_root, target)
+            .map_err(IntegrateError::Preflight)?
+            .into_iter()
+            .filter(|place| !crate::absence::cannot_exist(place).unwrap_or(false)),
+    );
     for place in places {
         let shown = crate::git::display_path(&place);
         let found = crate::git::ignored::in_the_way(&place, &planned).map_err(|error| {

@@ -1114,18 +1114,15 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
     git(root, &["reset", "-q", "--hard", "HEAD~1"]);
 }
 
-/// The two ways out every `(must)` refusal names.
-const WAYS_OUT: &str = "keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)";
-
-/// A criterion the target's record marks `(must)` may not vanish in a task
-/// pull request: deleted, with its mark removed or with its mark changed to
-/// `(can follow)`, it blocks, and a reason in the PR body does not lift
-/// that. An unmarked criterion taken out without a reason still only warns,
-/// naming the criterion. A task the branch adds itself is free, and the same
-/// id with a new text that keeps the mark is a criteria delta, as before.
+/// A criterion the target's record marks `(must)` leaves a task pull request
+/// only with a reason in its body, as in 4.3.1; its mark taken off or
+/// changed to `(can follow)` warns, which 4.3.1 did not see. An unmarked
+/// criterion taken out without a reason only warns, naming the criterion. A
+/// task the branch adds itself is free, and the same id with a new text that
+/// keeps the mark is a criteria delta, as before.
 #[test]
 #[allow(clippy::too_many_lines)] // One fixture keeps each way out and its control.
-fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
+fn a_must_criterion_leaves_a_task_pull_request_only_with_a_reason() {
     let dir = repo();
     let root = dir.path();
     let marked = "- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 When asked, the system shall print its help.\n";
@@ -1152,25 +1149,24 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
     let deleted = "- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 When asked, the system shall print its help.\n";
     let reason = "- AC-1 removed: AC-2's journey covers the same command\n";
 
-    // Deleted: blocks, with or without a reason in the body.
+    // Deleted: blocks without a reason in the body, passes with one.
     with_criteria(deleted, "docs(records): drop AC-1");
-    for (what, extra) in [
-        ("a must criterion deleted", ""),
-        ("a must criterion deleted with a reason", reason),
-    ] {
-        assert_blocks(
-            &ci_body(root, branch, "Task: TSK-001", extra),
-            what,
-            &[
-                "work.criteria_removal",
-                "TSK-001 removes its criterion AC-1, which the target marks `(must)`",
-                "a reason in the pull request body does not lift this",
-                WAYS_OUT,
-            ],
-        );
-    }
+    assert_blocks(
+        &ci_body(root, branch, "Task: TSK-001", ""),
+        "a must criterion deleted",
+        &[
+            "work.criteria_removal",
+            "TSK-001 removes its criterion AC-1, which the target marks `(must)`",
+            "give the reason in the PR body",
+        ],
+    );
+    assert_passes(
+        &ci_body(root, branch, "Task: TSK-001", reason),
+        "a must criterion deleted with a reason",
+        &["TSK-001 removes AC-1, with the reason in the PR body"],
+    );
 
-    // The mark lost, or changed to `(can follow)`: blocks the same way.
+    // The mark lost, or changed to `(can follow)`: warns.
     for (what, criteria) in [
         (
             "the must mark removed",
@@ -1182,13 +1178,12 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
         ),
     ] {
         with_criteria(&criteria, "docs(records): change AC-1's mark");
-        assert_blocks(
-            &ci_body(root, branch, "Task: TSK-001", reason),
+        assert_passes(
+            &ci_body(root, branch, "Task: TSK-001", ""),
             what,
             &[
-                "work.criteria_removal",
+                "work.criteria_removal (warn)",
                 "TSK-001 takes the `(must)` mark off its criterion AC-1",
-                WAYS_OUT,
             ],
         );
     }
@@ -1247,11 +1242,10 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
 
 /// A task pull request that removes its own task's record whole, or
 /// replaces it with a record under a new number, takes the target's
-/// `(must)` criteria away with it: it blocks, naming the old task and its
-/// criteria. An old task without a written mark keeps its answer: no
-/// removal finding.
+/// `(must)` criteria away with it: a warning names the old task and its
+/// criteria. An old task without a written mark gets no removal finding.
 #[test]
-fn a_removed_or_renumbered_task_record_keeps_its_must_criteria() {
+fn a_removed_or_renumbered_task_record_names_its_must_criteria() {
     let dir = repo();
     let root = dir.path();
     let marked = "- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 (must) When asked, the system shall print its help.\n";
@@ -1285,10 +1279,8 @@ fn a_removed_or_renumbered_task_record_keeps_its_must_criteria() {
             &ci_body(root, branch, "Task: TSK-001", ""),
             what,
             &[
-                "work.criteria_removal",
-                "TSK-001 removes its record, and with it AC-1, AC-3, which the target marks `(must)`",
-                "a reason in the pull request body does not lift this",
-                "keep each criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
+                "work.criteria_removal (warn)",
+                "TSK-001 removes its record project-management/tasks/TSK-001.md, and with it AC-1, AC-3, which the target marks `(must)`",
             ],
         );
     }

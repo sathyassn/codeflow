@@ -1,7 +1,8 @@
 //! TSK-1830 AC-5: the journey of a session that ends programs, through the
 //! real exec-guard hook protocol in a scratch project made by
 //! `codeflow init --minimal`, whose shipped policy does not list
-//! `security.process_kill`, so the default `block` applies.
+//! `security.process_kill`: such a kill warns, and with the key at `block`
+//! it is refused.
 //!
 //! A command the hook allows is then run the way a harness runs it, with
 //! `sh -c`; a refused one is never run. The only process this test ends is
@@ -48,7 +49,16 @@ fn a_session_ends_only_its_own_program_by_number_and_reads_a_sed_range() {
     let policy = std::fs::read_to_string(root.join(".codeflow/policy.json")).unwrap();
     assert!(!policy.contains("process_kill"), "{policy}");
 
-    // A kill by pattern is refused with the one message of AC-3.
+    // 4.3.1 let a kill by pattern pass, so the policy as shipped warns.
+    let warned = hook("exec-guard", "pkill -f cargo", root);
+    let stderr = String::from_utf8_lossy(&warned.stderr);
+    assert_eq!(warned.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("security.process_kill (warn)"), "{stderr}");
+
+    // Set to block, it is refused with the one message of AC-3.
+    let mut set: serde_json::Value = serde_json::from_str(&policy).unwrap();
+    set["security"]["process_kill"] = "block".into();
+    super::write_agent_policy(root, &set.to_string());
     let refused = hook("exec-guard", "pkill -f cargo", root);
     let stderr = String::from_utf8_lossy(&refused.stderr);
     println!("journey: exec-guard on `pkill -f cargo`:\n{stderr}");

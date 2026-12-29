@@ -850,7 +850,7 @@ fn clears_worktree_delete() {
 
 #[test]
 fn clears_other_checkout_write() {
-    let dir = ci_repo(DEFAULTS);
+    let dir = ci_repo(r#"{"git":{"other_checkout_writes":"block"}}"#);
     let root = dir.path();
     git(
         root,
@@ -874,6 +874,43 @@ fn clears_other_checkout_write() {
     assert!(run_printed(root, &step, &[], &[]).contains("feat/w"));
     // The session the remedy names, in the folder it names.
     let after = edit(&linked);
+    assert!(!after.contains("git.other_checkout_writes"), "{after}");
+}
+
+/// As shipped the rule warns, also on a worktree it cannot read; dropping
+/// the record of the folder that is gone clears it.
+#[test]
+fn clears_other_checkout_unread() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    let elsewhere = ci_repo(DEFAULTS);
+    let shell = elsewhere.path();
+    git(
+        root,
+        &["worktree", "add", "-q", ".worktrees/w", "-b", "feat/w"],
+    );
+    std::fs::write(root.join(".git/worktrees/w/gitdir"), "nowhere\n").unwrap();
+    // The session started in `root`; its shell has moved, so no other rule
+    // reads the broken record first.
+    let edit = || {
+        let payload = serde_json::json!({
+            "tool_name": "Write",
+            "tool_input": {"file_path": shell.join("seed.txt"), "content": "x"},
+            "cwd": shell,
+        })
+        .to_string();
+        let mut hook = command(exe().to_str().unwrap(), shell);
+        hook.args(["hook", "edit-guard", "--contract", "3"])
+            .env("HOME", home())
+            .env("USERPROFILE", home())
+            .env("CLAUDE_PROJECT_DIR", root);
+        text(&fed(hook, payload.as_bytes()))
+    };
+    let before = edit();
+    let printed = block(&before, "git.other_checkout_writes").to_string();
+    assert_prints_row(&printed, "OTHER_CHECKOUT_UNREAD");
+    git(root, &["worktree", "prune"]);
+    let after = edit();
     assert!(!after.contains("git.other_checkout_writes"), "{after}");
 }
 
@@ -949,7 +986,7 @@ fn clears_guard_alias() {
 #[cfg(unix)]
 #[test]
 fn clears_process_kill() {
-    let dir = ci_repo(DEFAULTS);
+    let dir = ci_repo(r#"{"security":{"process_kill":"block"}}"#);
     let root = dir.path();
     let printed = refused(
         root,

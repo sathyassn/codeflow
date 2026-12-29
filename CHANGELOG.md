@@ -102,12 +102,19 @@ records now warn instead of blocking; a review you have not sent is kept.
   - A date that is no calendar date is refused, naming it.
 
 <!-- codeflow:release-impact minor -->
-- **The edit guard keeps a session's file edits in its own work folder.** An
-  edit in another worktree of the same repository, or in its main folder, is
-  refused. This includes a session in the main folder that edits a file in a
-  linked worktree: start the session in that worktree instead, and let it make
-  the change there. If your sessions edit across worktrees on purpose, set
-  `git.other_checkout_writes` to `warn` or `off` in your policy.
+- **The edit guard warns when a session edits a file in another work folder.**
+  An edit by a file tool in another worktree of the same repository, or in its
+  main folder, is made and named, with the same file in the session's own
+  folder, such as `.worktrees/w/src/new.rs` for an edit of `src/new.rs` in the
+  main folder. A session in the main folder that edits a file in a linked
+  worktree gets the warning too. To refuse such edits, set
+  `git.other_checkout_writes` to `"block"` under `"git"` in
+  `.codeflow/policy.json`, once every `codeflow` you run and pin is 4.4.0 or
+  later: an older one refuses a policy file that names the key. The rule covers
+  file tools only; a shell command that writes into another worktree is held
+  only by a sandbox that confines writes to the session's folder. Repositories
+  whose settings predate the edit guard's hook entry get it with
+  `codeflow update`.
 
 <!-- codeflow:release-impact minor -->
 - **CodeFlow closes a finished task when its reviewed work is on the
@@ -140,9 +147,6 @@ records now warn instead of blocking; a review you have not sent is kept.
 
 ### Changed
 
-<!-- codeflow:release-impact patch -->
-- **A refused edit in another worktree names the file where it belongs.** When the edit guard stops a file edit in the main folder or in another worktree of the same repository, its message now names the same file in the session's own folder, such as `.worktrees/w/src/new.rs` for an edit of `src/new.rs` in the main folder. Which edits are refused does not change. The rule covers file tools only: a shell command that writes into another worktree is held only by a sandbox that confines writes to the session's folder. Repositories whose settings predate the edit guard's hook entry get it with `codeflow update`.
-
 <!-- codeflow:release-impact minor -->
 - **Work runs by its order and needs, not by a planned day.** The shipped templates, rules and skills say: ready work starts at once, an estimate is agent hours left, and a day stands only where the user or an outside party sets it, with who set it named. A deferred repair names an owner and a follow-up task instead of a date, and the epic estimate gives the remaining hours, the order and any outside dates in place of a milestone date.
 
@@ -169,14 +173,18 @@ records now warn instead of blocking; a review you have not sent is kept.
   go before everything else in the repository and `--clear` takes the mark
   away. Text and `--json` name the place, the mark and what decided it, and
   any ignored mark. The name in a mark is what the caller gives and is shown
-  as such; it is not checked.
+  as such; it is not checked. A
+  record that already uses `place` or `first` for something else gets a warning
+  from `codeflow validate`, and the value is not read.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow work next` no longer stops at a record it cannot read.** It
   leaves the record out, names its file and why, lists the rest and exits 1
   (`skipped` in `--json`). For a record in the working tree it says the list
   may be incomplete for a target only that record names; `codeflow status`
-  and the session start count the records left out in one line.
+  and the session start count the records left out in one line. The
+  exit is the one 4.3.1 gave, which printed no list, so a script that reads
+  the list also reads the exit.
 
 <!-- codeflow:release-impact minor -->
 - **The old `priority` field of task and epic records is retired.** It gave no
@@ -264,6 +272,12 @@ records now warn instead of blocking; a review you have not sent is kept.
   the work reached the line by a fast-forward and the branch removed its
   own follow-up record; and when, after a squash, a commit without a pull
   request number changes another task's criteria.
+  `codeflow work settle --write` can end with exit 0 and print `wrote` when a
+  record could not be written, because the disk is full, another process holds
+  the lock or the record changed. The line then also says `not written`, and in
+  `--json` the entry in `written` has `"path": null`. `codeflow work release`
+  refuses a worktree with changes that lies on another disk than the
+  repository.
 
 <!-- codeflow:release-impact patch -->
 - **Before changing a name, guide or skill, find the tests that refer to it.**
@@ -285,6 +299,9 @@ records now warn instead of blocking; a review you have not sent is kept.
   `"root_checkout_commits": "block"`, `"commit_format": "block"`,
   `"ai_attribution": "block"`, `"commit_emoji": "block"` or
   `"policy_characters": "block"` under `"git"` in `.codeflow/policy.json`.
+  `git.commit_format` covers the commit type and the breaking-change marks
+  too, as before: a type outside `git.commit_types` blocks where the level is
+  `"block"` and warns at `"warn"`.
   A pull request body that git-guard cannot read follows the strongest of
   those three checks that is switched on, and it only warns where a project
   has all of them at `"warn"`. The hosted policy check reads the body itself
@@ -293,18 +310,13 @@ records now warn instead of blocking; a review you have not sent is kept.
   has those levels at `"warn"`. A project that has set `git.pr_one_task` to
   `"block"` gets only a warning from 4.4.0 until 4.4.1; from 4.4.1 on its
   setting blocks again. A pull request whose class cannot be worked out is
-  judged as code, the strictest class. Taking an unmarked acceptance
+  judged as code, the strictest class. Taking an acceptance
   criterion out of a task without a reason in the pull request body only
-  warns, naming the criterion, and the reviewer decides on the scope,
-  although the task template reads a criterion without a mark as "must". A
-  task pull request that deletes a criterion the target marks `(must)`, or
-  removes or changes that mark, is blocked, and a reason in the pull
-  request body does not lift it. A task pull request that removes its own
-  task's record whole, or replaces it with a record under a new number, is
-  blocked the same way when the target's record marks criteria `(must)`,
-  and the refusal names them. Each refusal names the two ways out: keep the
-  criterion with its own number and its mark, or change it through a
-  planning amendment.
+  warns, naming the criterion, and the reviewer decides on the scope. Where
+  the target's record marks the criterion `(must)`, the reason is still
+  required, as in 4.3.1. A task pull request that takes that mark off, or
+  removes its own task's record with such criteria, gets a warning, which
+  4.3.1 did not give.
 
 ### Fixed
 
@@ -401,10 +413,6 @@ records now warn instead of blocking; a review you have not sent is kept.
   time you press it; before, it held only the last one, and a reload ended it.
 
 <!-- codeflow:release-impact patch -->
-- **A stale review blocks task completion** with the default
-  `git.work_records` setting and with `warn` or `block`.
-
-<!-- codeflow:release-impact patch -->
 - **`codeflow update` deletes only files it wrote itself.** A file that was
   already in place with the shipped content when update or init first
   recorded it now stays when it is no longer shipped or its `[ui]` part is
@@ -417,7 +425,18 @@ records now warn instead of blocking; a review you have not sent is kept.
 ### Security
 
 <!-- codeflow:release-impact patch -->
-- **The shell guard refuses the command forms it recognizes that end other sessions' programs by name.** It refuses `pkill`, `killall`, and a `kill` whose process numbers come from `pgrep`, `pidof`, `xargs` or a variable. `kill <pid>` with the number written literally, `kill -0` that only checks whether a process exists, and `pkill -P <pid>` for the children of one process, stay allowed. The new setting `security.process_kill` (`block`, `warn` or `off`) is `block` when the policy file does not name it, so you need not change anything. The rule covers the command forms it recognizes, not every way to end a program: it looks at the command line, not into a script file, and does not cover service managers such as `launchctl` or `systemctl`. To set it to `warn` or `off`, first update the codeflow binary on every machine, because an older binary refuses a policy file that names the key.
+- **The shell guard warns about the command forms it recognizes that end other
+  sessions' programs by name.** They are `pkill`, `killall`, and a `kill`
+  whose process numbers come from `pgrep`, `pidof`, `xargs` or a variable. The
+  command runs and the warning names a safer form: `kill <pid>` with the number
+  of a process you started written literally. That form, `kill -0`, which only
+  checks whether a process exists, and `pkill -P <pid>` for the children of one
+  process give no warning. To refuse these commands, set
+  `security.process_kill` to `"block"` under `"security"` in
+  `.codeflow/policy.json`, once every `codeflow` you run and pin is 4.4.0 or
+  later: an older one refuses a policy file that names the key. The rule looks
+  at the command line, not into a script file, and does not cover service
+  managers such as `launchctl` or `systemctl`.
 
 [4.4.0]: https://github.com/sathyassn/codeflow/compare/v4.3.1...v4.4.0
 

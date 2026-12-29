@@ -453,9 +453,16 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
 }
 
 /// Exit 1 when a record was left out of the list because it cannot be read
-/// (TSK-1838): the list shows the rest, and the exit says it is not whole.
+/// (TSK-1838): the list shows the rest, and the exit says it is not whole,
+/// the exit 4.3.1 gave without any list. A file whose name is not UTF-8 is
+/// named and leaves the exit at 0, as before.
 fn skipped_exit(backlog: &Backlog) -> i32 {
-    i32::from(!backlog.skipped.is_empty())
+    i32::from(
+        backlog
+            .skipped
+            .iter()
+            .any(|record| record.reason != readiness::NAME_NOT_UTF8),
+    )
 }
 
 /// One line per record left out, with where it was read and why.
@@ -1220,6 +1227,15 @@ mod tests {
             ..Backlog::default()
         };
         assert_eq!(skipped_exit(&backlog), 0);
+        let mut named = backlog.clone();
+        named.skipped.push(readiness::SkippedRecord {
+            path: "project-management/tasks/TSK-1\\xff.md".into(),
+            at: "working tree".into(),
+            reason: readiness::NAME_NOT_UTF8.into(),
+            may_hide_target: true,
+        });
+        assert_eq!(skipped_exit(&named), 0);
+        assert_eq!(skipped_lines(&named).len(), 1);
         backlog.skipped.push(readiness::SkippedRecord {
             path: "project-management/tasks/TSK-002.md".into(),
             at: "origin/main".into(),

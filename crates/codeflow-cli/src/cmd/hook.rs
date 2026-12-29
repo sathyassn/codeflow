@@ -939,6 +939,10 @@ fn edit_guard(stdin: &str) -> i32 {
 /// level is that repository's landed policy: `level` when it is the one at
 /// `root`, and read from the session's own checkout when the working
 /// directory has left it, so a policy elsewhere cannot lower the rule.
+///
+/// A path or a worktree registration that cannot be read refuses the edit
+/// only where the rule refuses; at `warn` it is a warning, since such an
+/// edit passed before the rule existed.
 fn other_checkout_findings(
     request: &edit_guard::EditRequest,
     cwd: &std::path::Path,
@@ -946,6 +950,7 @@ fn other_checkout_findings(
     home: &std::path::Path,
     level: codeflow_core::hooks::policy::PolicyLevel,
 ) -> Result<Vec<codeflow_core::hooks::Violation>, edit_guard::EditError> {
+    use codeflow_core::hooks::policy::PolicyLevel;
     let started = request
         .claude
         .then(codeflow_core::hooks::sandbox_state::session_start)
@@ -958,8 +963,25 @@ fn other_checkout_findings(
         cwd,
         subagent: request.subagent,
     };
+    let crossings = match other_checkout::crossings(request, &session, root, home) {
+        Ok(crossings) => crossings,
+        Err(error) => {
+            let own = match started.as_deref().map(super::project_root) {
+                Some(Ok(own)) if own != root => codeflow_core::hooks::landed_policy::load(&own)
+                    .map_or(level, |landed| landed.policy.git.other_checkout_writes),
+                _ => level,
+            };
+            return match (level, own) {
+                (PolicyLevel::Block, _) | (_, PolicyLevel::Block) => Err(error),
+                _ if level.is_active() || own.is_active() => {
+                    Ok(vec![other_checkout::unread(&error, PolicyLevel::Warn)])
+                }
+                _ => Ok(Vec::new()),
+            };
+        }
+    };
     let mut findings = Vec::new();
-    for crossing in other_checkout::crossings(request, &session, root, home)? {
+    for crossing in crossings {
         let level = if crossing.own == root {
             level
         } else {

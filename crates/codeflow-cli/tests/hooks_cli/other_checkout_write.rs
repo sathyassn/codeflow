@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 const RULE: &str = "git.other_checkout_writes";
+const BLOCKS: &str = r#"{"git":{"other_checkout_writes":"block"}}"#;
 
 /// A main checkout with worktrees `w` and `x` under `.worktrees/`, `out`
 /// beside the repository and `w/.worktrees/deep` inside `w`; `scratch` is in
@@ -23,7 +24,14 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// A project whose policy refuses such an edit.
     fn new() -> Self {
+        Self::with_policy(Some(BLOCKS))
+    }
+
+    /// A project whose policy, like every one from 4.3.1, does not name the
+    /// rule.
+    fn unset() -> Self {
         Self::with_policy(None)
     }
 
@@ -398,6 +406,45 @@ fn a_submodule_belongs_to_the_checkout_around_it() {
     verdicts.passes("from inside", &f.write(&inside, &f.w.join("README.md")));
     verdicts.refused("from inside", &f.write(&inside, &f.x.join("README.md")));
     verdicts.check();
+}
+
+/// 4.3.1 let such an edit pass, so a policy that does not name the rule gets
+/// a warning and the edit is made, also where a worktree cannot be read.
+#[test]
+fn a_policy_that_does_not_name_the_rule_warns() {
+    let f = Fixture::unset();
+    let own = f.w.join("README.md");
+    let warned = |out: &Output, what: &str| {
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{what}: {out:?}");
+        assert!(err.contains(&format!("{RULE} (warn)")), "{what}: {err}");
+    };
+    for target in [f.x.join("README.md"), f.root.join("src/new.rs")] {
+        warned(&f.write(&f.w, &target), &target.display().to_string());
+    }
+    assert!(f.write(&f.w, &own).stderr.is_empty());
+    // The session's own repository has a record nobody can read, and the
+    // shell moved to another repository: 4.3.1 let that edit pass.
+    std::fs::write(f.root.join(".git/worktrees/x/gitdir"), "nowhere\n").unwrap();
+    let elsewhere = write(&f.foreign, &f.foreign.join("README.md"));
+    let judged = |f: &Fixture| f.judge(Some(&f.w), &elsewhere);
+    warned(&judged(&f), "unreadable registration");
+    // Switched off, it says nothing.
+    write_agent_policy(&f.foreign, r#"{"git":{"other_checkout_writes":"off"}}"#);
+    let quiet = judged(&f);
+    assert_eq!(quiet.status.code(), Some(0), "{quiet:?}");
+    assert!(quiet.stderr.is_empty(), "{quiet:?}");
+}
+
+/// An unreadable registration refuses where the session's own repository
+/// blocks, wherever the shell has moved.
+#[test]
+fn a_moved_shell_does_not_soften_an_unreadable_registration() {
+    let f = Fixture::new();
+    std::fs::write(f.root.join(".git/worktrees/x/gitdir"), "nowhere\n").unwrap();
+    let moved = write(&f.foreign, &f.w.join("README.md"));
+    let out = f.judge(Some(&f.w), &moved);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
 }
 
 #[test]

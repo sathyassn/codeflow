@@ -72,11 +72,11 @@ impl PolicyLevel {
         matches!(self, Self::Block | Self::Warn)
     }
 
-    /// Whether this is `block`, the default of a level written only when
+    /// Whether this is `warn`, the default of a level written only when
     /// it differs.
     #[must_use]
-    pub fn is_block(&self) -> bool {
-        *self == Self::Block
+    pub fn is_warn(&self) -> bool {
+        *self == Self::Warn
     }
 
     /// The lower of two levels, in the order block, warn, allow, off.
@@ -461,7 +461,7 @@ pub struct GitPolicy {
     /// `commit_subject_max_len` (ADR-0020, note of 2026-12-23). Level
     /// (off/warn/allow/block); default `warn`: a long title is noted and the
     /// commit goes on, while the type stays under `commit_format`. It is
-    /// independent when configured; read it through
+    /// never stricter than a `commit_format` the file sets; read it through
     /// [`GitPolicy::commit_length_level`]. The shipped policy file does not
     /// list it, so an older binary never meets the key.
     pub commit_length: PolicyLevel,
@@ -694,7 +694,8 @@ pub struct GitPolicy {
     /// Default `block`.
     pub discard_uncommitted: PolicyLevel,
     /// A native file edit in another checkout of the same repository, judged
-    /// by edit-guard. Default `block`.
+    /// by edit-guard. Default `warn`: 4.3.1 had no such rule, so an update
+    /// refuses nothing new.
     pub other_checkout_writes: PolicyLevel,
     /// Unsupported legacy key; discard checks do not read this list.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -872,7 +873,7 @@ impl Default for GitPolicy {
             security_review: PolicyLevel::Warn,
             dep_audit: PolicyLevel::Warn,
             discard_uncommitted: PolicyLevel::Block,
-            other_checkout_writes: PolicyLevel::Block,
+            other_checkout_writes: PolicyLevel::Warn,
             clean_regenerable: None,
         }
     }
@@ -891,11 +892,14 @@ impl GitPolicy {
         }
     }
 
-    /// An explicit length setting takes precedence. Without one, turning off
-    /// subject formatting also disables the default length warning.
+    /// The level of the title lengths: `commit_length`, never stricter than
+    /// a `commit_format` the file sets, as in 4.3.1. Without that key the
+    /// default is `warn` where 4.3.1 had `block`, so there an explicit
+    /// `commit_length` keeps its own level and an update takes no refusal
+    /// away.
     #[must_use]
     pub fn commit_length_level(&self) -> PolicyLevel {
-        if self.commit_length_set || self.commit_length != PolicyLevel::Warn {
+        if self.commit_length_set && !self.commit_format_set && self.commit_format.is_active() {
             self.commit_length
         } else {
             self.commit_length.lower(self.commit_format)
@@ -1060,7 +1064,7 @@ impl GitPolicy {
             return self.commit_body;
         }
         if !self.commit_body_set
-            || !self.commit_format_set
+            || (!self.commit_format_set && self.commit_format.is_active())
             || self.commit_body == PolicyLevel::Block
             || self.commit_format == PolicyLevel::Block
         {
@@ -1150,9 +1154,10 @@ pub struct SecuritySection {
     /// Commands that end programs by name or pattern (`pkill`, `killall`,
     /// `kill` given numbers from `pgrep`, `pidof` or `xargs`), which can end
     /// the programs of every other session of the same account (TSK-1830).
-    /// Default `block`, also when the key is absent; the default policy does
-    /// not write it, so an older binary never meets the key.
-    #[serde(skip_serializing_if = "PolicyLevel::is_block")]
+    /// Default `warn`, also when the key is absent: 4.3.1 had no such rule, so
+    /// an update refuses nothing new. The default policy does not write it,
+    /// so an older binary never meets the key.
+    #[serde(skip_serializing_if = "PolicyLevel::is_warn")]
     pub process_kill: PolicyLevel,
 }
 
@@ -1191,7 +1196,7 @@ impl Default for SecuritySection {
             sandbox_retry: None,
             sandbox_retry_allow: None,
             text_guard: TextGuard::Strict,
-            process_kill: PolicyLevel::Block,
+            process_kill: PolicyLevel::Warn,
         }
     }
 }

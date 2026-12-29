@@ -1804,8 +1804,14 @@ pub fn check_block(
             None => problems.push(format!(
                 "acceptance block lists {id}, which the record does not have"
             )),
-            Some(criterion) if criterion.is_marked_must() && result.outcome == "waived" => {
-                problems.push(format!("{id} is marked `(must)` and cannot be waived"));
+            Some(criterion)
+                if criterion.is_marked_must()
+                    && result.outcome == "waived"
+                    && !is_short_or_full_sha(&result.evidence) =>
+            {
+                problems.push(format!(
+                    "{id} is marked `(must)` and cannot be waived without the planning amendment commit"
+                ));
             }
             Some(_) => {}
         }
@@ -1821,7 +1827,10 @@ pub fn check_block(
                 .to_string(),
         );
     }
-    if outcome_word(&block.journey) == "not shown" && !has_journey_follow_up(&block.journey) {
+    if criteria.iter().any(Criterion::is_journey)
+        && outcome_word(&block.journey) == "not shown"
+        && !has_journey_follow_up(&block.journey)
+    {
         problems.push("`journey` must read `not shown | <reason>; follow-up TSK-NNN`".into());
     }
     let follow_ups = follow_ups_value(&block.follow_ups);
@@ -2504,6 +2513,27 @@ their sources, or the `init_e2e` case that renders them (journey).";
         let warnings = acceptance_warnings(&candidate, &criteria).join("\n");
         assert!(warnings.contains("AC-2 waived without a planning amendment commit"));
         assert!(warnings.contains("AC-2 journey was not verified"));
+    }
+
+    /// 4.3.1 took a waiver by a planning amendment for every criterion and
+    /// read no `journey` value where the record has no journey criterion.
+    #[test]
+    fn a_closeout_the_last_release_took_still_closes() {
+        let criteria = parse_criteria(
+            "## Acceptance Criteria\n\n- AC-1 (must) The tool shall act.\n- AC-2 The tool shall read.\n",
+        );
+        assert!(criteria.errors.is_empty(), "{:?}", criteria.errors);
+        let close = |first: &str| {
+            let block = parse_acceptance(&format!(
+                "acceptance:\n  reviewed: {}\n  review: https://example.test/review\n  criteria:\n    AC-1: {first}\n    AC-2: verified | unit\n  journey: not shown | no command changed\n  not_verified: none\n  follow_ups: none: nothing deferred\n  verdict: approved\n",
+                "a".repeat(40)
+            ))
+            .unwrap();
+            check_acceptance(&block, &criteria.items)
+        };
+        assert_eq!(close("waived | 0123abc"), Vec::<String>::new());
+        let refused = close("waived | the service was retired").join("\n");
+        assert!(refused.contains("AC-1 is marked `(must)`"), "{refused}");
     }
 
     #[test]

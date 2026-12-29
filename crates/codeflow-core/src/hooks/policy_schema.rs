@@ -521,25 +521,27 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "The form of a conventional commit subject (`type(scope): description`).",
-        notes: "Controls subject form and the blank line after it. Unknown \
-                conventional types and malformed breaking markers block. \
-                Required footers and subject length have their own checks.",
+        notes: "Controls the commit type, the subject form, the blank line \
+                after it and the breaking-change marks. A breaking-change \
+                footer without a description, or with a space before the \
+                colon, warns at most. Required footers have their own check.",
     },
     KeySpec {
         path: "git.commit_length",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Level of the two title lengths, commit_desc_max_len and commit_subject_max_len.",
-        notes: "An explicit level applies independently of commit_format. \
-                Without this key, the default warning is disabled when \
-                commit_format is off or allow.",
+        notes: "Never stricter than a commit_format the file sets: at \
+                commit_format warn the lengths warn at most, at off or allow \
+                they are not checked. In a file without commit_format an \
+                explicit level applies as written.",
     },
     KeySpec {
         path: "git.commit_types",
         kind: KeyKind::StringList,
         valid: "an array of lower-case conventional commit types",
         purpose: "The whitelist of commit types.",
-        notes: "A conventional type outside this list blocks the commit.",
+        notes: "Enforced under commit_format.",
     },
     KeySpec {
         path: "git.commit_desc_max_len",
@@ -781,7 +783,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of CI's evidence check for tasks serving an epic journey.",
-        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an unmarked acceptance criterion out of a task without a reason in the pull request body only warns (`work.criteria_removal`), at every level, although the template reads no mark as `(must)`; the reviewer decides on the scope. A task pull request that deletes a criterion the target's record marks `(must)`, or takes its mark off, blocks at every level, and a reason in the body does not lift that; a task the branch adds itself is free, and a planning amendment keeps its own rules.",
+        notes: "At block a stale review stops task completion, and an adopter-facing change without a journey criterion stops the pull request; at warn both only warn. Invalid transitions block at both levels. Missing Blocker or cancellation prose warns. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an acceptance criterion out of a task needs a reason in the pull request body (`work.criteria_removal`): without one it warns, and blocks at every level where the target's record marks the criterion `(must)`. Taking the mark off warns. A task the branch adds itself is free, and a planning amendment keeps its own rules.",
     },
     KeySpec {
         path: "git.work_planning",
@@ -1051,7 +1053,8 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "A file edit in an agent session that lands in another checkout of the same repository.",
-        notes: "Default block. edit-guard judges the file tools of Claude Code, Codex \
+        notes: "Default warn: the edit is made and named; set block to refuse it. \
+                edit-guard judges the file tools of Claude Code, Codex \
                 and Grok. The shipped policy file does not list it, so an older \
                 binary never meets the key.",
     },
@@ -1095,7 +1098,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Commands the exec-guard catches that end programs by name or pattern (pkill, killall, kill given numbers from pgrep, pidof, xargs or a variable), which can end the programs of every other session of the same account.",
-        notes: "Default block, also when the key is absent. The shipped policy file does not list it, so an older binary never meets the key. Allowed at every level: kill with literal process numbers, kill -0 (signal 0 ends nothing) with a literal number, or a stored one after --, and pkill -P with a literal parent number. A line the guard cannot read for certain refuses at this level. The setting never lifts a destructive-command or protected-path refusal (TSK-1830). The rule covers the command forms it recognizes, not every way to end a program: it looks at the command line, not into a script file, and launchctl and systemctl are not part of it. A binary older than the rule refuses a policy file that names the key, so update the codeflow binary on every machine first, then set the key to warn or off.",
+        notes: "Default warn, also when the key is absent: the command runs and is named; set block to refuse it. The shipped policy file does not list it, so an older binary never meets the key. Allowed at every level: kill with literal process numbers, kill -0 (signal 0 ends nothing) with a literal number, or a stored one after --, and pkill -P with a literal parent number. A line the guard cannot read for certain is judged like a match. The setting never lifts a destructive-command or protected-path refusal (TSK-1830). The rule covers the command forms it recognizes, not every way to end a program: it looks at the command line, not into a script file, and launchctl and systemctl are not part of it. A binary older than the rule refuses a policy file that names the key, so update the codeflow binary on every machine first, then set the key.",
     },
     KeySpec {
         path: "security.script_bypass",
