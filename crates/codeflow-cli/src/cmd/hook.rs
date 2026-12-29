@@ -966,10 +966,14 @@ fn other_checkout_findings(
     let crossings = match other_checkout::crossings(request, &session, root, home) {
         Ok(crossings) => crossings,
         Err(error) => {
-            let own = match started.as_deref().map(super::project_root) {
-                Some(Ok(own)) if own != root => codeflow_core::hooks::landed_policy::load(&own)
-                    .map_or(level, |landed| landed.policy.git.other_checkout_writes),
-                _ => level,
+            let own = match other_checkout::session_policy_level(started.as_deref(), root, level) {
+                Ok(Some(own)) => own,
+                Ok(None) => level,
+                Err(policy_error) => {
+                    return Err(edit_guard::EditError(format!(
+                        "{error}; cannot read the session checkout's policy: {policy_error}"
+                    )));
+                }
             };
             return match (level, own) {
                 (PolicyLevel::Block, _) | (_, PolicyLevel::Block) => Err(error),

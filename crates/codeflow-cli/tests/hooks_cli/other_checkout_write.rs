@@ -429,22 +429,62 @@ fn a_policy_that_does_not_name_the_rule_warns() {
     let elsewhere = write(&f.foreign, &f.foreign.join("README.md"));
     let judged = |f: &Fixture| f.judge(Some(&f.w), &elsewhere);
     warned(&judged(&f), "unreadable registration");
-    // Switched off, it says nothing.
+    // Another repository turning the rule off does not silence the session's
+    // own default warning.
     write_agent_policy(&f.foreign, r#"{"git":{"other_checkout_writes":"off"}}"#);
-    let quiet = judged(&f);
+    warned(&judged(&f), "foreign off keeps own warn");
+    // Switched off in both repositories, it says nothing.
+    let quiet_fixture = Fixture::with_policy(Some(r#"{"git":{"other_checkout_writes":"off"}}"#));
+    write_agent_policy(
+        &quiet_fixture.foreign,
+        r#"{"git":{"other_checkout_writes":"off"}}"#,
+    );
+    std::fs::write(
+        quiet_fixture.root.join(".git/worktrees/x/gitdir"),
+        "nowhere\n",
+    )
+    .unwrap();
+    let quiet_payload = write(
+        &quiet_fixture.foreign,
+        &quiet_fixture.foreign.join("README.md"),
+    );
+    let quiet = quiet_fixture.judge(Some(&quiet_fixture.w), &quiet_payload);
     assert_eq!(quiet.status.code(), Some(0), "{quiet:?}");
     assert!(quiet.stderr.is_empty(), "{quiet:?}");
 }
 
 /// An unreadable registration refuses where the session's own repository
-/// blocks, wherever the shell has moved.
+/// blocks, wherever the shell has moved and even when the edit targets a file
+/// inside the other repository.
 #[test]
 fn a_moved_shell_does_not_soften_an_unreadable_registration() {
     let f = Fixture::new();
     std::fs::write(f.root.join(".git/worktrees/x/gitdir"), "nowhere\n").unwrap();
-    let moved = write(&f.foreign, &f.w.join("README.md"));
+    let moved = write(&f.foreign, &f.foreign.join("README.md"));
+    let out_warn = f.judge(Some(&f.w), &moved);
+    assert_eq!(out_warn.status.code(), Some(2), "{out_warn:?}");
+    write_agent_policy(&f.foreign, r#"{"git":{"other_checkout_writes":"off"}}"#);
+    let out_off = f.judge(Some(&f.w), &moved);
+    assert_eq!(out_off.status.code(), Some(2), "{out_off:?}");
+}
+
+/// When the session's own policy cannot be read on an unreadable registration,
+/// edit-guard fails closed and explains why instead of taking the other
+/// repository's policy.
+#[test]
+fn an_unreadable_session_policy_blocks_and_says_why() {
+    let f = Fixture::unset();
+    write_agent_policy(&f.w, "{not valid json");
+    write_agent_policy(&f.foreign, r#"{"git":{"other_checkout_writes":"off"}}"#);
+    std::fs::write(f.root.join(".git/worktrees/x/gitdir"), "nowhere\n").unwrap();
+    let moved = write(&f.foreign, &f.foreign.join("README.md"));
     let out = f.judge(Some(&f.w), &moved);
+    let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(
+        err.contains("cannot read the session checkout's policy"),
+        "{err}"
+    );
 }
 
 #[test]

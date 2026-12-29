@@ -107,6 +107,42 @@ pub fn unread(error: &EditError, level: PolicyLevel) -> Violation {
     )
 }
 
+/// Read the session checkout's `git.other_checkout_writes` level without
+/// failing on an unreadable sibling worktree registration. Returns `Ok(None)`
+/// when `started` does not name a repository (absent, missing on disk, or
+/// outside Git), `Ok(Some(level))` when its landed policy was read, and
+/// `Err(why)` when the session checkout's repository or policy could not be
+/// established.
+///
+/// # Errors
+/// Returns an error when `started` cannot be inspected, its Git repository
+/// cannot be opened or has no worktree, or its landed policy cannot be loaded.
+pub fn session_policy_level(
+    started: Option<&Path>,
+    root: &Path,
+    root_level: PolicyLevel,
+) -> Result<Option<PolicyLevel>, String> {
+    let Some(dir) = started.filter(|dir| dir.is_absolute()) else {
+        return Ok(None);
+    };
+    if crate::absence::cannot_exist(dir)
+        .map_err(|error| format!("cannot inspect {}: {error}", dir.display()))?
+    {
+        return Ok(None);
+    }
+    let Some(repo) = super::repo::open(dir)? else {
+        return Ok(None);
+    };
+    let own = repo
+        .workdir()
+        .ok_or_else(|| "session repository has no worktree".to_string())?;
+    if own == root {
+        return Ok(Some(root_level));
+    }
+    let landed = super::landed_policy::load(own)?;
+    Ok(Some(landed.policy.git.other_checkout_writes))
+}
+
 /// A directory's identity, which an alias of its path cannot change.
 #[cfg(unix)]
 type Identity = (u64, u64);
