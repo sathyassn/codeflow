@@ -213,7 +213,7 @@ request.
    This allocates `EPC-NNN`, writes its record in the working tree, cuts
    `integration/EPC-NNN-<slug>` from `main` (or `master`) and pushes it when
    `origin` exists. Never run it for an existing epic: it would allocate a
-   second one. For an existing epic record, create the line from the
+   second one. For an existing epic, create the line from the
    fetched `main` and push it:
 
    ```text
@@ -237,7 +237,7 @@ request.
      or of another epic whose record declares this line as its
      `parent_line`.
 
-   Both anchors are read when they exist, and a refusal at either one wins.
+   Both anchors are read where they exist; a refusal at either wins.
    A line that exists only locally never counts. The task record on the
    task's branch must name the line's epic or an epic that declares the
    line, or be standalone with a reason and this exact target. A refusal
@@ -259,17 +259,16 @@ request.
    follows is an ordinary fast-forward, judged by the pre-push hook under
    `work.epic_line`.
 
-   Never use the default mode. It rebases the task onto the line, so each
+   Never use the default mode: it rebases the task onto the line, so each
    task commit lands as a single-parent commit on the line's first-parent
-   chain. The line check accepts only merges there, or a direct commit a
-   landed `line_adoptions` entry names, so it refuses those commits. The
-   rebase also changes the reviewed commits, which breaks the acceptance
-   binding.
+   chain, which the line check refuses unless a landed `line_adoptions`
+   entry names it. Rebasing also changes the reviewed commits and breaks
+   the acceptance binding.
 
 When every task has landed, send the final pull request to `main` as
 [epic close](#technical) describes. An open upkeep epic sends each ready
-batch from its line to `main` in a separate pull request. In CodeFlow 4.1.0 these
-checks live in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
+batch from its line to `main` in a separate pull request. These checks live
+in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
 binding) and `crates/codeflow-core/src/workgraph/line_adoption.rs` (the
 direct-commit check).
 
