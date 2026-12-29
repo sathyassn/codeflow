@@ -816,6 +816,7 @@ mod tests {
             ],
             unchanged: 3,
             ignored: 1,
+            warnings: Vec::new(),
         };
         let json: serde_json::Value = serde_json::from_str(&plan.json()).unwrap();
         assert_eq!(
