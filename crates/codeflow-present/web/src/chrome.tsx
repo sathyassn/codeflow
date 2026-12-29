@@ -26,7 +26,7 @@ import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, changedFormAnswers, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { isOtherWindow, postJson, PresentRequestError } from "./http";
-import { DraftSync, LOAD_RETRY_MS, claimServiceDraft, currentWriter, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
+import { DraftSync, LOAD_RETRY_MS, READ_ONLY_MAX_RETRIES, READ_ONLY_RETRY_MS, claimServiceDraft, currentWriter, loadServiceDraft, probeServiceDraft, releaseServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
   annotatableAncestor,
   annotatableElements,
@@ -673,6 +673,53 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
+  // A window that is read-only because of another writer asks calmly until the
+  // 90-second lease would have ended, and becomes editable when the claim
+  // succeeds without overwriting anything typed here. A stale local copy stays
+  // read-only until Edit here, and two live windows stay as they are.
+  useEffect(() => {
+    if (!readOnly || staleCopy || !serviceReady || closedRef.current) return undefined;
+    let stopped = false;
+    let timer = 0;
+    let attempts = 0;
+    const retry = async (): Promise<void> => {
+      if (stopped || closedRef.current) return;
+      const probed = await probeServiceDraft<Draft>();
+      if (stopped || closedRef.current) return;
+      if (probed.state === "ok" && probed.free) {
+        const saved = usableDraft(probed.draft);
+        const localOnly = unsavedWords(shownDraftRef.current, saved) !== "";
+        // Never overwrite local unsaved words or merge diverging drafts.
+        if (localOnly && saved !== null) return;
+        const claimed = await claimServiceDraft<Draft>(false);
+        if (stopped || closedRef.current) return;
+        if (claimed.state === "loaded" && claimed.stored.writer !== null) {
+          const claimedSaved = usableDraft(claimed.stored.draft);
+          const claimedLocalOnly = unsavedWords(shownDraftRef.current, claimedSaved) !== "";
+          if (claimedLocalOnly && claimedSaved !== null) {
+            void releaseServiceDraft(claimed.stored.writer);
+            return;
+          }
+          syncRef.current!.claim(claimed.stored);
+          if (!claimedLocalOnly && claimedSaved && JSON.stringify(claimedSaved) !== JSON.stringify(shownDraftRef.current)) {
+            applyDraft(claimedSaved);
+          } else if (claimedLocalOnly && shownDraftRef.current && hasDraft(shownDraftRef.current)) {
+            syncRef.current!.schedule(shownDraftRef.current);
+          }
+          setReadOnly(false);
+          setToast((current) => (current === OTHER_WINDOW_TEXT ? null : current));
+          setStatus("This window can edit the draft now.");
+          return;
+        }
+      }
+      attempts += 1;
+      if (attempts < READ_ONLY_MAX_RETRIES) {
+        timer = window.setTimeout(() => { void retry(); }, READ_ONLY_RETRY_MS);
+      }
+    };
+    timer = window.setTimeout(() => { void retry(); }, READ_ONLY_RETRY_MS);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [readOnly, staleCopy, serviceReady]);
   // Before the window closes the page asks only while something is not saved.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -681,7 +728,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       // without pictures and form answers (R2).
       const waiting = loadFailed && !serviceRef.current && shownDraftRef.current !== null && hasDraft(shownDraftRef.current);
       if (!waiting && !syncRef.current?.unsaved) return;
-      syncRef.current?.flushOnHide();
+      // Flush normally without releasing the writer so cancelling close keeps
+      // writing; pagehide sends the atomic goodbye save + release on unload.
+      void syncRef.current?.flush();
       event.preventDefault();
       event.returnValue = "";
     };

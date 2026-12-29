@@ -52,6 +52,18 @@ export type DraftLoad<T> =
 
 /** How long a load may take before the page goes on without it (P1). */
 export const LOAD_TIMEOUT_MS = 5000;
+/** How often a read-only window asks whether the other writer is gone. */
+export const READ_ONLY_RETRY_MS = 5000;
+/** Bounded retries covering the 90-second writer lease plus margin. */
+export const READ_ONLY_MAX_RETRIES = 20;
+
+/**
+ * One UUID v4 per living page, kept in memory only so a duplicated tab or
+ * reloaded page always gets its own id. Sending it on `/app/api/draft/load`
+ * and `/app/api/draft/claim` makes a repeated claim from the same page
+ * idempotent when an earlier claim aborted after 5 s but completed on disk.
+ */
+const PAGE_WRITER_ID = crypto.randomUUID();
 
 let activeWriter: string | null = null;
 
@@ -70,21 +82,23 @@ const RELOAD_CLAIM_WAITS_MS = [150, 350] as const;
 
 /**
  * Loads the draft the service holds. The window writes when no window
- * writes and its claim works; otherwise it gets the draft with no writer
- * and shows it read-only. A load or claim that takes over 5 seconds takes
- * nothing.
+ * writes (or this page already holds the writer) and its claim works;
+ * otherwise it gets the draft with no writer and shows it read-only. A load
+ * or claim that takes over 5 seconds fails promptly so the page can start
+ * and retry with the same page writer id.
  */
 export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
   let attempt = 0;
   for (;;) {
-    const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", {});
+    const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", { writer: PAGE_WRITER_ID });
     if (loaded.state !== "ok") return loaded.state === "absent" ? { state: "absent" } : { state: "failed" };
     const body = loaded.body;
     if (typeof body.version !== "number") return { state: "failed" };
     const draft = (body.draft ?? null) as T | null;
     if (body.free === true) {
-      const claimed = await claimServiceDraft<T>(false);
-      if (claimed.state === "loaded") return claimed;
+      const claimed = await claimWithStatus<T>(false);
+      if (claimed.state === "loaded") return { state: "loaded", stored: claimed.stored };
+      if (claimed.state === "failed") return { state: "failed" };
     }
     const wait = RELOAD_CLAIM_WAITS_MS[attempt];
     attempt += 1;
@@ -97,11 +111,46 @@ export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
 }
 
 /**
- * Takes the writing: an opening window only while no window writes, and
- * Edit here (`force`) always. Answers the draft as it is now.
+ * Non-mutating draft check for calm read-only recovery: returns 200 OK even
+ * while another window writes (so polling logs no 409 console errors).
+ */
+export async function probeServiceDraft<T>(): Promise<
+  | { readonly state: "ok"; readonly version: number; readonly draft: T | null; readonly free: boolean }
+  | { readonly state: "absent" | "failed" }
+> {
+  const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", { writer: PAGE_WRITER_ID });
+  if (loaded.state !== "ok") return loaded.state === "absent" ? { state: "absent" } : { state: "failed" };
+  const body = loaded.body;
+  if (typeof body.version !== "number") return { state: "failed" };
+  return { state: "ok", version: body.version, draft: (body.draft ?? null) as T | null, free: body.free === true };
+}
+
+/**
+ * Takes the writing: an opening window only while no window writes (or it
+ * already holds this page's writer id), and Edit here (`force`) always.
+ * Answers the draft as it is now.
  */
 export async function claimServiceDraft<T>(force: boolean): Promise<DraftLoad<T>> {
-  const claimed = await timed<{ version?: unknown; draft?: unknown; writer?: unknown }>("/app/api/draft/claim", { force });
+  const claimed = await claimWithStatus<T>(force);
+  return claimed.state === "loaded" ? { state: "loaded", stored: claimed.stored } : { state: "failed" };
+}
+
+/** Releases a claimed writer id if a background recovery steps back. */
+export async function releaseServiceDraft(writer: string): Promise<void> {
+  if (activeWriter === writer) activeWriter = null;
+  try {
+    await fetch("/app/api/draft/release", request({ writer }));
+  } catch {
+    // Best-effort release; the lease still expires on its own.
+  }
+}
+
+async function claimWithStatus<T>(force: boolean): Promise<
+  | { readonly state: "loaded"; readonly stored: StoredDraft<T> }
+  | { readonly state: "conflict" | "failed" }
+> {
+  const claimed = await timed<{ version?: unknown; draft?: unknown; writer?: unknown }>("/app/api/draft/claim", { force, writer: PAGE_WRITER_ID });
+  if (claimed.state === "conflict") return { state: "conflict" };
   if (claimed.state !== "ok") return { state: "failed" };
   const body = claimed.body;
   if (typeof body.version !== "number" || typeof body.writer !== "string") return { state: "failed" };
@@ -109,12 +158,13 @@ export async function claimServiceDraft<T>(force: boolean): Promise<DraftLoad<T>
   return { state: "loaded", stored: { version: body.version, draft: (body.draft ?? null) as T | null, writer: body.writer } };
 }
 
-async function timed<B>(path: string, payload: unknown): Promise<{ readonly state: "ok"; readonly body: B } | { readonly state: "absent" | "failed" }> {
+async function timed<B>(path: string, payload: unknown): Promise<{ readonly state: "ok"; readonly body: B } | { readonly state: "absent" | "conflict" | "failed" }> {
   const abort = new AbortController();
   const timer = window.setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
   try {
     const response = await fetch(path, { ...request(payload), signal: abort.signal });
     if (response.status === 404) return { state: "absent" };
+    if (response.status === 409) return { state: "conflict" };
     if (!response.ok) return { state: "failed" };
     return { state: "ok", body: await response.json() as B };
   } catch {
@@ -140,6 +190,7 @@ export class DraftSync<T> {
   private savedVersion: number;
   private writer: string | null;
   private wanted: T | null | undefined;
+  private inFlightDraft: T | null | undefined;
   private timer = 0;
   private inFlight: Promise<void> | null = null;
   private current: DraftSaveState = "saved";
@@ -170,6 +221,7 @@ export class DraftSync<T> {
     this.savedVersion = stored.version;
     this.writer = stored.writer;
     this.wanted = undefined;
+    this.inFlightDraft = undefined;
     this.others = stored.writer === null;
     this.setState("saved");
   }
@@ -236,6 +288,7 @@ export class DraftSync<T> {
     if (this.wanted === undefined || this.others || this.writer === null) return;
     const draft = this.wanted;
     this.wanted = undefined;
+    this.inFlightDraft = draft;
     const outcome: { result: SaveResult } = { result: "stopped" };
     this.inFlight = (async () => {
       for (let tries = 0; tries <= STALE_RETRIES; tries += 1) {
@@ -244,22 +297,37 @@ export class DraftSync<T> {
       }
       this.wanted ??= draft;
       this.setState("failed");
-    })().finally(() => { this.inFlight = null; });
+    })().finally(() => {
+      this.inFlight = null;
+      this.inFlightDraft = undefined;
+    });
     await this.inFlight;
     // A change made while this save ran goes next; a failed save waits for its retry.
     if (outcome.result === "saved" && this.wanted !== undefined) await this.flush();
   }
 
-  /** The window is going: send what is left in one request the browser keeps, or give the writing up. */
+  /**
+   * The window is hiding or closing: send one goodbye carrying the newest
+   * full draft state and release in a single atomic service step, including
+   * while an earlier save is still in flight.
+   *
+   * Limits that cannot be overcome in the browser: a goodbye payload above
+   * the browser's 64 KiB keepalive cap (drafts with large pictures) cannot be
+   * guaranteed across page close, and a disk refusing the write at close
+   * cannot be recovered once the tab is gone.
+   */
   public flushOnHide(): void {
     if (this.others || this.writer === null) return;
-    if (this.wanted === undefined) {
-      // Nothing is left to save: the next window to open writes at once.
-      if (this.inFlight === null) keepalive("/app/api/draft/release", JSON.stringify({ writer: this.writer }));
+    const pending = this.wanted !== undefined ? this.wanted : this.inFlightDraft;
+    if (pending === undefined) {
+      // Nothing is unsaved or in flight: release with a tiny keepalive so a
+      // reload or next window writes at once even when the saved draft holds pictures.
+      keepalive("/app/api/draft/release", JSON.stringify({ writer: this.writer }));
       return;
     }
-    // The last save says goodbye: once it is in, the writing is free.
-    const body = this.body(this.wanted, true);
+    // One atomic goodbye saves the newest full state and releases the writer,
+    // even if an earlier in-flight save of this writer lands first.
+    const body = this.body(pending, true);
     if (new TextEncoder().encode(body).byteLength > KEEPALIVE_BYTES) {
       void this.flush();
       return;
