@@ -1562,6 +1562,86 @@ fn a_target_record_that_leaves_after_the_review_is_a_change() {
     assert!(!passed.contains("review the result again"), "{passed}");
 }
 
+/// The line that carries a completion holds its reviewed commit, so the
+/// line's head says nothing about what the line held before the work: the
+/// line as it stood before the landing does. A follow-up record the branch
+/// filed before the review and removed before completing still leaves
+/// once the line carries the completion, and the line's pull request into
+/// `main` accepts it. A record the line held before, removed the same way,
+/// still refuses there.
+#[test]
+fn a_follow_up_removed_before_the_completion_still_leaves_once_the_line_carries_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    let main = planned_project(&root, true);
+    let own = "task/TSK-001-first";
+    git(&root, &["switch", "-q", "-c", own, LINE]);
+    ok(
+        &codeflow(&root, &["work", "start", "TSK-001"]),
+        "work start",
+    );
+    let before_follow_up = git(&root, &["rev-parse", "HEAD"]);
+    ok(
+        &codeflow(
+            &root,
+            &["task", "new", "--epic", "EPC-001", "--into", LINE, "later"],
+        ),
+        "task new for the follow-up",
+    );
+    let filed = commit(&root, "docs(records): file the TSK-001 follow-up");
+    let follow_up = added_task(&root, &before_follow_up, &filed);
+    write(&root, "src/first.rs", "pub fn first() {}\n");
+    let reviewed = commit(&root, "feat: add the first function");
+    let line_before = git(&root, &["rev-parse", LINE]);
+
+    for (case, leaves, lands) in [
+        (
+            "the branch's own follow-up record",
+            follow_up.as_str(),
+            true,
+        ),
+        ("a record the line held before", SECOND, false),
+    ] {
+        git(&root, &["switch", "-q", own]);
+        git(&root, &["reset", "-q", "--hard", &reviewed]);
+        git(&root, &["rm", "-q", leaves]);
+        git(&root, &["checkout", &before_follow_up, "--", EPIC]);
+        commit(&root, &format!("docs(records): remove {case}"));
+        let block = task_block(dir.path(), "first", &reviewed, "verified | ran");
+        let record = std::fs::read_to_string(root.join(TASK)).unwrap();
+        let inner = std::fs::read_to_string(&block).unwrap();
+        std::fs::write(
+            root.join(TASK),
+            format!(
+                "{}\n```yaml\n{inner}```\n",
+                record
+                    .replacen("status: todo", "status: complete", 1)
+                    .replacen("status: in_progress", "status: complete", 1)
+                    .trim_end_matches('\n')
+            ),
+        )
+        .unwrap();
+        commit(&root, "chore: complete TSK-001");
+        git(&root, &["switch", "-q", LINE]);
+        git(&root, &["reset", "-q", "--hard", &line_before]);
+        merge(&root, LINE, own, "chore: land TSK-001");
+        let line = line_ci(&root, &main);
+        if lands {
+            let passed = ok(&line, case);
+            assert!(!passed.contains("review the result again"), "{passed}");
+        } else {
+            for reason in [
+                format!("changed between the reviewed commit {reviewed}"),
+                format!("first: {leaves}"),
+                "review the result again".to_string(),
+            ] {
+                fails(&line, case, &reason);
+            }
+        }
+    }
+}
+
 /// The one task record a commit range adds.
 fn added_task(root: &Path, from: &str, to: &str) -> String {
     git(root, &["diff", "--name-only", "--diff-filter=A", from, to])

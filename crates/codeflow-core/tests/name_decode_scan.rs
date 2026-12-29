@@ -5266,6 +5266,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // A commit that cannot be read gives None, the line before the landing cannot be found, and the removal counts as a change.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance.rs",
+        "line_before_landing",
+        "obtain-absent:find_commit",
+        1,
+        "unproven",
+    ),
     // A tree without project-management holds no record to match; any other read error counts the removal as a change.
     (
         "crates/codeflow-core/src/workgraph/acceptance.rs",

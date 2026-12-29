@@ -2575,7 +2575,10 @@ fn other_record_keeps_criteria(
 /// Whether the record at `path`, which read `removed` before it left, is one
 /// this branch added itself after its base with the target: neither its
 /// path nor the record stands on a tip in `targets` or on a common base of
-/// `reviewed` with one. The record is known by its file name, its `id` and
+/// `reviewed` with one. A tip that already holds `reviewed` is read as the
+/// line stood before the work landed on it ([`line_before_landing`]); where
+/// that cannot be found, the removal counts as a change. The record is
+/// known by its file name, its `id` and
 /// its `uid` ([`RecordIdentity`]), so a record of the target the branch
 /// moved or renamed before the review is still the target's. Without a
 /// target tip, where the history or a tree cannot be read, or where the
@@ -2605,15 +2608,48 @@ fn added_by_branch(
     };
     !targets.is_empty()
         && targets.iter().all(|tip| {
-            let bases = match history::merge_bases(repo, reviewed, *tip) {
+            // A tip that already holds the reviewed commit says nothing about
+            // what the target held before this work: the line as it stood
+            // before the work landed on it does.
+            let Some(tip) = line_before_landing(repo, reviewed, *tip) else {
+                return false;
+            };
+            let bases = match history::merge_bases(repo, reviewed, tip) {
                 Ok(bases) => bases,
                 Err(error) if error.code() == git2::ErrorCode::NotFound => Vec::new(),
                 Err(_) => return false,
             };
-            std::iter::once(*tip)
+            std::iter::once(tip)
                 .chain(bases)
                 .all(|at| stands(at) == Ok(false))
         })
+}
+
+/// The most first-parent commits [`line_before_landing`] walks back.
+const LANDING_WALK_LIMIT: usize = 50_000;
+
+/// The target line `tip` as it stood before the work holding `reviewed`
+/// landed on it: `tip` itself when it does not hold `reviewed`, and
+/// otherwise the first parent of the two-parent merge on its first-parent
+/// chain that brought `reviewed` in. `None` where that merge cannot be
+/// found: the reviewed commit sits on the chain itself (a fast-forward), the
+/// commit that brought it is no two-parent merge, the walk is longer than
+/// [`LANDING_WALK_LIMIT`], or the history cannot be read.
+fn line_before_landing(repo: &Repository, reviewed: Oid, tip: Oid) -> Option<Oid> {
+    if !is_ancestor_or_same(repo, reviewed, tip).ok()? {
+        return Some(tip);
+    }
+    let mut at = tip;
+    for _ in 0..LANDING_WALK_LIMIT {
+        let commit = repo.find_commit(at).ok()?;
+        let parents = history::parents(repo, &commit).ok()?;
+        let first = *parents.first()?;
+        if !is_ancestor_or_same(repo, reviewed, first).ok()? {
+            return (parents.len() == 2).then_some(first);
+        }
+        at = first;
+    }
+    None
 }
 
 /// What a task or epic record is known by: its file name and, from its
