@@ -144,6 +144,12 @@ impl<'r> Landings<'r> {
     /// [`Self::prepare`] could make them.
     pub(super) fn landed(&mut self, tip: Oid, target: Oid) -> bool {
         self.shared_verdict(tip, target).unwrap_or_else(|| {
+            // The reads as they were checked each tip alone, without the
+            // shared digest, which the session-start count compares against.
+            #[cfg(test)]
+            if one_by_one() {
+                return readiness::landed(self.repo, self.repo_root, tip, target);
+            }
             let reachable = self.fallback.entry(target).or_default();
             readiness::landed_within(self.repo, self.repo_root, tip, target, Some(reachable))
         })
