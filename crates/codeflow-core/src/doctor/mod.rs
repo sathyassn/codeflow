@@ -6477,6 +6477,27 @@ mod tests {
         );
     }
 
+    fn assert_hook_probe_sequence(text: &str, label: &str) {
+        let pre = "git commit -m \"chore: check the hooks\"";
+        let reset = "git reset HEAD -- <file>";
+        let msg = "git commit --allow-empty -m \"unknown: check the hooks\"";
+        let pre_pos = text.find(pre).unwrap_or_else(|| panic!("{label}: {text}"));
+        let reset_pos = text
+            .find(reset)
+            .unwrap_or_else(|| panic!("{label}: {text}"));
+        let msg_pos = text.find(msg).unwrap_or_else(|| panic!("{label}: {text}"));
+        assert!(
+            pre_pos < reset_pos && reset_pos < msg_pos,
+            "{label}: cleanup must come between pre-commit and commit-msg probes: {text}"
+        );
+        assert!(
+            text[pre_pos..msg_pos].contains("unstage and delete"),
+            "{label}: {text}"
+        );
+        assert!(text.contains("git.conflict_markers"), "{label}: {text}");
+        assert!(text.contains("git.commit_format"), "{label}: {text}");
+    }
+
     #[test]
     fn test_check_hooks_recorded_unwired_warns_with_manager_remedy() {
         // Another hook manager owned the hooks at init (recorded, deliberate:
@@ -6515,17 +6536,7 @@ mod tests {
             "must not tell the user to clobber their manager: {}",
             r.message
         );
-        let text = warn_remedy(&r);
-        assert!(
-            text.contains("git commit -m \"chore: check the hooks\""),
-            "{text}"
-        );
-        assert!(text.contains("git.conflict_markers"), "{text}");
-        assert!(
-            text.contains("git commit --allow-empty -m \"unknown: check the hooks\""),
-            "{text}"
-        );
-        assert!(text.contains("git.commit_format"), "{text}");
+        assert_hook_probe_sequence(warn_remedy(&r), "DOCTOR_HOOK_MANAGER");
     }
 
     /// A repo whose hooks another manager owns in `.husky`, each hook
@@ -6628,17 +6639,7 @@ mod tests {
                 r.message
             );
             assert!(r.message.contains(".husky"), "{label}: {}", r.message);
-            let text = remedy.to_string();
-            assert!(
-                text.contains("git commit -m \"chore: check the hooks\""),
-                "{label}: {text}"
-            );
-            assert!(text.contains("git.conflict_markers"), "{label}: {text}");
-            assert!(
-                text.contains("git commit --allow-empty -m \"unknown: check the hooks\""),
-                "{label}: {text}"
-            );
-            assert!(text.contains("git.commit_format"), "{label}: {text}");
+            assert_hook_probe_sequence(&remedy.to_string(), label);
         }
     }
 
