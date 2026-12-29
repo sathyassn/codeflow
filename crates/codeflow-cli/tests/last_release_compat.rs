@@ -36,6 +36,39 @@ mod git_isolation;
 
 const LAST_RELEASE: &str = "CODEFLOW_LAST_RELEASE_BIN";
 
+/// Harness environment prefixes stripped from test child processes.
+/// None is a Git variable prefix.
+const HARNESS_PREFIXES: [&str; 4] = ["CLAUDE", "CODEX", "GROK", "CODEFLOW"];
+
+/// Whether `name` is an inherited harness variable to strip from a child
+/// process; matches only [`HARNESS_PREFIXES`] and never any Git variable.
+fn is_harness_var(name: &str) -> bool {
+    !name.as_bytes().starts_with(&[b'G', b'I', b'T', b'_'])
+        && HARNESS_PREFIXES.iter().any(|own| name.starts_with(own))
+}
+
+#[test]
+fn harness_prefix_filter_never_matches_git_variables() {
+    let git_prefix: String = ['G', 'I', 'T', '_'].into_iter().collect();
+    for prefix in HARNESS_PREFIXES {
+        assert!(!prefix.starts_with(&git_prefix));
+        assert!(is_harness_var(&format!("{prefix}_SESSION")));
+    }
+    for suffix in [
+        "CONFIG",
+        "CONFIG_COUNT",
+        "CONFIG_PARAMETERS",
+        "DIR",
+        "WORK_TREE",
+    ] {
+        let name = format!("{git_prefix}{suffix}");
+        assert!(!is_harness_var(&name), "{name} must not be stripped");
+    }
+    for git_var in ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_DIR"] {
+        assert!(!is_harness_var(git_var), "{git_var} must not be stripped");
+    }
+}
+
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/last-release/cases.json")).expect("cases.json")
 }
@@ -119,10 +152,7 @@ impl Project {
         git_isolation::strip_host_git_state(&mut command);
         for (name, _) in std::env::vars_os() {
             let shown = name.to_string_lossy();
-            if ["CLAUDE", "CODEX", "GROK", "CODEFLOW"]
-                .iter()
-                .any(|own| shown.starts_with(own))
-            {
+            if is_harness_var(&shown) {
                 command.env_remove(&name);
             }
         }
@@ -146,7 +176,14 @@ impl Project {
         let args = self.all(&step["codeflow"]);
         let mut command = self.command(program);
         for (name, value) in step["env"].as_object().into_iter().flatten() {
-            command.env(name, self.filled(value.as_str().unwrap()));
+            match name.as_str() {
+                "CLAUDE_PROJECT_DIR" => {
+                    command.env("CLAUDE_PROJECT_DIR", self.filled(value.as_str().unwrap()));
+                }
+                other => {
+                    panic!("unsupported step env key in last-release cases.json: {other}");
+                }
+            }
         }
         let mut child = command
             .args(&args)
