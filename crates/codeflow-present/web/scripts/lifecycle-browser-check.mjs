@@ -144,7 +144,9 @@ try {
   // A narrow window shows the notes as a collapsed sheet; open it first.
   const dock = page.getByTestId("notes-dock");
   if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") await page.getByTestId("notes-expand").click();
-  await page.getByRole("button", { name: "Whole document" }).click();
+  // A kept whole-document note marker rightly includes "Whole document" in its
+  // accessible name for screen-reader users, so the tool is selected by test id.
+  await page.getByTestId("tool-whole-doc").click();
   await page.getByTestId("composer-text").fill("Queued before End review.");
   await page.getByTestId("composer-save").click();
   await page.getByTestId("composer").waitFor({ state: "detached" });

@@ -263,7 +263,9 @@ try {
   await page.mouse.up();
   await saveComposerNote("Preserve this visual relationship in the next revision.");
 
-  await page.getByRole("button", { name: "Whole document" }).click();
+  // A kept whole-document note marker rightly includes "Whole document" in its
+  // accessible name for screen-reader users, so the tool is selected by test id.
+  await page.getByTestId("tool-whole-doc").click();
   await saveComposerNote("Review the complete document hierarchy before approval.");
 
   await dock.locator(".cf-note-row .a").getByText("Whole document", { exact: true }).waitFor();

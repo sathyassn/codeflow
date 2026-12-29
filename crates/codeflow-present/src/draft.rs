@@ -849,4 +849,127 @@ mod tests {
             Err(PresentError::InvalidRequest(_))
         ));
     }
+
+    #[test]
+    fn draft_mutations_hold_the_project_mutation_lock() {
+        use fs2::FileExt as _;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        // Each mutator writes `.draft.json.<uuid>.tmp` inside `sessions/<id>/`.
+        // Holding `.create.lock` as `create()` does must block every one of
+        // them so project-wide temp cleanup and size scans cannot race with an
+        // in-flight atomic write.
+        fn assert_blocked_until_released(
+            lock_path: &std::path::Path,
+            op: impl FnOnce() + Send + 'static,
+        ) {
+            let lease = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(lock_path)
+                .unwrap();
+            lease.lock_exclusive().unwrap();
+            let (tx, rx) = mpsc::channel();
+            let handle = std::thread::spawn(move || {
+                op();
+                tx.send(()).unwrap();
+            });
+            assert!(
+                rx.recv_timeout(Duration::from_millis(80)).is_err(),
+                "draft mutation proceeded while the project mutation lock was held"
+            );
+            drop(lease);
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("draft mutation did not complete after the project lock was released");
+            handle.join().unwrap();
+        }
+
+        let (_root, store, id) = store_with_session();
+        let lock_path = store.root().join("sessions").join(".create.lock");
+
+        let store_claim = store.clone();
+        assert_blocked_until_released(&lock_path, move || {
+            store_claim.claim_draft(id, true).unwrap().unwrap();
+        });
+        let writer = store.load_draft(id).unwrap().writer.unwrap();
+
+        let store_save = store.clone();
+        assert_blocked_until_released(&lock_path, move || {
+            assert_eq!(
+                store_save
+                    .save_draft(
+                        id,
+                        writer,
+                        0,
+                        Some(serde_json::json!({"instruction": "Locked."})),
+                        None,
+                    )
+                    .unwrap(),
+                DraftSave::Saved { version: 1 }
+            );
+        });
+
+        let store_touch = store.clone();
+        assert_blocked_until_released(&lock_path, move || {
+            assert!(store_touch.touch_draft_writer(id, writer).unwrap());
+        });
+
+        let store_release = store.clone();
+        assert_blocked_until_released(&lock_path, move || {
+            store_release.release_draft_writer(id, writer).unwrap();
+        });
+    }
+
+    #[test]
+    fn concurrent_draft_saves_and_session_creates_do_not_race_on_temp_files() {
+        use std::sync::{Arc, Barrier};
+
+        let (_root, store, id) = store_with_session();
+        let (_, writer) = store.claim_draft(id, true).unwrap().unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+
+        let save_store = store.clone();
+        let save_barrier = Arc::clone(&barrier);
+        let saver = std::thread::spawn(move || {
+            save_barrier.wait();
+            for version in 0_u64..40 {
+                let saved = save_store
+                    .save_draft(
+                        id,
+                        writer,
+                        version,
+                        Some(serde_json::json!({"instruction": format!("Draft {version}")})),
+                        None,
+                    )
+                    .unwrap();
+                assert_eq!(saved, DraftSave::Saved { version: version + 1 });
+            }
+        });
+
+        let create_store = store.clone();
+        let create_barrier = Arc::clone(&barrier);
+        let creator = std::thread::spawn(move || {
+            create_barrier.wait();
+            for index in 0..10 {
+                create_store
+                    .create(ParsedDocument::Supported(PresentationDocument {
+                        summary: None,
+                        schema_version: 1,
+                        title: format!("Concurrent {index}"),
+                        language: None,
+                        provenance: Provenance::default(),
+                        blocks: vec![Block::Narrative {
+                            id: "intro".to_string(),
+                            markdown: "Hello".to_string(),
+                        }],
+                    }))
+                    .unwrap();
+            }
+        });
+
+        saver.join().unwrap();
+        creator.join().unwrap();
+        assert_eq!(store.load_draft(id).unwrap().version, 40);
+    }
 }

@@ -2492,6 +2492,97 @@ mod tests {
         assert!(pending[0].notes.is_empty());
     }
 
+    /// Storing a review takes the saved draft that named its event id and
+    /// advances the draft version on disk. Returning that new `draft_version`
+    /// lets the page's immediate post-submit save start from it instead of
+    /// hitting a 409 Conflict (`stale`).
+    #[tokio::test]
+    async fn a_stored_review_reports_its_taken_draft_version_for_the_next_save() {
+        async fn json_body(response: Response<Body>) -> serde_json::Value {
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        let (_temp, state) = app_state();
+        let headers = application_headers(&state, true);
+        let revision = state.store.load(state.session_id).unwrap().current_revision;
+
+        let claimed = claim_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        assert_eq!(claimed.status(), StatusCode::OK);
+        let writer = Uuid::parse_str(json_body(claimed).await["writer"].as_str().unwrap()).unwrap();
+
+        let event_id = Uuid::new_v4();
+        let saved = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Ready to send."})),
+                send_id: Some(event_id),
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(json_body(saved).await["version"], 1);
+
+        let request: ReviewRequest = serde_json::from_value(serde_json::json!({
+            "writer": writer.to_string(),
+            "event_id": event_id.to_string(),
+            "session_id": state.session_id.to_string(),
+            "revision": revision,
+            "verdict": "approve",
+            "notes": [],
+        }))
+        .unwrap();
+        let review_response =
+            submit_review(State(state.clone()), headers.clone(), Json(request)).await;
+        assert_eq!(review_response.status(), StatusCode::CREATED);
+        let review_body = json_body(review_response).await;
+        assert_eq!(review_body["state"], "received");
+        assert_eq!(review_body["draft_version"], 2);
+
+        let after_submit = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: review_body["draft_version"].as_u64().unwrap(),
+                draft: None,
+                send_id: None,
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(after_submit.status(), StatusCode::OK);
+        let after_body = json_body(after_submit).await;
+        assert_eq!(after_body["state"], "saved");
+        assert_eq!(after_body["version"], 2);
+
+        // When no draft matched the submitted review, `draft_version` is omitted.
+        let second_id = Uuid::new_v4();
+        let second_request: ReviewRequest = serde_json::from_value(serde_json::json!({
+            "writer": writer.to_string(),
+            "event_id": second_id.to_string(),
+            "session_id": state.session_id.to_string(),
+            "revision": revision,
+            "verdict": "approve",
+            "notes": [],
+        }))
+        .unwrap();
+        let second_response = submit_review(State(state), headers, Json(second_request)).await;
+        assert_eq!(second_response.status(), StatusCode::CREATED);
+        assert!(json_body(second_response).await.get("draft_version").is_none());
+    }
+
     /// AC-2, AC-3, AC-4 at the route: a stored answer gets a receipt, the
     /// same request replays it after a lost response, and each refusal has
     /// its I3 status and code and leaves the ledger unchanged.

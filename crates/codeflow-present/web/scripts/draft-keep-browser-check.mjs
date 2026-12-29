@@ -51,21 +51,26 @@ const project = join(runRoot, "project");
 const home = join(runRoot, "home");
 const taskTemp = join(runRoot, "tmp");
 await Promise.all([mkdir(project), mkdir(home), mkdir(taskTemp)]);
-const debuggingPort = await freePort();
+let debuggingPort = await freePort();
 const baseEnv = {
   PATH: process.env.PATH ?? "",
   LANG: process.env.LANG ?? "en_US.UTF-8",
   HOME: home,
   TMPDIR: taskTemp,
-  CF_PRESENT_TEST_DEBUGGING_PORT: String(debuggingPort),
 };
 let owner = process.pid;
-const env = () => ({ ...baseEnv, CF_PRESENT_OWNER_PID: String(owner) });
+const env = () => ({ ...baseEnv, CF_PRESENT_TEST_DEBUGGING_PORT: String(debuggingPort), CF_PRESENT_OWNER_PID: String(owner) });
 
 const failures = [];
 const sessions = [];
+let caseSessions = [];
 let browser;
+// Each case gets its own debugging port and closes the sessions it opened:
+// `browser.close()` over CDP only disconnects Playwright, leaving an earlier
+// case's browser listening on the port and poisoning every later case.
 const runCase = async (name, work) => {
+  caseSessions = [];
+  debuggingPort = await freePort();
   try {
     await work();
     console.log(`PASS draft kept: ${name}`);
@@ -73,8 +78,12 @@ const runCase = async (name, work) => {
     failures.push(name);
     console.log(`FAIL draft kept: ${name}: ${error.message}`);
   } finally {
+    owner = process.pid;
     await browser?.close().catch(() => {});
     browser = undefined;
+    for (const id of caseSessions) {
+      try { run(codeflow, ["present", "close", id]); } catch { /* already closed */ }
+    }
   }
 };
 
@@ -118,17 +127,22 @@ try {
 
   await runCase("the owning process ends", async () => {
     const child = spawn("sleep", ["600"], { stdio: "ignore" });
-    owner = child.pid;
-    const id = open(document);
-    const page = await reviewPage();
-    await writeReview(page);
-    child.kill("SIGKILL");
-    owner = process.pid;
-    await until(() => session(id).status === "closed", 30_000, "the service to close the session");
-    await browser.close().catch(() => {});
-    run(codeflow, ["present", "show", id]);
-    browser = await connect();
-    await expectReview(await reviewPage());
+    try {
+      owner = child.pid;
+      const id = open(document);
+      const page = await reviewPage();
+      await writeReview(page);
+      child.kill("SIGKILL");
+      owner = process.pid;
+      await until(() => session(id).status === "closed", 30_000, "the service to close the session");
+      await browser.close().catch(() => {});
+      run(codeflow, ["present", "show", id]);
+      browser = await connect();
+      await expectReview(await reviewPage());
+    } finally {
+      try { child.kill("SIGKILL"); } catch { /* already gone */ }
+      owner = process.pid;
+    }
   });
 
   // One window writes. Before the repairs, a second window opened only to
@@ -280,7 +294,8 @@ try {
     await page.evaluate(async () => {
       const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
       const { version, writer } = await (await call("/app/api/draft/claim", { force: true })).json();
-      await call("/app/api/draft/save", { writer, base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", notSaved: "Note: Kept aside." } });
+      const saved = await call("/app/api/draft/save", { writer, base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", notSaved: "Note: Kept aside." } });
+      if (!saved.ok) throw new Error(`the planted draft was not saved: ${saved.status}`);
       await call("/app/api/draft/release", { writer });
     });
     await page.reload();
@@ -553,12 +568,16 @@ try {
   await runCase("End review names an answer to a question that changed", async () => {
     open(await formsDocument());
     const page = await reviewPage();
+    // One writer: `/app/api/draft/save` rightly requires a claimed writer id,
+    // and releasing it lets the reloaded page write at once.
     await page.evaluate(async () => {
       const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
-      const { version } = await (await call("/app/api/draft/load", {})).json();
-      await call("/app/api/draft/save", { base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", forms: {
+      const { version, writer } = await (await call("/app/api/draft/claim", { force: true })).json();
+      const saved = await call("/app/api/draft/save", { writer, base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", forms: {
         "store-choice:an-older-question": { values: { "keep-days": 7 }, rationales: {}, reason: "", declining: false, label: "An older question", lines: ["Days to keep: 7"] },
       } } });
+      if (!saved.ok) throw new Error(`the planted draft was not saved: ${saved.status}`);
+      await call("/app/api/draft/release", { writer });
     });
     await page.reload();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
@@ -696,6 +715,7 @@ function open(document) {
   const id = opened.match(/opened ([0-9a-f-]{36})/u)?.[1];
   if (!id) throw new Error(`present open did not launch: ${opened}`);
   sessions.push(id);
+  caseSessions.push(id);
   return id;
 }
 
@@ -725,7 +745,9 @@ async function openNotes(page) {
 
 async function saveNote(page, body) {
   await openNotes(page);
-  await page.getByRole("button", { name: "Whole document" }).click();
+  // A kept whole-document note marker rightly includes "Whole document" in its
+  // accessible name for screen-reader users, so the tool is selected by test id.
+  await page.getByTestId("tool-whole-doc").click();
   await page.getByTestId("composer-text").fill(body);
   await page.getByTestId("composer-save").click();
   await page.getByTestId("composer").waitFor({ state: "detached" });
