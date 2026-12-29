@@ -626,20 +626,11 @@ fn planning_amendment_range(root: &Path, range: &Range<'_>) -> Result<bool, Stri
 
 /// A criterion `found` names (`<task> <criterion>`) that a task removes
 /// from its own record (TSK-451): the pull request body gives the reason on
-/// a visible line naming the criterion and its removal. Without one the run
-/// warns, and refuses where the target marks the criterion `(must)`
-/// (`found.note` is false), as 4.3.1 refused every such removal. Any other
+/// a visible line naming the criterion and its removal, or the removal is
+/// refused, so weakening a criterion stays visible to the review. Any other
 /// text is a finished sentence and only warns. A push has no body yet and is
 /// judged on its pull request.
 fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation> {
-    let warned = |message: String| {
-        Violation::new(
-            REMOVAL_RULE,
-            PolicyLevel::Warn,
-            message,
-            codeflow_core::remedy::CRITERIA_DELTA.remedy(),
-        )
-    };
     let tag = |violation| {
         Some(super::TaggedViolation {
             sha: None,
@@ -649,7 +640,12 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
     let (task, criterion) = found.message.split_once(' ')?;
     if criterion.contains(' ') {
         // A finished sentence: a mark taken off, or the whole record.
-        return tag(warned(found.message.clone()));
+        return tag(Violation::new(
+            REMOVAL_RULE,
+            PolicyLevel::Warn,
+            found.message.clone(),
+            codeflow_core::remedy::CRITERIA_DELTA.remedy(),
+        ));
     }
     let Some(body) = body else {
         let note = codeflow_core::remedy::Finding::new(
@@ -663,17 +659,11 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
         println!("codeflow ci: {task} removes {criterion}, with the reason in the PR body");
         return None;
     }
-    tag(if found.note {
-        warned(format!(
-            "{task} removes its criterion {criterion}, and the PR body gives no reason for it"
-        ))
-    } else {
-        Violation::always_blocking(
-            REMOVAL_RULE,
-            format!("{task} removes its criterion {criterion}, which the target marks `(must)`, and the PR body gives no reason for it"),
-            "give the reason in the PR body on a line naming the criterion, for example `- AC-2 removed: <why the remaining criteria suffice>`, or keep the criterion",
-        )
-    })
+    tag(Violation::always_blocking(
+        REMOVAL_RULE,
+        format!("{task} removes its criterion {criterion}, and the PR body gives no reason for it"),
+        "give the reason in the PR body on a line naming the criterion, for example `- AC-2 removed: <why the remaining criteria suffice>`, or keep the criterion",
+    ))
 }
 
 /// Criteria frozen and a planning amendment's epic scope always block

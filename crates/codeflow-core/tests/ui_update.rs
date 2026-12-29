@@ -566,55 +566,88 @@ fn parts_empty_writes_no_ui_parts() {
 
 // --- 2. Unknown part refused, nothing written -------------------------------
 
+/// 4.3.1 knew no `[ui]`, so a project may use that name for something else.
+/// Such a section stays as it is, nothing of cf-ui is installed, and both
+/// `update` and `update --plan` go on and say so.
 #[test]
-fn unknown_ui_part_is_refused_with_allowed_names_and_writes_nothing() {
+fn a_ui_section_in_another_form_warns_and_the_update_goes_on() {
+    let tree = FixtureTree::new(&real_font_bytes());
+    for ui in [
+        "[ui]\nparts = [\"skill\", \"desktop\"]\n",
+        "[ui]\nparts = \"header\"\n",
+        "[ui]\nparts = [1]\n",
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        seed_project(project.path(), "4.3.0", Some(ui));
+
+        let planned = plan::plan(&tree.source(), project.path(), "4.4.0").expect("plan goes on");
+        let lines = planned.lines();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("warning: ") && line.contains("skill, terminal, web")),
+            "{lines:?}"
+        );
+        assert!(planned.json().contains("\"warnings\":["), "{ui}");
+
+        let report = update(&tree.source(), project.path(), &to_440()).expect("update goes on");
+        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+        let warning = &report.warnings[0];
+        assert!(warning.contains("skill, terminal, web"), "{warning}");
+        assert!(
+            !warning.contains("desktop") && !warning.contains("header"),
+            "display boundary must not echo project value: {warning}"
+        );
+        assert!(project.path().join(FIXTURE_PLAIN_DEST).exists());
+        assert!(!project.path().join(".codeflow/ui").exists());
+        let toml: toml::Table =
+            toml::from_str(&std::fs::read_to_string(ProjectState::path(project.path())).unwrap())
+                .unwrap();
+        let asked: toml::Table = toml::from_str(ui).unwrap();
+        assert_eq!(toml.get("ui"), asked.get("ui"), "the section stays");
+    }
+}
+
+/// Once parts are installed, a part name the binary does not know is a
+/// mistake: read as "no part" it would delete them. Both commands refuse,
+/// name the allowed parts and write nothing.
+#[test]
+fn unknown_ui_part_is_refused_where_parts_are_installed() {
     let tree = FixtureTree::new(&real_font_bytes());
     let project = tempfile::tempdir().unwrap();
-    seed_project(
+    seed_project(project.path(), "4.3.0", Some("[ui]\nparts = [\"skill\"]\n"));
+    update(&tree.source(), project.path(), &to_440()).expect("the part installs");
+    set_ui_toml(
         project.path(),
-        "4.3.0",
         Some("[ui]\nparts = [\"skill\", \"desktop\"]\n"),
     );
-    let before_toml = std::fs::read(ProjectState::path(project.path())).unwrap();
+    let kept = [
+        ProjectState::path(project.path()),
+        InstalledManifest::path(project.path()),
+        project.path().join(FIXTURE_SKILL_DEST),
+    ];
+    let read = || kept.each_ref().map(|path| std::fs::read(path).unwrap());
+    let before = read();
 
-    let err = update(
-        &tree.source(),
-        project.path(),
-        &UpdateOptions {
-            force: false,
-            binary_version: "4.4.0".to_string(),
-            diff_out: None,
-        },
-    )
-    .expect_err("unknown part must refuse");
-    let msg = err.to_string();
-    assert!(
-        msg.contains("skill") && msg.contains("terminal") && msg.contains("web"),
-        "error must name allowed parts: {msg}"
-    );
-    assert!(
-        !msg.contains("desktop"),
-        "display boundary must not echo project value: {msg}"
-    );
+    let refused = update(&tree.source(), project.path(), &to_440())
+        .expect_err("unknown part must refuse")
+        .to_string();
+    let plan_refused = plan::plan(&tree.source(), project.path(), "4.4.0")
+        .expect_err("plan must refuse unknown part")
+        .to_string();
+    for message in [refused, plan_refused] {
+        assert!(message.contains("skill, terminal, web"), "{message}");
+        assert!(!message.contains("desktop"), "{message}");
+    }
+    assert_eq!(read(), before);
+}
 
-    // Nothing was written.
-    assert_eq!(
-        std::fs::read(ProjectState::path(project.path())).unwrap(),
-        before_toml
-    );
-    assert!(!project.path().join(FIXTURE_PLAIN_DEST).exists());
-    assert!(!project.path().join(FIXTURE_SKILL_DEST).exists());
-    assert!(!project.path().join(".codeflow/ui").exists());
-    assert!(!InstalledManifest::path(project.path()).exists());
-
-    // `update --plan` refuses with the same contract.
-    let plan_err = plan::plan(&tree.source(), project.path(), "4.4.0")
-        .expect_err("plan must refuse unknown part");
-    let plan_msg = plan_err.to_string();
-    assert!(
-        plan_msg.contains("skill") && plan_msg.contains("terminal") && plan_msg.contains("web"),
-        "{plan_msg}"
-    );
+fn to_440() -> UpdateOptions {
+    UpdateOptions {
+        force: false,
+        binary_version: "4.4.0".to_string(),
+        diff_out: None,
+    }
 }
 
 // --- 3. Part taken out & shared look lifecycle ------------------------------

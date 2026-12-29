@@ -52,9 +52,12 @@ records now warn instead of blocking; a review you have not sent is kept.
 <!-- codeflow:release-impact minor -->
 - **A repository can choose the shared cf-ui design.** Set
   `parts = [...]` under `[ui]` in `.codeflow/project.toml` to any of
-  `"skill"`, `"web"` and `"terminal"`; an unknown part name is refused, and
-  the error lists the allowed names. Without a `[ui]` section, or without
-  its `parts` key, nothing of cf-ui is installed. `codeflow init` and
+  `"skill"`, `"web"` and `"terminal"`. Any other value in that section gets a
+  warning that lists the allowed names, and nothing of cf-ui is installed; the
+  section stays as it is, so a project that used `[ui]` for something else goes
+  on. Once parts are installed, a wrong value stops `init` and `update` instead,
+  because taking it for "no part" would delete them. Without a `[ui]` section,
+  or without its `parts` key, nothing of cf-ui is installed. `codeflow init` and
   `codeflow update` install the chosen parts:
   - `"skill"` installs the `cf-ui` skill at `.claude/skills/cf-ui/SKILL.md`
     and `.agents/skills/cf-ui/SKILL.md`, and its references, page templates
@@ -180,7 +183,8 @@ records now warn instead of blocking; a review you have not sent is kept.
 <!-- codeflow:release-impact minor -->
 - **`codeflow work next` no longer stops at a record it cannot read.** It
   leaves the record out, names its file and why, lists the rest and exits 1
-  (`skipped` in `--json`). For a record in the working tree it says the list
+  (`skipped` in `--json`). A task record larger than 4 MiB counts as one it
+  cannot read. For a record in the working tree it says the list
   may be incomplete for a target only that record names; `codeflow status`
   and the session start count the records left out in one line. The
   exit is the one 4.3.1 gave, which printed no list, so a script that reads
@@ -309,14 +313,20 @@ records now warn instead of blocking; a review you have not sent is kept.
   in a body it can read only warns in the hosted check too, where a project
   has those levels at `"warn"`. A project that has set `git.pr_one_task` to
   `"block"` gets only a warning from 4.4.0 until 4.4.1; from 4.4.1 on its
-  setting blocks again. A pull request whose class cannot be worked out is
-  judged as code, the strictest class. Taking an acceptance
-  criterion out of a task without a reason in the pull request body only
-  warns, naming the criterion, and the reviewer decides on the scope. Where
-  the target's record marks the criterion `(must)`, the reason is still
-  required, as in 4.3.1. A task pull request that takes that mark off, or
-  removes its own task's record with such criteria, gets a warning, which
-  4.3.1 did not give.
+  setting blocks again. Taking an acceptance criterion out of a task still
+  needs a reason in the pull request body, as in 4.3.1. A task pull request
+  that takes a `(must)` mark off, or removes its own task's record with such
+  criteria, gets a warning, which 4.3.1 did not give.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow ci` warns about two things in a pull request that 4.3.1 always
+  refused.** With work tracking on, a pull request without a valid `Task:` line,
+  on a branch that carries no task, is judged as code, the strictest class. A
+  change to product paths is still refused without a task whose journey
+  criterion covers it; other changes pass with the warning. A pull request body
+  that cites a coordination ledger id (`FU-NNN`, `LN-NNN` or `WS-NNN`) passes
+  with a warning too. No setting brings these two refusals back; a reviewer
+  looks for the warnings `work.one_task` and `coord.ledger_citation`.
 
 ### Fixed
 
@@ -351,10 +361,13 @@ records now warn instead of blocking; a review you have not sent is kept.
   working content exactly. It stops, with the name of each file, when ignored
   content is where the reset writes, or when a file the reset rewrites or
   removes carries an extended attribute, which the bundle does not save. Copy
-  such a file out or commit the work, and run the command again. Before the
-  reset, release moves every file the reset would rewrite and every new file
-  it saved into a folder beside the recovery bundle. A file you saved again in
-  the meantime keeps its new content there and is named in the output.
+  such a file out or commit the work, and run the command again. Four marks the
+  system sets itself do not stop it, and the bundle does not save them either:
+  the quarantine, provenance and last-used marks on macOS and the SELinux label
+  on Linux. Before the reset, release moves every file the reset would rewrite
+  and every new file it saved into a folder beside the recovery bundle. A file
+  you saved again in the meantime keeps its new content there and is named in
+  the output.
   Anything else untracked, such as an empty folder, stays where it is and is
   named too.
 

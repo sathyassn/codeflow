@@ -4110,26 +4110,20 @@ fn removed_record_must(before: &RecordView) -> Option<Finding> {
     })
 }
 
-/// The [`REMOVAL_RULE`] findings for the criteria of `old`, the target's
+/// The [`REMOVAL_RULE`] notes for the criteria of `old`, the target's
 /// version of `record` (TSK-451). A criterion `record` no longer holds is
-/// `<task> <criterion>`, whose reason the pull request body gives: a note
-/// where a missing reason only warns, a finding (`note: false`) where `old`
-/// marks the criterion `(must)` ([`Criterion::is_marked_must`]), since 4.3.1
-/// refused that. A `(must)` mark taken off is a sentence of its own and a
-/// note: 4.3.1 let it pass.
+/// `<task> <criterion>`: `codeflow ci` refuses it unless the pull request
+/// body gives the reason. A `(must)` mark ([`Criterion::is_marked_must`])
+/// taken off is a sentence of its own, which only warns: 4.3.1 let it pass.
 fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
     old.iter()
         .filter_map(|item| {
             let next = record.criteria.items.iter().find(|next| next.id == item.id);
-            let must = item.is_marked_must();
-            let (message, note) = match next {
-                None => (format!("{} {}", record.id, item.id), !must),
-                Some(next) if must && !next.is_marked_must() => (
-                    format!(
-                        "{} takes the `(must)` mark off its criterion {} in {}",
-                        record.id, item.id, record.path
-                    ),
-                    true,
+            let message = match next {
+                None => format!("{} {}", record.id, item.id),
+                Some(next) if item.is_marked_must() && !next.is_marked_must() => format!(
+                    "{} takes the `(must)` mark off its criterion {} in {}",
+                    record.id, item.id, record.path
                 ),
                 Some(_) => return None,
             };
@@ -4137,7 +4131,7 @@ fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
                 epic_record: None,
                 rule: REMOVAL_RULE,
                 message,
-                note,
+                note: true,
             })
         })
         .collect()

@@ -90,7 +90,7 @@ fn init_writes(
     if let Some(state) = &previous {
         check_write_version(&state.scaffold_version, &opts.binary_version, "init")?;
     }
-    let ui = UiConfig::load(root)?;
+    let (ui, ui_warning) = UiConfig::for_sync(root)?;
 
     let first_setup = changelog::is_first_setup(root, previous.as_ref())?;
 
@@ -145,6 +145,7 @@ fn init_writes(
         "codeflow init ({} tier)",
         Shown::fixed(tier.as_str())
     ));
+    report.warnings.extend(ui_warning);
     if was_empty {
         report.notes.push(Shown::fixed(
             "empty directory: bootstrapped a fresh repository",

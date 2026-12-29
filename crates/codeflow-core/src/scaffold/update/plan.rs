@@ -95,6 +95,8 @@ pub struct Plan {
     /// Files the update skips by the project's choice (`[scaffold] ignore`)
     /// or because the project has its own.
     pub ignored: usize,
+    /// What the update would warn about before it writes.
+    pub warnings: Vec<Shown>,
 }
 
 impl Plan {
@@ -126,6 +128,11 @@ impl Plan {
             self.from,
             self.to
         )];
+        lines.extend(
+            self.warnings
+                .iter()
+                .map(|warning| shown!("warning: {}", warning)),
+        );
         for (heading, records) in [("files:", false), ("CodeFlow's own records:", true)] {
             let mut group = self
                 .paths
@@ -179,11 +186,19 @@ impl Plan {
             .counts()
             .map(|(name, count)| shown!("\"{}\":{}", Shown::fixed(name), Shown::count(count)));
         shown!(
-            "{{\"schema_version\":1,\"from\":{},\"to\":{},\"paths\":[{}],\"counts\":{{{}}}}}",
+            "{{\"schema_version\":1,\"from\":{},\"to\":{},\"paths\":[{}],\"counts\":{{{}}}{}}}",
             self.from.quoted(),
             self.to.quoted(),
             Shown::join(paths, ","),
-            Shown::join(counts, ",")
+            Shown::join(counts, ","),
+            if self.warnings.is_empty() {
+                Shown::default()
+            } else {
+                shown!(
+                    ",\"warnings\":[{}]",
+                    Shown::join(self.warnings.iter().map(Shown::quoted), ",")
+                )
+            }
         )
     }
 }
@@ -237,7 +252,7 @@ pub fn plan(
     check_write_version(&state.scaffold_version, binary_version, "update --plan")?;
     let from = Shown::version(&state.scaffold_version);
     let ignore = ScaffoldConfig::load(root)?;
-    let ui = UiConfig::load(root)?;
+    let (ui, ui_warning) = UiConfig::for_sync(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let mut planner = Planner {
         root,
@@ -310,7 +325,9 @@ pub fn plan(
     planner.write(PROJECT_TOML, text);
 
     let portal = portal::plan_adopted_portal(source, root)?;
-    planner.finish(from, Shown::version(binary_version), portal)
+    let mut plan = planner.finish(from, Shown::version(binary_version), portal)?;
+    plan.warnings.extend(ui_warning);
+    Ok(plan)
 }
 
 /// The state of the project as the update would leave it, built up in the
@@ -750,6 +767,7 @@ impl Planner<'_> {
             paths,
             unchanged,
             ignored: self.ignored.len(),
+            warnings: Vec::new(),
         })
     }
 }

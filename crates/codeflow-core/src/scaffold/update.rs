@@ -160,7 +160,7 @@ pub fn decide(
 ) -> Result<Option<Decision>, ScaffoldError> {
     let state = ProjectState::load(root)?;
     let ignore = ScaffoldConfig::load(root)?;
-    let ui = UiConfig::load(root)?;
+    let (ui, _) = UiConfig::for_sync(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let installed = InstalledManifest::load_or_default(root, &state.scaffold_version)?;
     let Some(entry) = manifest
@@ -379,7 +379,7 @@ fn update_writes(
     check_write_version(&state.scaffold_version, &opts.binary_version, "update")?;
     let from_version = state.scaffold_version.clone();
     let ignore = ScaffoldConfig::load(root)?;
-    let ui = UiConfig::load(root)?;
+    let (ui, ui_warning) = UiConfig::for_sync(root)?;
     let manifest = ScaffoldManifest::load(source)?;
     let mut installed = InstalledManifest::load_or_default(root, &state.scaffold_version)?;
 
@@ -391,6 +391,7 @@ fn update_writes(
         Shown::version(&opts.binary_version),
         Shown::fixed(state.tier.as_str())
     ));
+    report.warnings.extend(ui_warning);
     let resolved = resolved_conflicts(root, &manifest, &state, &ignore, &ui, &installed)?;
     for (dest, pending) in &resolved {
         if let Some(shipped) = pending.shipped.as_deref() {

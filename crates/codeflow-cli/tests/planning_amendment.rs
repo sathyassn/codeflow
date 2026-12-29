@@ -1066,7 +1066,7 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
         &["TSK-001 criteria delta: AC-1 changed"],
     );
 
-    // Own criterion removed: warn when the body gives no reason.
+    // Own criterion removed: the body gives the reason, or it is refused.
     let removed = "- AC-2 (journey) On a fresh project, the command shall succeed.\n";
     write(
         root,
@@ -1074,7 +1074,7 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
         &task("TSK-001", Some("EPC-001"), "main", "todo", removed),
     );
     commit(root, "docs(records): drop AC-1");
-    assert_passes(
+    assert_blocks(
         &ci_body(root, branch, "Task: TSK-001", ""),
         "a removal without a reason",
         &[
@@ -1082,7 +1082,7 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
             "TSK-001 removes its criterion AC-1, and the PR body gives no reason for it",
         ],
     );
-    assert_passes(
+    assert_blocks(
         &ci_body(root, branch, "Task: TSK-001", "- AC-1 removed\n"),
         "a removal naming no reason",
         &["work.criteria_removal"],
@@ -1156,7 +1156,7 @@ fn a_must_criterion_leaves_a_task_pull_request_only_with_a_reason() {
         "a must criterion deleted",
         &[
             "work.criteria_removal",
-            "TSK-001 removes its criterion AC-1, which the target marks `(must)`",
+            "TSK-001 removes its criterion AC-1, and the PR body gives no reason for it",
             "give the reason in the PR body",
         ],
     );
@@ -1188,12 +1188,12 @@ fn a_must_criterion_leaves_a_task_pull_request_only_with_a_reason() {
         );
     }
 
-    // An unmarked criterion taken out without a reason warns by name.
+    // An unmarked criterion needs the reason as well.
     with_criteria(
         &marked.replace("- AC-3 When asked, the system shall print its help.\n", ""),
         "docs(records): drop AC-3",
     );
-    assert_passes(
+    assert_blocks(
         &ci_body(root, branch, "Task: TSK-001", ""),
         "an unmarked criterion removed without a reason",
         &[

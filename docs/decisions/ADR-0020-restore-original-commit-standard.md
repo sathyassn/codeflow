@@ -281,5 +281,14 @@ at `warn` for new projects; a project keeps the levels in its policy file.
   file sets. In a file without that key an explicit length level applies as
   written, since the default was `block` before.
 - A check 4.3.1 did not have warns by default. A project sets it to `block`.
+- The rule holds in the other direction too: what 4.3.1 always refused stays
+  refused, unless a task decided otherwise. TSK-1832 did for two points, under
+  the owner's rule of 27 December 2026 that form warns and harm stops. A pull
+  request that names no task or epic on a branch that carries none warns and is
+  judged as code, so product work still needs a task with a journey criterion.
+  This replaces the first of the two cases above that stay refusals. And a
+  coordination ledger id in a pull request body warns.
+- A criterion taken out of a task without a reason in the pull request body
+  stays refused.
 - `crates/codeflow-cli/tests/last_release_compat.rs` runs projects with the
   settings of the last release through the new binary and holds this rule.

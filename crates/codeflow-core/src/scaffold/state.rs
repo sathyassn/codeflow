@@ -548,34 +548,79 @@ impl UiConfig {
                 Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
             )
         })?;
-        let invalid = |detail: Shown| ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail);
+        Self::of(&table).map_err(|detail| ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail))
+    }
+
+    /// The parts `init` and `update` install, and a warning where the section
+    /// does not name them in the form `cf-ui` reads. A project may have used
+    /// `[ui]` for something else before 4.4.0, so such a section stays as it
+    /// stands and installs nothing. Once parts are installed it is a mistake
+    /// in this project's choice: reading it as "no part" would delete them,
+    /// so it refuses.
+    ///
+    /// # Errors
+    ///
+    /// IO failures other than not-found, invalid TOML, and a wrong `[ui]`
+    /// where this project has parts of `cf-ui` installed.
+    pub fn for_sync(root: &Path) -> Result<(Self, Option<Shown>), ScaffoldError> {
+        let Some(text) = read_beneath_root(root, PROJECT_TOML)? else {
+            return Ok((Self::default(), None));
+        };
+        let table: toml::Table = toml::from_str(&text).map_err(|e| {
+            ScaffoldError::invalid(
+                Shown::path(PROJECT_TOML),
+                Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
+            )
+        })?;
+        let detail = match Self::of(&table) {
+            Ok(ui) => return Ok((ui, None)),
+            Err(detail) => detail,
+        };
+        let installed = InstalledManifest::load_or_default(root, "")?;
+        if installed
+            .files
+            .keys()
+            .any(|dest| dest.starts_with(".codeflow/ui/"))
+        {
+            return Err(ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail));
+        }
+        let warning = shown!(
+            "{}: {}; the section stays as it is and no part of cf-ui was installed",
+            Shown::path(PROJECT_TOML),
+            detail
+        );
+        Ok((Self::default(), Some(warning)))
+    }
+
+    /// The parts `[ui]` names in `table`, or what is wrong with the section.
+    fn of(table: &toml::Table) -> Result<Self, Shown> {
         let Some(section) = table.get("ui") else {
             return Ok(Self::default());
         };
         let section = section
             .as_table()
-            .ok_or_else(|| invalid(Shown::fixed("ui: expected a table")))?;
+            .ok_or_else(|| Shown::fixed("ui: expected a table"))?;
         let Some(raw_parts) = section.get("parts") else {
             return Ok(Self::default());
         };
         let entries = raw_parts.as_array().ok_or_else(|| {
-            invalid(Shown::fixed(
+            Shown::fixed(
                 "ui.parts: expected an array of strings; allowed parts are skill, terminal, web",
-            ))
+            )
         })?;
         let mut parts = std::collections::BTreeSet::new();
         for (index, value) in entries.iter().enumerate() {
             let name = value.as_str().ok_or_else(|| {
-                invalid(shown!(
+                shown!(
                     "ui.parts[{}]: expected a string; allowed parts are skill, terminal, web",
                     Shown::count(index)
-                ))
+                )
             })?;
             let part = name.parse::<super::manifest::UiPart>().map_err(|()| {
-                invalid(shown!(
+                shown!(
                     "ui.parts[{}]: unknown ui part; allowed parts are skill, terminal, web",
                     Shown::count(index)
-                ))
+                )
             })?;
             parts.insert(part);
         }

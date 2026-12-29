@@ -146,7 +146,7 @@ adrs: [ADR-0011, ADR-0019]
 |---|---|
 | Unmodified file | Replaces it |
 | User-modified file | Three-way merge from `.codeflow/.baseline/`; a conflict produces a `.new` file and saves the pending shipped content. After resolution, the next update records that shipped baseline, so the conflict does not repeat |
-| Checksum-only or binary managed file (`cf-ui` under `.codeflow/ui/`) | Opt-in via `[ui] parts` (`skill`, `terminal`, `web`; empty by default; unknown part refused before writes). Tracked by SHA-256 in `.codeflow/manifest.json` with no `.codeflow/.baseline/` copy and no 3-way merge: unmodified files replace cleanly, local edits stay untouched, upstream conflicts land beside the file as `<name>.new`, and removing a part deletes unmodified files no remaining part needs while keeping and naming modified ones |
+| Checksum-only or binary managed file (`cf-ui` under `.codeflow/ui/`) | Opt-in via `[ui] parts` (`skill`, `terminal`, `web`; empty by default; another value warns and installs nothing, and is refused before writes once parts are installed). Tracked by SHA-256 in `.codeflow/manifest.json` with no `.codeflow/.baseline/` copy and no 3-way merge: unmodified files replace cleanly, local edits stay untouched, upstream conflicts land beside the file as `<name>.new`, and removing a part deletes unmodified files no remaining part needs while keeping and naming modified ones |
 | Managed region | Updates it in place |
 | User-owned schema-versioned file | Adds new keys with defaults |
 | Missing in-tier manifest entry | Installs it |
