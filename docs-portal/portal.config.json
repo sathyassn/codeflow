@@ -12,7 +12,7 @@
   "layers": [
     { "id": "understand", "label": "Understand", "description": "What CodeFlow is and the terms the guide uses.", "paths": ["docs/product.md", "docs/glossary.md"] },
     { "id": "start", "label": "Start", "description": "Install CodeFlow, choose an init tier, adopt a repository, and set up an umbrella workspace.", "paths": ["docs/adoption.md", "docs/workspace-mode.md"] },
-    { "id": "use", "label": "Use", "description": "Work day to day: the delivery flow, the command line, handing a turn to a peer model, reviewing in a present session, and the skills.", "paths": ["docs/delivery.md", "docs/cli.md", "docs/delegation.md", "docs/present-guide.md", "docs/skills.md"] },
+    { "id": "use", "label": "Use", "description": "Work day to day: the delivery flow, the command line, asking work start from another program, handing a turn to a peer model, reviewing in a present session, and the skills.", "paths": ["docs/delivery.md", "docs/cli.md", "docs/work-start-question.md", "docs/delegation.md", "docs/present-guide.md", "docs/skills.md"] },
     { "id": "configure", "label": "Configure", "description": "Set policy, harness autonomy and sandbox, and qualify a new model or harness.", "paths": ["docs/policy-reference.md", "docs/test-gate.md", "docs/harness-posture.md", "docs/model-upgrades.md"] },
     { "id": "reference", "label": "Reference", "description": "What the system does, how it is built, what enforces the rules, and the decisions behind them.", "paths": ["docs/capabilities.md", "docs/architecture.md", "docs/architecture/enforcement-planes.md", "docs/architecture/present.md", "docs/architecture/utility-presentation.md", "docs/decision-map.md"], "prefixes": ["docs/capabilities", "docs/architecture"], "fallback": true },
     { "id": "maintain", "label": "Maintain", "description": "Cut a release, check its evidence, and fix what doctor reports.", "paths": ["docs/changelog-standard.md", "docs/releasing.md", "docs/release-checklist.md", "docs/troubleshooting.md"] },
@@ -103,6 +103,9 @@
     { "declaration": "docs-portal/figures/cli/concept.json", "route": "use/cli", "panel": "concept" },
     { "declaration": "docs-portal/figures/cli/architecture.json", "route": "use/cli", "panel": "architecture" },
     { "declaration": "docs-portal/figures/cli/technical.json", "route": "use/cli", "panel": "technical" },
+    { "declaration": "docs-portal/figures/work-start-question/concept.json", "route": "use/work-start-question", "panel": "concept" },
+    { "declaration": "docs-portal/figures/work-start-question/architecture.json", "route": "use/work-start-question", "panel": "architecture" },
+    { "declaration": "docs-portal/figures/work-start-question/technical.json", "route": "use/work-start-question", "panel": "technical" },
     { "declaration": "docs-portal/figures/model-upgrades/concept.json", "route": "configure/model-upgrades", "panel": "concept" },
     { "declaration": "docs-portal/figures/model-upgrades/architecture.json", "route": "configure/model-upgrades", "panel": "architecture" },
     { "declaration": "docs-portal/figures/model-upgrades/technical.json", "route": "configure/model-upgrades", "panel": "technical" },
