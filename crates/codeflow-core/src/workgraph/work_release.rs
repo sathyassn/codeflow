@@ -62,6 +62,23 @@ pub struct RecoveryBundle {
     pub unstaged_patch: Option<PathBuf>,
     pub untracked_files: Vec<String>,
     pub artifacts: Vec<RecoveryArtifact>,
+    /// The files whose system marks the bundle does not save. After the
+    /// reset only the copy moved aside still carries them.
+    pub lost_marks: Vec<LostMarks>,
+}
+
+/// A file the reset rewrites or removes, and the marks the system set on it
+/// ([`SYSTEM_SET_ATTRIBUTES`]) that the recovery bundle does not save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostMarks {
+    pub path: String,
+    pub marks: Vec<String>,
+}
+
+impl fmt::Display for LostMarks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.path, self.marks.join(", "))
+    }
 }
 
 /// Summary of what `work release` performed.
@@ -183,11 +200,26 @@ struct RecoveryManifest {
 /// unsupported special files, failed recovery verification, or failed Git
 /// mutations. Any persisted recovery bundles and their SHA-256 digests are
 /// always returned inside [`ReleaseError`].
-#[allow(clippy::too_many_lines)]
 pub fn release(
     repo_root: &Path,
     task_id: &str,
     delete_remote: bool,
+) -> Result<ReleaseOutcome, ReleaseError> {
+    release_naming_marks(repo_root, task_id, delete_remote, &mut |_, _| {})
+}
+
+/// [`release`], which calls `name_marks` with a worktree and the files in it
+/// whose system marks will be lost, before anything is deleted or reset.
+///
+/// # Errors
+///
+/// As [`release`].
+#[allow(clippy::too_many_lines)]
+pub fn release_naming_marks(
+    repo_root: &Path,
+    task_id: &str,
+    delete_remote: bool,
+    name_marks: &mut dyn FnMut(&Path, &[LostMarks]),
 ) -> Result<ReleaseOutcome, ReleaseError> {
     let (policy, _) = Policy::load_effective(repo_root).map_err(ReleaseError::simple)?;
 
@@ -391,6 +423,9 @@ pub fn release(
                     "captured recovery bundle for '{}'",
                     crate::git::display_path(&work.path)
                 ));
+                if !bundle.lost_marks.is_empty() {
+                    name_marks(&work.path, &bundle.lost_marks);
+                }
                 captured_snapshots.insert(work.path.clone(), snapshot);
                 recovery_bundles.push(bundle);
             }
@@ -473,17 +508,35 @@ pub fn release(
                     ),
                 )
             })?;
-            verify_worktree_matches_snapshot(&work.path, expected_snapshot).map_err(|error| {
-                ReleaseError::with_state(
-                    error,
-                    recovery_bundles.clone(),
-                    completed_steps.clone(),
-                    format!(
-                        "verify captured state for '{}'",
-                        crate::git::display_path(&work.path)
-                    ),
-                )
-            })?;
+            let marks_now = verify_worktree_matches_snapshot(&work.path, expected_snapshot)
+                .map_err(|error| {
+                    ReleaseError::with_state(
+                        error,
+                        recovery_bundles.clone(),
+                        completed_steps.clone(),
+                        format!(
+                            "verify captured state for '{}'",
+                            crate::git::display_path(&work.path)
+                        ),
+                    )
+                })?;
+            // A mark the system set since the capture is named before the reset too.
+            if let Some(bundle) = recovery_bundles
+                .iter_mut()
+                .find(|bundle| bundle.worktree == work.path)
+            {
+                let new: Vec<LostMarks> = marks_now
+                    .into_iter()
+                    .filter(|lost| !bundle.lost_marks.contains(lost))
+                    .collect();
+                if !new.is_empty() {
+                    name_marks(&work.path, &new);
+                    bundle
+                        .lost_marks
+                        .retain(|old| new.iter().all(|lost| lost.path != old.path));
+                    bundle.lost_marks.extend(new);
+                }
+            }
             let stopped = |error: String, step: &str| {
                 ReleaseError::with_state(
                     error,
@@ -1481,6 +1534,7 @@ struct CapturedWorktreePayload {
     untracked_names: Vec<String>,
     captured_untracked: Vec<CapturedUntracked>,
     snapshot: WorktreeStateSnapshot,
+    lost_marks: Vec<LostMarks>,
 }
 
 #[allow(clippy::too_many_lines)]
@@ -1625,7 +1679,7 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         }
     }
 
-    refuse_unsaved_attributes(worktree, &untracked_paths)?;
+    let lost_marks = check_unsaved_attributes(worktree, &untracked_paths)?;
     let untracked_set: BTreeSet<&[u8]> = untracked_paths.iter().map(GitName::bytes).collect();
     verify_patches_restore(worktree, &staged_diff, &unstaged_diff, &untracked_set)?;
     let tracked_paths: Vec<Vec<u8>> = changed_tracked_paths(worktree)?.into_iter().collect();
@@ -1651,13 +1705,15 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         untracked_names,
         captured_untracked,
         snapshot,
+        lost_marks,
     })
 }
 
+/// Returns the system marks the files carry now.
 fn verify_worktree_matches_snapshot(
     worktree: &Path,
     expected: &WorktreeStateSnapshot,
-) -> Result<(), String> {
+) -> Result<Vec<LostMarks>, String> {
     scan_worktree_for_unsupported_entries(worktree)?;
     let live = capture_worktree_payload(worktree)?;
     if live.snapshot != *expected {
@@ -1666,7 +1722,7 @@ fn verify_worktree_matches_snapshot(
             crate::git::display_path(worktree)
         ));
     }
-    Ok(())
+    Ok(live.lost_marks)
 }
 
 /// The changed tracked paths: the working tree or the index against HEAD.
@@ -2297,6 +2353,7 @@ fn capture_and_verify_recovery_bundle(
             unstaged_patch: unstaged_path_out.map(crate::portable_path::without_verbatim),
             untracked_files: payload.untracked_names,
             artifacts,
+            lost_marks: payload.lost_marks,
         },
         payload.snapshot,
     ))
@@ -2929,9 +2986,9 @@ const PATCH_OPTIONS: [&str; 10] = [
     "--submodule=short",
 ];
 
-/// Attributes the system sets itself, so a reset loses nothing the person
-/// set: macOS marks a file a tracked process writes, a downloaded one and
-/// the day it was last opened; SELinux labels every file.
+/// Attributes the system sets itself: macOS marks a file a tracked process
+/// writes, a downloaded one and the day it was last opened; `SELinux` labels
+/// every file. They do not stop a release, which names each file that loses one.
 const SYSTEM_SET_ATTRIBUTES: [&str; 4] = [
     "com.apple.provenance",
     "com.apple.quarantine",
@@ -3314,29 +3371,22 @@ fn refuse_ignored_in_the_way(worktree: &Path) -> Result<(), String> {
 }
 
 /// The bundle saves bytes and modes, not extended attributes (on macOS also
-/// resource forks). Name every file the reset or clean would rewrite or
-/// delete that carries one, before anything is reset.
-fn refuse_unsaved_attributes(worktree: &Path, untracked: &[GitName]) -> Result<(), String> {
+/// resource forks). Stop, naming every file the reset or clean would rewrite
+/// or delete that carries one, before anything is reset. The marks the system
+/// sets do not stop it; the files that carry them are returned, to be named.
+/// Whether an `SELinux` label is the system's default is not known here: that
+/// needs the policy's own table of labels. So every label is named.
+fn check_unsaved_attributes(
+    worktree: &Path,
+    untracked: &[GitName],
+) -> Result<Vec<LostMarks>, String> {
     let shown = crate::git::display_path(worktree);
-    let changed = run_neutral_str(
-        worktree,
-        None,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-renames",
-            "--no-ext-diff",
-            "HEAD",
-        ],
-    )?;
-    let changed: Vec<GitName> = changed
-        .split(|byte| *byte == 0)
-        .filter(|slice| !slice.is_empty())
-        .map(GitName::from_bytes)
-        .collect();
+    let mut paths = changed_tracked_paths(worktree)?;
+    paths.extend(untracked.iter().map(|name| name.bytes().to_vec()));
     let mut found = Vec::new();
-    for name in changed.iter().chain(untracked) {
+    let mut lost = Vec::new();
+    for path in &paths {
+        let name = GitName::from_bytes(path);
         let rel = name
             .os_path()
             .map_err(|error| format!("cannot represent path '{}': {error}", name.display()))?;
@@ -3344,16 +3394,21 @@ fn refuse_unsaved_attributes(worktree: &Path, untracked: &[GitName]) -> Result<(
         if std::fs::symlink_metadata(&full).is_err() {
             continue;
         }
-        let attributes: Vec<String> = extended_attribute_names(&full)?
+        let (marks, attributes): (Vec<String>, Vec<String>) = extended_attribute_names(&full)?
             .into_iter()
-            .filter(|attribute| !SYSTEM_SET_ATTRIBUTES.contains(&attribute.as_str()))
-            .collect();
+            .partition(|attribute| SYSTEM_SET_ATTRIBUTES.contains(&attribute.as_str()));
         if !attributes.is_empty() {
             found.push(format!("{} ({})", name.display(), attributes.join(", ")));
         }
+        if !marks.is_empty() {
+            lost.push(LostMarks {
+                path: name.display().to_string(),
+                marks,
+            });
+        }
     }
     if found.is_empty() {
-        return Ok(());
+        return Ok(lost);
     }
     Err(format!(
         "refusing to clean worktree '{shown}': the recovery bundle cannot save extended \
@@ -4067,17 +4122,13 @@ mod tests {
         assert!(write_private(&patch, b"other").is_err());
     }
 
+    /// `false` where the file system of the temporary folder holds no
+    /// attributes.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[test]
-    fn a6_an_extended_attribute_that_cannot_be_saved_stops_release() {
+    fn set_attribute(path: &Path, name: &str, value: &[u8]) -> bool {
         use std::os::unix::ffi::OsStrExt as _;
-        let dir = repo_fixture("cancelled");
-        let root = dir.path();
-        let (_holder, wt) = claimed_linked_worktree(root);
-        write_file(&wt, "notes.txt", "my notes\n");
-        let path = std::ffi::CString::new(wt.join("notes.txt").as_os_str().as_bytes()).unwrap();
-        let name = std::ffi::CString::new("user.codeflow-test").unwrap();
-        let value = b"kept";
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let name = std::ffi::CString::new(name).unwrap();
         // SAFETY: both strings are NUL-terminated and the value outlives the call.
         #[cfg(target_os = "macos")]
         let set = unsafe {
@@ -4101,8 +4152,17 @@ mod tests {
                 0,
             )
         };
-        if set != 0 {
-            // The file system of the temporary folder holds no attributes.
+        set == 0
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a6_an_extended_attribute_that_cannot_be_saved_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes.txt", "my notes\n");
+        if !set_attribute(&wt.join("notes.txt"), "user.codeflow-test", b"kept") {
             return;
         }
         let error = release(root, "TSK-001", false).unwrap_err().to_string();
@@ -4112,6 +4172,64 @@ mod tests {
             std::fs::read_to_string(wt.join("notes.txt")).unwrap(),
             "my notes\n"
         );
+    }
+
+    /// The reset rewrites a file whose staged content differs from `HEAD`
+    /// also when the file itself is back at `HEAD`'s content.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a6_an_attribute_on_a_file_changed_only_in_the_index_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        let committed = std::fs::read_to_string(wt.join("src/lib.rs")).unwrap();
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        run_git(&wt, &["add", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", &committed);
+        if !set_attribute(&wt.join("src/lib.rs"), "user.codeflow-test", b"kept") {
+            return;
+        }
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains("src/lib.rs"), "{error}");
+        assert!(error.contains("user.codeflow-test"), "{error}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a6_a_file_with_a_quarantine_mark_is_named_before_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes.txt", "my notes\n");
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let mark = "com.apple.quarantine";
+        for name in ["notes.txt", "src/lib.rs"] {
+            assert!(set_attribute(&wt.join(name), mark, b"0081;00000000;test;"));
+        }
+        let mut named = Vec::new();
+        let outcome = release_naming_marks(root, "TSK-001", false, &mut |worktree, lost| {
+            assert_eq!(
+                std::fs::read_to_string(worktree.join("notes.txt")).unwrap(),
+                "my notes\n",
+                "the files are named before the reset"
+            );
+            assert_eq!(
+                std::fs::read_to_string(worktree.join("src/lib.rs")).unwrap(),
+                "pub fn v() -> u32 { 2 }\n"
+            );
+            named.extend_from_slice(lost);
+        })
+        .unwrap();
+        for name in ["notes.txt", "src/lib.rs"] {
+            assert!(
+                named
+                    .iter()
+                    .any(|lost| lost.path == name && lost.marks.iter().any(|one| one == mark)),
+                "{name}: {named:?}"
+            );
+        }
+        assert_eq!(outcome.recovery_bundles[0].lost_marks, named);
+        assert!(!wt.join("notes.txt").exists());
     }
 
     #[cfg(unix)]

@@ -248,6 +248,7 @@ fn status() -> i32 {
 }
 
 fn release(task_id: &str, remote: bool) -> i32 {
+    use codeflow_core::workgraph::work_release::{release_naming_marks, LostMarks};
     let root = match super::repo_root() {
         Ok(root) => root,
         Err(error) => {
@@ -255,7 +256,18 @@ fn release(task_id: &str, remote: bool) -> i32 {
             return 2;
         }
     };
-    match codeflow_core::workgraph::work_release::release(&root, task_id, remote) {
+    // Named while the files are still in place: before the reset, and also when
+    // a later step fails.
+    let mut name_marks = |worktree: &std::path::Path, lost: &[LostMarks]| {
+        for file in lost {
+            eprintln!(
+                "work release: warning: the recovery bundle does not save the system marks of {}, in worktree {}",
+                crate::cmd::shown(&file.to_string()),
+                codeflow_core::git::display_path(worktree)
+            );
+        }
+    };
+    match release_naming_marks(&root, task_id, remote, &mut name_marks) {
         Ok(outcome) => {
             println!(
                 "work release: {} -> released {} (target: {})",
@@ -276,6 +288,12 @@ fn release(task_id: &str, remote: bool) -> i32 {
                         "  recovery artifact: {} (sha256: {})",
                         codeflow_core::git::display_path(&artifact.path),
                         artifact.sha256
+                    );
+                }
+                for lost in &bundle.lost_marks {
+                    println!(
+                        "  system marks not in the recovery bundle: {}",
+                        crate::cmd::shown(&lost.to_string())
                     );
                 }
             }

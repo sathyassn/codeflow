@@ -364,7 +364,10 @@ records now warn instead of blocking; a review you have not sent is kept.
   such a file out or commit the work, and run the command again. Four marks the
   system sets itself do not stop it, and the bundle does not save them either:
   the quarantine, provenance and last-used marks on macOS and the SELinux label
-  on Linux. Before the reset, release moves every file the reset would rewrite
+  on Linux. Release names each file that carries one, with its marks: as a
+  warning before the reset, and in its output beside the recovery bundle. It
+  cannot tell an SELinux label you gave a file from the system's default, so it
+  names every label and stops for none. Before the reset, release moves every file the reset would rewrite
   and every new file it saved into a folder beside the recovery bundle. A file
   you saved again in the meantime keeps its new content there and is named in
   the output.

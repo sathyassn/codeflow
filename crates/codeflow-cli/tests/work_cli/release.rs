@@ -164,6 +164,45 @@ fn release_preserves_dirty_linked_worktree_with_verified_patch() {
     );
 }
 
+/// The bundle saves no system mark, so both streams name the file: standard
+/// error before the reset, standard output with the bundle.
+#[cfg(target_os = "macos")]
+#[test]
+fn release_names_a_file_that_loses_its_quarantine_mark() {
+    let dir = fixture();
+    let root = dir.path();
+    succeeds(&cli(root, &["work", "claim", "TSK-001"], None));
+    let branch = claim_branch(root, "TSK-001");
+    let wt_parent = tempfile::tempdir().unwrap();
+    let wt = wt_parent.path().join("wt-tsk-001");
+    git(
+        root,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), &branch],
+    );
+    write(&wt, "notes/download.txt", "from the web\n");
+    let marked = std::process::Command::new("/usr/bin/xattr")
+        .args(["-w", "com.apple.quarantine", "0081;00000000;test;"])
+        .arg(wt.join("notes/download.txt"))
+        .status()
+        .unwrap();
+    assert!(marked.success());
+
+    let out = cli(root, &["work", "release", "TSK-001"], None);
+    succeeds(&out);
+    for (stream, label) in [
+        (&out.stderr, "does not save the system marks of"),
+        (&out.stdout, "system marks not in the recovery bundle:"),
+    ] {
+        let stream = String::from_utf8_lossy(stream);
+        assert!(
+            stream.lines().any(|line| line.contains(label)
+                && line.contains("notes/download.txt")
+                && line.contains("com.apple.quarantine")),
+            "{stream}"
+        );
+    }
+}
+
 #[test]
 fn release_refuses_protected_branch_and_complete_task() {
     let dir = fixture();
