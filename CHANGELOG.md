@@ -253,9 +253,12 @@ records now warn instead of blocking; a review you have not sent is kept.
   the target, and for a standalone task that nothing depends on. Once the
   epic line carries the completion, the line is read as it stood before
   that work landed on it, so the branch's own follow-up record can still
-  be removed. After a squashed landing, a commit without a pull request
-  number is judged by the same rule; later merges and commits with a pull
-  request number are not judged there. A program, a link or any other
+  be removed. After a squashed landing, an intervening merge or commit
+  with a pull request number on the target line's trusted first-parent
+  history is not judged there; untrusted merges, untrusted commits with a
+  pull request number, commits without a pull request number, and the
+  completing commit itself are all judged by the same path and record
+  audit. A program, a link or any other
   file there still counts. Up to the landing, a change to code, or to
   another record's criteria, still refuses completion; what is not judged
   after a landing stands under the known limits. A
@@ -264,9 +267,11 @@ records now warn instead of blocking; a review you have not sent is kept.
 
 <!-- codeflow:release-impact patch -->
 - **Known limits until 4.4.1.** Some later changes are judged too
-  leniently. After a squashed landing, later merges and commits with a
-  pull request number are not judged at all: neither a removed record of
-  the target nor a change to another task's criteria cancels the review.
+  leniently. After a squashed landing, trusted intervening merges and
+  trusted intervening commits with a pull request number on the target
+  line are not judged for removed target records or changes to another
+  task's criteria (untrusted intervening commits and the completing commit
+  itself are judged).
   After a merge landing, later merges are not judged, and in later commits
   only changes outside the planning records are. A record that the target
   added after the branch began, kept by the squash and removed later, can
