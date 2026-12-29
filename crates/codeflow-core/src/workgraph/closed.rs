@@ -298,7 +298,7 @@ impl<'repo> TaskClosures<'repo> {
                 }
             }
         }
-        Err("no current review names the reviewed result".into())
+        Err("no current review names the reviewed result; review the landed result again".into())
     }
 
     fn same_tree(&self, left: Oid, right: Oid) -> Result<bool, String> {
@@ -496,9 +496,10 @@ mod tests {
         checks.landing_green = Ok(Some(()));
         let request = checks.request.as_mut().unwrap();
         request.approvals[0].commit = base.to_string();
+        // The refusal names the way out: a new review of the landed result.
         assert!(matches!(
             index.assess(&record, &|_| Ok(checks.clone())),
-            Closure::Open(_)
+            Closure::Open(reason) if reason.contains("review the landed result again")
         ));
         checks.request.as_mut().unwrap().body =
             format!("## Reviews\n\n```md\n| peer | {head} | approved |\n```\n");
