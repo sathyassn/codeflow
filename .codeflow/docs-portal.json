@@ -250,7 +250,7 @@
     },
     "tests/figure-gate.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "4fc39d89caa6eb4a236f32e9a6f6a2de62cf69a753377ebfd37288e766c8b4af"
+      "pristine_sha256": "f9fbb514492e4de2994e9b73fabbe6cef3a0373e9bba5075d52e3ff38dbfa75f"
     },
     "tests/figure-grammar.test.mjs": {
       "ownership": "managed",
