@@ -340,7 +340,7 @@ test("a machine that refuses the protection ends the check as not run, never wit
 test("only the helpers start a browser, and nothing switches the protection off", async () => {
   const repo = join(here, "../../../..");
   const words = [["--no", "sandbox"], ["--disable", "setuid", "sandbox"], ["--disable", "namespace", "sandbox"]].map((parts) => parts.join("-"));
-  const start = /\.launch(?:PersistentContext|Server)?\s*\(/u;
+  const start = /\.(?:launch|launchPersistentContext|launchServer)\s*\(/u;
   const helpers = new Set(["crates/codeflow-present/web/scripts/browser-start.mjs", "assets/docs-portal/starter/scripts/process-environment.mjs", "docs-portal/scripts/process-environment.mjs"]);
   const own = "ui/skill/scripts/test_behaviour.py";
   const files = [".codeflow/test-config.json", "crates/codeflow-present/web/package.json", "docs-portal/package.json", "assets/docs-portal/starter/package.json"];
