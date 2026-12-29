@@ -2393,9 +2393,10 @@ pub(super) fn later_change_in_pin_span(
 fn is_other_record(changed: &crate::git::GitName) -> bool {
     changed.rule_text().is_ok_and(|text| {
         !text.contains('\\')
-            && text.starts_with("project-management/")
-            && !text.starts_with("project-management/templates/")
-            && is_planning_path(text)
+            && matches!(
+                super::work_start::record_kind_for_tree_path(text),
+                Some(RecordKind::Task | RecordKind::Epic)
+            )
     })
 }
 
@@ -2523,6 +2524,11 @@ fn other_record_keeps_criteria(
             Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
             Err(_) => return Err(()),
         };
+        // Only an ordinary file is a record: a program, a link or a
+        // submodule at a record's place counts as a change.
+        if entry.filemode() != 0o100_644 {
+            return Err(());
+        }
         let bytes = crate::board::read_blob_limited(repo, entry.id()).map_err(|_| ())?;
         String::from_utf8(bytes).map(Some).map_err(|_| ())
     };
@@ -2532,19 +2538,13 @@ fn other_record_keeps_criteria(
         // (`work.criteria_frozen`), as a follow-up record that leaves its
         // pull request (TSK-1859 AC-11).
         (Ok(None), Ok(Some(_))) | (Ok(Some(_)), Ok(None)) => true,
-        (Ok(Some(old)), Ok(Some(new))) => criteria_section(&old) == criteria_section(&new),
+        // The criteria are read by the parser that judges them everywhere
+        // else, so no criterion it sees can change unnoticed.
+        (Ok(Some(old)), Ok(Some(new))) => {
+            super::record_text::parse_criteria(&old) == super::record_text::parse_criteria(&new)
+        }
         _ => false,
     }
-}
-
-/// The lines of the `## Acceptance Criteria` section, up to the next
-/// second-level heading; `None` when the record has none.
-fn criteria_section(text: &str) -> Option<Vec<&str>> {
-    let mut lines = text
-        .lines()
-        .skip_while(|line| line.trim_end() != "## Acceptance Criteria");
-    lines.next()?;
-    Some(lines.take_while(|line| !line.starts_with("## ")).collect())
 }
 
 /// A regular task record changes only its status and Closeout as it completes.
@@ -6660,6 +6660,89 @@ mod tests {
             non_planning_change(&repo, Some(second), third).unwrap(),
             None
         );
+    }
+
+    /// Commits `data` at `path` with the given file mode on top of HEAD.
+    fn commit_with_mode(repo: &Repository, path: &str, mode: u32, data: &[u8]) -> Oid {
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut index = repo.index().unwrap();
+        index.read_tree(&head.tree().unwrap()).unwrap();
+        let entry = git2::IndexEntry {
+            ctime: git2::IndexTime::new(0, 0),
+            mtime: git2::IndexTime::new(0, 0),
+            dev: 0,
+            ino: 0,
+            mode,
+            uid: 0,
+            gid: 0,
+            file_size: 0,
+            id: Oid::from_bytes(&[0; 20]).unwrap(),
+            flags: u16::try_from(path.len()).unwrap(),
+            flags_extended: 0,
+            path: path.as_bytes().to_vec(),
+        };
+        index.add_frombuffer(&entry, data).unwrap();
+        let tree = repo.find_tree(index.write_tree_to(repo).unwrap()).unwrap();
+        let signature = git2::Signature::now("t", "t@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "m", &tree, &[&head])
+            .unwrap()
+    }
+
+    const OWN: &str = "project-management/tasks/TSK-001.md";
+    const OTHER: &str = "project-management/tasks/TSK-002.md";
+
+    fn reviewed_pair(other: &[u8]) -> (tempfile::TempDir, Repository, Oid) {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, first) = crate::git::repo_with_tree(
+            dir.path(),
+            &[(OWN.as_bytes(), b"own"), (OTHER.as_bytes(), other)],
+        );
+        (dir, repo, first)
+    }
+
+    /// Only an ordinary task or epic file is a record that may change after
+    /// a review: a program or a link at a record's place, a record made
+    /// executable and a file that is no record by name all count.
+    #[test]
+    fn only_an_ordinary_record_file_may_change_after_a_review() {
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let added = "project-management/tasks/TSK-003.md";
+        let script = commit_with_mode(&repo, added, 0o100_755, b"#!/bin/sh\n");
+        assert!(later_change(&repo, OWN, "own", first, script).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let link = commit_with_mode(&repo, added, 0o120_000, b"../../src/main.rs");
+        assert!(later_change(&repo, OWN, "own", first, link).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let made_executable = commit_with_mode(
+            &repo,
+            OTHER,
+            0o100_755,
+            b"## Acceptance Criteria\n\n- AC-1 x\n",
+        );
+        assert!(later_change(&repo, OWN, "own", first, made_executable).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let notes = commit_with_mode(&repo, "project-management/notes.md", 0o100_644, b"n");
+        assert!(later_change(&repo, OWN, "own", first, notes).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let status = commit_with_mode(
+            &repo,
+            OTHER,
+            0o100_644,
+            b"## Acceptance Criteria\n\n- AC-1 x\n\n## Closeout\n\ndone\n",
+        );
+        assert_eq!(later_change(&repo, OWN, "own", first, status), None);
+    }
+
+    /// The criteria of another record are compared as the criteria parser
+    /// reads them: a heading inside a fenced block does not end the section,
+    /// so a criterion after it that changed is seen.
+    #[test]
+    fn another_record_criterion_after_a_fenced_heading_counts() {
+        let before = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 x\n";
+        let (_dir, repo, first) = reviewed_pair(before);
+        let after = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 weaker\n";
+        let changed = commit_with_mode(&repo, OTHER, 0o100_644, after);
+        assert!(later_change(&repo, OWN, "own", first, changed).is_some());
     }
 
     /// A completion's changes outside its record are named by their exact
