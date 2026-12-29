@@ -1,0 +1,11 @@
+id = "ADR-0108"
+uid = "3bb6726c-cf7b-417c-b9de-6a1462a7e4d3"
+kind = "ADR"
+title = "The board export calculates the state of work from its sources"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T17:15:18Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
