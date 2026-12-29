@@ -1,0 +1,11 @@
+id = "TSK-1867"
+uid = "e707d740-d039-4ab9-9c4e-0b47a0bfa6a2"
+kind = "TSK"
+title = "Fail check when a branch adds an invalid release note entry or [Unreleased] section (4.4.1)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T20:08:16Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
