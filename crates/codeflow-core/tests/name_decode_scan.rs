@@ -1497,13 +1497,20 @@ fn every_lossy_decode_of_a_name_is_listed_with_its_reason() {
     }
     let mut problems = Vec::new();
     for (key, count) in &actual {
-        if !allowed.contains_key(key) {
-            problems.push(format!(
+        match allowed.get(key) {
+            Some(listed) if count <= listed => {}
+            Some(listed) => problems.push(format!(
+                "{}: `{}` in `{}` ({count}x, listed {listed}x, lines {:?}) exceeds its reviewed \
+                 allowance: keep the bytes in a GitName and use display() to show it, or \
+                 rule_text() where a rule needs text, or update EXCEPTIONS with the reason",
+                key.0, key.2, key.1, lines[key]
+            )),
+            None => problems.push(format!(
                 "{}: `{}` in `{}` ({count}x, lines {:?}) decodes a name lossily or as text: \
                  keep the bytes in a GitName and use display() to show it, or rule_text() \
                  where a rule needs text, or list it in EXCEPTIONS with the reason",
                 key.0, key.2, key.1, lines[key]
-            ));
+            )),
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -7916,7 +7923,7 @@ const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Fail for observed keys absent from the reviewed list.
+/// Fail for observed keys absent from the reviewed list or exceeding its count.
 fn assert_listed(
     actual: &BTreeMap<(String, String, String), usize>,
     allowed: &BTreeMap<(String, String, String), usize>,
@@ -7924,8 +7931,12 @@ fn assert_listed(
 ) {
     let mut problems = Vec::new();
     for (key, count) in actual {
-        if !allowed.contains_key(key) {
-            problems.push(format!("unlisted: {key:?} {count}"));
+        match allowed.get(key) {
+            Some(listed) if count <= listed => {}
+            Some(listed) => {
+                problems.push(format!("count exceeded: {key:?} {count} (listed {listed})"));
+            }
+            None => problems.push(format!("unlisted: {key:?} {count}")),
         }
     }
     assert!(problems.is_empty(), "{rule}:\n{}", problems.join("\n"));
@@ -8606,8 +8617,16 @@ fn absence_scan_is_scoped_and_counts_paths_methods_and_macros() {
         "try_exists".to_string(),
     );
     let allowed = BTreeMap::from([(key.clone(), 2)]);
-    assert_listed(&BTreeMap::from([(key, 1)]), &allowed, "absence");
+    assert_listed(&BTreeMap::from([(key.clone(), 1)]), &allowed, "absence");
+    assert_listed(&BTreeMap::from([(key.clone(), 2)]), &allowed, "absence");
     assert_listed(&BTreeMap::new(), &allowed, "absence");
+    let exceeded = std::panic::catch_unwind(|| {
+        assert_listed(&BTreeMap::from([(key, 3)]), &allowed, "absence");
+    });
+    assert!(
+        exceeded.is_err(),
+        "more than listed must fail assert_listed"
+    );
 }
 
 #[test]
