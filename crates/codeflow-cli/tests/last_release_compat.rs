@@ -1,19 +1,24 @@
 //! A minor or patch release refuses nothing that the last release let pass
-//! in a project that keeps its settings (TSK-1859 AC-14).
+//! in a project that keeps its settings, and lets nothing pass that the last
+//! release refused, unless a task decided it (TSK-1859 AC-14).
 //!
 //! `fixtures/last-release/cases.json` holds a project with the policy file
 //! the last release shipped, and one case per point: files, Git steps and
-//! `codeflow` steps. Each `codeflow` step must end with 0 in this build.
+//! `codeflow` steps. A `codeflow` step ends with 0, and `warns` is in what
+//! this build prints. A `refused` step fails in both releases and names that
+//! text. A `milder` step failed in the last release and only warns here; it
+//! names the task that decided so.
 //!
-//! The same cases run through the last release itself where
-//! `CODEFLOW_LAST_RELEASE_BIN` names its program, so a case that release
-//! refused as well is not taken for a proof. Without the variable that half
-//! says `not run`; the suite never builds or downloads the program. Every
-//! release runs both halves (docs/releasing.md):
+//! The same cases run through the last release itself, so a case that release
+//! judged otherwise is not taken for a proof. That half needs
+//! `CODEFLOW_LAST_RELEASE_BIN`, the path of its program; the suite never
+//! builds or downloads one. A developer's run shows it as ignored. The
+//! release test asks for it, and then it fails without the program
+//! (docs/releasing.md):
 //!
 //! ```sh
 //! CODEFLOW_LAST_RELEASE_BIN=<path of the released codeflow> \
-//!   cargo test -p codeflow-cli --test last_release_compat -- --nocapture
+//!   cargo test -p codeflow-cli --test last_release_compat -- --include-ignored
 //! ```
 
 #![cfg(unix)]
@@ -35,6 +40,13 @@ fn fixture() -> Value {
     serde_json::from_str(include_str!("fixtures/last-release/cases.json")).expect("cases.json")
 }
 
+/// Which program runs the cases.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Release {
+    This,
+    Last,
+}
+
 /// One case's folder, with the values its steps may name as `{name}`.
 struct Project {
     _temp: tempfile::TempDir,
@@ -50,9 +62,14 @@ impl Project {
         std::fs::create_dir(&root).unwrap();
         std::fs::create_dir(&home).unwrap();
         let shown = |path: &Path| path.to_str().unwrap().to_string();
-        let values = [("root", shown(&root)), ("home", shown(&home))]
-            .map(|(name, value)| (name.to_string(), value))
-            .into();
+        let values = [
+            ("root", shown(&root)),
+            ("home", shown(&home)),
+            // Never whole in a file: the secret scan would name it here too.
+            ("key", format!("AKIA{}", "IOSFODNN7EXAMPLF")),
+        ]
+        .map(|(name, value)| (name.to_string(), value))
+        .into();
         let project = Self {
             _temp: temp,
             root,
@@ -124,8 +141,8 @@ impl Project {
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
-    /// One `codeflow` step; its output when it did not end with 0.
-    fn codeflow(&self, program: &OsStr, step: &Value) -> Result<(), String> {
+    /// One `codeflow` step; what is wrong with its answer, if anything.
+    fn codeflow(&self, program: &OsStr, release: Release, step: &Value) -> Result<(), String> {
         let args = self.all(&step["codeflow"]);
         let mut command = self.command(program);
         for (name, value) in step["env"].as_object().into_iter().flatten() {
@@ -142,23 +159,45 @@ impl Project {
         // A command that does not read its input may have closed it.
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
         let out = child.wait_with_output().unwrap();
-        if out.status.success() {
+        let printed = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let refusal = step["refused"].as_str().or_else(|| {
+            (release == Release::Last)
+                .then(|| step["milder"]["refused"].as_str())
+                .flatten()
+        });
+        let warning = (release == Release::This)
+            .then(|| step["warns"].as_str())
+            .flatten();
+        let (wanted, right) = match (refusal, warning) {
+            (Some(text), _) => (
+                format!("a refusal with {text:?}"),
+                !out.status.success() && printed.contains(text),
+            ),
+            (None, Some(text)) => (
+                format!("exit 0 with {text:?}"),
+                out.status.success() && printed.contains(text),
+            ),
+            (None, None) => ("exit 0".to_string(), out.status.success()),
+        };
+        if right {
             return Ok(());
         }
         Err(format!(
-            "codeflow {}: {}\n{}{}",
+            "codeflow {}: wanted {wanted}, got {}\n{printed}",
             args.join(" "),
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+            out.status
         ))
     }
 }
 
-/// Run one case; every `codeflow` step that did not end with 0.
-fn run_case(program: &OsStr, fixture: &Value, case: &Value) -> Vec<String> {
+/// Run one case; every `codeflow` step with a wrong answer.
+fn run_case(program: &OsStr, release: Release, fixture: &Value, case: &Value) -> Vec<String> {
     let mut project = Project::new(fixture, case);
-    let (mut refused, mut ran) = (Vec::new(), 0);
+    let (mut wrong, mut ran) = (Vec::new(), 0);
     for step in case["steps"].as_array().unwrap() {
         if let Some(path) = step["write"].as_str() {
             project.write(
@@ -181,19 +220,19 @@ fn run_case(program: &OsStr, fixture: &Value, case: &Value) -> Vec<String> {
         } else {
             assert!(step["codeflow"].is_array(), "unknown step: {step}");
             ran += 1;
-            refused.extend(project.codeflow(program, step).err());
+            wrong.extend(project.codeflow(program, release, step).err());
         }
     }
     assert!(ran > 0, "{} runs no codeflow step", case["name"]);
-    refused
+    wrong
 }
 
-/// Every case through `program`; all refusals are shown at once.
-fn check(program: &OsStr) {
+/// Every case through `program`; all wrong answers are shown at once.
+fn check(program: &OsStr, release: Release) {
     let fixture = fixture();
     let cases = fixture["cases"].as_array().unwrap();
     assert!(!cases.is_empty());
-    let mut refusals = Vec::new();
+    let mut wrong = Vec::new();
     for case in cases {
         let name = case["name"].as_str().unwrap();
         if case["only"]
@@ -203,29 +242,29 @@ fn check(program: &OsStr) {
             println!("not run on {}: {name}", std::env::consts::OS);
             continue;
         }
-        for refusal in run_case(program, &fixture, case) {
-            refusals.push(format!("== {name}\n{refusal}"));
+        for answer in run_case(program, release, &fixture, case) {
+            wrong.push(format!("== {name}\n{answer}"));
         }
     }
     assert!(
-        refusals.is_empty(),
-        "{} refused:\n{}",
-        refusals.len(),
-        refusals.join("\n")
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
     );
 }
 
 #[test]
-fn this_build_refuses_nothing_the_last_release_let_pass() {
-    check(OsStr::new(env!("CARGO_BIN_EXE_codeflow")));
+fn this_build_judges_a_project_of_the_last_release_as_before() {
+    check(OsStr::new(env!("CARGO_BIN_EXE_codeflow")), Release::This);
 }
 
 #[test]
-fn the_last_release_lets_every_case_pass() {
-    let Some(program) = std::env::var_os(LAST_RELEASE) else {
-        println!("not run: {LAST_RELEASE} names no program of the last release");
-        return;
-    };
+#[ignore = "needs CODEFLOW_LAST_RELEASE_BIN, the program of the last release"]
+fn the_last_release_gives_the_answers_the_cases_name() {
+    let program = std::env::var_os(LAST_RELEASE).unwrap_or_else(|| {
+        panic!("{LAST_RELEASE} names no program: the comparison with the last release did not run")
+    });
     let out = Command::new(&program).arg("--version").output().unwrap();
     let version = String::from_utf8_lossy(&out.stdout).to_string();
     let release = fixture()["release"].as_str().unwrap().to_string();
@@ -233,5 +272,5 @@ fn the_last_release_lets_every_case_pass() {
         version.split_whitespace().any(|word| word == release),
         "{LAST_RELEASE} is not {release}: {version}"
     );
-    check(&program);
+    check(&program, Release::Last);
 }

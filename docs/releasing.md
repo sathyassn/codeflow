@@ -736,21 +736,24 @@ change.
    Read them twice, as a new user (what the release does) and as a user
    upgrading from the last release (what to do, in order). Record both reads in
    the release checklist.
-4. Prove that the release refuses nothing the last one let pass. Run the fixed
-   cases through both programs, on Linux and macOS:
+4. Prove that the release judges a project of the last one as before. Run the
+   fixed cases through both programs, on Linux and macOS:
 
    ```sh
    CODEFLOW_LAST_RELEASE_BIN=<path of the released codeflow> \
-     cargo test -p codeflow-cli --test last_release_compat -- --nocapture
+     cargo test -p codeflow-cli --test last_release_compat -- --include-ignored
    ```
 
    The variable names an installed or attested program of the last release;
-   nothing builds or downloads one. The full test runs the half for this build
-   and prints `not run` for the other. A point that must refuse more than
+   nothing builds or downloads one, and without it this run fails. The full
+   test runs only the half for this build and shows the other as ignored, so
+   it does not take the place of this run. A point that must refuse more than
    before is named in the notes with the way back, or the release declares a
-   breaking change. After the release, take its policy file and version into
-   `crates/codeflow-cli/tests/fixtures/last-release/cases.json` and add a case
-   for each rule the next release adds or changes.
+   breaking change. A point that refuses less names its task in the case and
+   stands in the notes. After the release, take its policy file and version
+   into `crates/codeflow-cli/tests/fixtures/last-release/cases.json`, turn
+   each `milder` case into what the release does now, and add a case for each
+   rule the next release adds or changes.
 5. When the evidence is complete, the operator tags and a human dispatches
    cargo-dist's generated Release workflow, as the Dispatch row describes.
 6. The authority job, the recheck, and cargo-dist's upload, announcement and

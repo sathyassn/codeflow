@@ -1,6 +1,6 @@
 {
  "release": "4.3.1",
- "about": "What a project with the settings of the last release could do there. last_release_compat.rs runs each case through this build and, where CODEFLOW_LAST_RELEASE_BIN names it, through the last release; every codeflow step must end with 0.",
+ "about": "What a project with the settings of the last release could do there. last_release_compat.rs runs each case through this build and, where CODEFLOW_LAST_RELEASE_BIN names it, through the last release; a codeflow step ends with 0 in both. `warns`: this build says so. `refused`: both refuse and name it. `milder`: the last release refused and named it, and the task in `by` decided that this build warns.",
  "files": {
   "project-management/epics/EPC-001.md": "---\nid: EPC-001\ntitle: \"outcome\"\nstatus: planning\nwork_type: feat\nspecs: []\ncreated: 2026-09-26\n---\n\n# EPC-001: outcome\n\n## Summary\n\nAn outcome.\n\n## Acceptance Criteria\n\n- AC-1 (journey) On a fresh project, an adopter shall finish the flow.\n",
   "project-management/tasks/TSK-001.md": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n",
@@ -139,7 +139,8 @@
       "--contract",
       "3"
      ],
-     "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"{root}/.worktrees/x/a.txt\", \"content\": \"x\"}, \"cwd\": \"{root}/.worktrees/w\"}"
+     "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"{root}/.worktrees/x/a.txt\", \"content\": \"x\"}, \"cwd\": \"{root}/.worktrees/w\"}",
+     "warns": "git.other_checkout_writes (warn)"
     },
     {
      "codeflow": [
@@ -148,7 +149,8 @@
       "--contract",
       "3"
      ],
-     "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"{root}/a.txt\", \"content\": \"x\"}, \"cwd\": \"{root}/.worktrees/w\"}"
+     "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"{root}/a.txt\", \"content\": \"x\"}, \"cwd\": \"{root}/.worktrees/w\"}",
+     "warns": "git.other_checkout_writes (warn)"
     }
    ]
   },
@@ -195,6 +197,7 @@
       "3"
      ],
      "stdin": "{\"tool_name\": \"Write\", \"tool_input\": {\"file_path\": \"{home}/other/a.txt\", \"content\": \"x\"}, \"cwd\": \"{home}/other\"}",
+     "warns": "git.other_checkout_writes (warn)",
      "env": {
       "CLAUDE_PROJECT_DIR": "{root}/.worktrees/w"
      }
@@ -249,7 +252,8 @@
       "--contract",
       "3"
      ],
-     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"pkill -f cargo\"}, \"cwd\": \"{root}\"}"
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"pkill -f cargo\"}, \"cwd\": \"{root}\"}",
+     "warns": "security.process_kill (warn)"
     },
     {
      "codeflow": [
@@ -258,7 +262,8 @@
       "--contract",
       "3"
      ],
-     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"killall node\"}, \"cwd\": \"{root}\"}"
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"killall node\"}, \"cwd\": \"{root}\"}",
+     "warns": "security.process_kill (warn)"
     },
     {
      "codeflow": [
@@ -267,7 +272,8 @@
       "--contract",
       "3"
      ],
-     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"kill -9 -1\"}, \"cwd\": \"{root}\"}"
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"kill -9 -1\"}, \"cwd\": \"{root}\"}",
+     "warns": "security.process_kill (warn)"
     }
    ]
   },
@@ -1016,7 +1022,8 @@
       "task/TSK-001-work",
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
-     ]
+     ],
+     "warns": "work.criteria_removal (warn)"
     }
    ]
   },
@@ -1186,7 +1193,8 @@
       "task/TSK-001-work",
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\n## Reviews\n\n| Reviewer | Scope | Verdict |\n|---|---|---|\n| outside read | {reviewed} | approved |\n"
-     ]
+     ],
+     "warns": "also completes TSK-004"
     }
    ]
   },
@@ -1296,48 +1304,6 @@
       "spike/look",
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\nTask: EPC-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
-     ]
-    }
-   ]
-  },
-  {
-   "name": "a spike branch before its request",
-   "steps": [
-    {
-     "git": [
-      "switch",
-      "-q",
-      "-c",
-      "spike/look"
-     ]
-    },
-    {
-     "write": "notes.md",
-     "text": "x\n"
-    },
-    {
-     "git": [
-      "add",
-      "-A"
-     ]
-    },
-    {
-     "git": [
-      "commit",
-      "-q",
-      "-m",
-      "docs: note what was seen"
-     ]
-    },
-    {
-     "codeflow": [
-      "ci",
-      "--base",
-      "main",
-      "--head",
-      "HEAD",
-      "--branch",
-      "spike/look"
      ]
     }
    ]
@@ -1471,6 +1437,338 @@
       "work",
       "next"
      ]
+    }
+   ]
+  },
+  {
+   "name": "a secret in a commit stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": "notes.txt",
+     "text": "{key}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "codeflow": [
+      "git-hook",
+      "pre-commit"
+     ],
+     "refused": "git.secret_scan"
+    }
+   ]
+  },
+  {
+   "name": "a push to a protected branch stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "codeflow": [
+      "hook",
+      "git-guard",
+      "--contract",
+      "3"
+     ],
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"git push origin main\"}, \"cwd\": \"{root}\"}",
+     "refused": "git.push_to_protected"
+    }
+   ]
+  },
+  {
+   "name": "a criterion removed without a reason stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "save": "reviewed",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "docs(records): drop AC-1"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "refused": "work.criteria_removal"
+    }
+   ]
+  },
+  {
+   "name": "product work without a task stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "feat/x",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "refused": "no `Task:` line"
+    }
+   ]
+  },
+  {
+   "name": "other work without a task",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": "notes.txt",
+     "text": "x\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: add notes"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "feat/x",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "milder": {
+      "refused": "no `Task:` line",
+      "by": "TSK-1832"
+     },
+     "warns": "applying the code checks"
+    }
+   ]
+  },
+  {
+   "name": "a request text with an id of the coordination ledger",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "save": "reviewed",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\nCloses FU-001.\n"
+     ],
+     "milder": {
+      "refused": "coord.ledger_citation",
+      "by": "TSK-1832"
+     },
+     "warns": "coord.ledger_citation (warn)"
+    }
+   ]
+  },
+  {
+   "name": "two `Task:` lines at pr_one_task block",
+   "policy": {
+    "pr_one_task": "block"
+   },
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "save": "reviewed",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "Task: TSK-002\n## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "milder": {
+      "refused": "the body has 2 `Task:` lines",
+      "by": "TSK-1832"
+     },
+     "warns": "the body has 2 `Task:` lines"
     }
    ]
   },
