@@ -496,6 +496,120 @@ try {
     if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
   });
 
+  // a254 (1a): before the repair flushOnHide sent no goodbye while a save was
+  // in flight and nothing else was queued, leaving the reloaded page read-only.
+  await runCase("reload while a save is held stays editable and keeps the note", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "Saved before.");
+    await waitSaved(page);
+    let heldSeen;
+    const waitHeld = new Promise((resolvePromise) => { heldSeen = resolvePromise; });
+    let releaseHeld;
+    const holdPromise = new Promise((resolvePromise) => { releaseHeld = resolvePromise; });
+    let heldOnce = false;
+    await page.route("**/app/api/draft/save", async (route) => {
+      const body = JSON.parse(route.request().postData() ?? "{}");
+      if (!body.goodbye && !heldOnce) {
+        heldOnce = true;
+        heldSeen();
+        await holdPromise;
+        await route.abort().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await saveNote(page, "Held in flight.");
+      await waitHeld;
+      await page.reload();
+    } finally {
+      releaseHeld();
+    }
+    await page.unroute("**/app/api/draft/save");
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page turned read-only while a save was held");
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    for (const body of ["Saved before.", "Held in flight."]) {
+      if (!bodies.includes(body)) throw new Error(`the draft lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+    await saveNote(page, "Written after reload.");
+    await waitSaved(page);
+  });
+
+  // a254 (1b): before the repair a claim that completed on the service after
+  // the browser aborted left a server-only writer id, locking out the page.
+  await runCase("a claim that completes after the page gave up still lets that page write", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    let abortedOnce = false;
+    await page.route("**/app/api/draft/claim", async (route) => {
+      if (!abortedOnce) {
+        abortedOnce = true;
+        await route.fetch();
+        await route.abort();
+        return;
+      }
+      await route.continue();
+    });
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    await until(
+      async () => (await page.getByTestId("other-window").count()) === 0
+        && !(await page.getByTestId("tool-whole-doc").isDisabled()),
+      15_000,
+      "the page to reclaim its own writer",
+    );
+    await saveNote(page, "Written after aborted claim.");
+    await waitSaved(page);
+    const kept = await serviceDraft(id);
+    if (!kept?.notes?.some((note) => note.body === "Written after aborted claim.")) {
+      throw new Error(`the note did not reach the draft: ${JSON.stringify(kept)}`);
+    }
+  });
+
+  // a254 (2): before the repair typing B while A was in flight caused goodbye B
+  // to send A's base_version and get a 409 once A landed first, losing B.
+  await runCase("close with A in flight and B typed keeps B when A lands first", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    let aLanded;
+    const waitALanded = new Promise((resolvePromise) => { aLanded = resolvePromise; });
+    let releaseA;
+    const holdA = new Promise((resolvePromise) => { releaseA = resolvePromise; });
+    let heldOnce = false;
+    await page.route("**/app/api/draft/save", async (route) => {
+      const body = JSON.parse(route.request().postData() ?? "{}");
+      if (!body.goodbye && !heldOnce) {
+        heldOnce = true;
+        await route.fetch();
+        aLanded();
+        await holdA;
+        await route.abort().catch(() => {});
+        return;
+      }
+      await route.continue();
+    });
+    try {
+      await saveNote(page, "Edit A.");
+      await waitALanded;
+      await saveNote(page, "Edit B.");
+      await page.reload();
+    } finally {
+      releaseA();
+    }
+    await page.unroute("**/app/api/draft/save");
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page turned read-only after goodbye");
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    for (const body of ["Edit A.", "Edit B."]) {
+      if (!bodies.includes(body)) throw new Error(`the draft lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+  });
+
   // P1: before the repair a first load that never answered kept the
   // review panel from starting at all.
   await runCase("a first load that hangs gives up after 5 seconds and the page starts", async () => {

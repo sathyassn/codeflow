@@ -2588,6 +2588,393 @@ mod tests {
         assert!(json_body(second_response).await.get("draft_version").is_none());
     }
 
+    async fn route_json(response: Response<Body>) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn goodbye_keeps_newest_edit_in_both_arrival_orders() {
+        // Order 1: in-flight save A lands first (version 0 -> 1), then goodbye B
+        // arrives with base_version 0 and must still store B and release writer.
+        let (_temp_a, state_a) = app_state();
+        let headers_a = application_headers(&state_a, true);
+        let claimed_a = claim_draft(
+            State(state_a.clone()),
+            headers_a.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        let writer_a =
+            Uuid::parse_str(route_json(claimed_a).await["writer"].as_str().unwrap()).unwrap();
+
+        let save_a = save_draft(
+            State(state_a.clone()),
+            headers_a.clone(),
+            Json(DraftSaveRequest {
+                writer: writer_a,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Edit A."})),
+                send_id: None,
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(save_a.status(), StatusCode::OK);
+        assert_eq!(route_json(save_a).await["version"], 1);
+
+        let goodbye_b = save_draft(
+            State(state_a.clone()),
+            headers_a,
+            Json(DraftSaveRequest {
+                writer: writer_a,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Edit B."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(goodbye_b.status(), StatusCode::OK);
+        assert_eq!(route_json(goodbye_b).await["version"], 2);
+        let stored_a = state_a.store.load_draft(state_a.session_id).unwrap();
+        assert_eq!(
+            stored_a.draft,
+            Some(serde_json::json!({"instruction": "Edit B."}))
+        );
+        assert_eq!(stored_a.version, 2);
+        assert_eq!(stored_a.writer, None);
+
+        // Order 2: goodbye B lands first (stores B and releases writer), then
+        // late save A of that same writer is refused and cannot overwrite B.
+        let (_temp_b, state_b) = app_state();
+        let headers_b = application_headers(&state_b, true);
+        let claimed_b = claim_draft(
+            State(state_b.clone()),
+            headers_b.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        let writer_b =
+            Uuid::parse_str(route_json(claimed_b).await["writer"].as_str().unwrap()).unwrap();
+
+        let first_b = save_draft(
+            State(state_b.clone()),
+            headers_b.clone(),
+            Json(DraftSaveRequest {
+                writer: writer_b,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Edit B."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(first_b.status(), StatusCode::OK);
+        assert_eq!(route_json(first_b).await["version"], 1);
+
+        let late_a = save_draft(
+            State(state_b.clone()),
+            headers_b,
+            Json(DraftSaveRequest {
+                writer: writer_b,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Edit A."})),
+                send_id: None,
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(late_a.status(), StatusCode::CONFLICT);
+        assert_eq!(route_json(late_a).await["state"], "other_window");
+        let stored_b = state_b.store.load_draft(state_b.session_id).unwrap();
+        assert_eq!(
+            stored_b.draft,
+            Some(serde_json::json!({"instruction": "Edit B."}))
+        );
+        assert_eq!(stored_b.version, 1);
+        assert_eq!(stored_b.writer, None);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)]
+    async fn goodbye_is_refused_for_foreign_expired_released_and_closed() {
+        let (_temp, state) = app_state();
+        let headers = application_headers(&state, true);
+        let claimed = claim_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        let writer =
+            Uuid::parse_str(route_json(claimed).await["writer"].as_str().unwrap()).unwrap();
+        let initial = serde_json::json!({"instruction": "Keep me."});
+        let saved = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 0,
+                draft: Some(initial.clone()),
+                send_id: None,
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+
+        // Foreign writer is refused.
+        let foreign = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer: Uuid::new_v4(),
+                base_version: 1,
+                draft: Some(serde_json::json!({"instruction": "Foreign."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(foreign.status(), StatusCode::CONFLICT);
+        assert_eq!(route_json(foreign).await["state"], "other_window");
+        assert_eq!(
+            state.store.load_draft(state.session_id).unwrap().draft,
+            Some(initial.clone())
+        );
+
+        // Expired lease is refused even for the recorded writer id.
+        let draft_path = state
+            .store
+            .session_dir(state.session_id)
+            .join("draft.json");
+        let mut stored = state.store.load_draft(state.session_id).unwrap();
+        stored.writer_seen_unix =
+            Some(now_unix().saturating_sub(crate::draft::WRITER_LEASE_SECONDS + 5));
+        write_json_atomic(&draft_path, &stored).unwrap();
+        let expired = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 1,
+                draft: Some(serde_json::json!({"instruction": "Expired."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(expired.status(), StatusCode::CONFLICT);
+        assert_eq!(route_json(expired).await["state"], "other_window");
+        assert_eq!(
+            state.store.load_draft(state.session_id).unwrap().draft,
+            Some(initial.clone())
+        );
+
+        // Released writer is refused.
+        stored.writer_seen_unix = Some(now_unix());
+        write_json_atomic(&draft_path, &stored).unwrap();
+        state
+            .store
+            .release_draft_writer(state.session_id, writer)
+            .unwrap();
+        let released = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 1,
+                draft: Some(serde_json::json!({"instruction": "Released."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(released.status(), StatusCode::CONFLICT);
+        assert_eq!(route_json(released).await["state"], "other_window");
+        assert_eq!(
+            state.store.load_draft(state.session_id).unwrap().draft,
+            Some(initial.clone())
+        );
+
+        // Closed session refuses goodbye even for a live claimed writer.
+        let reclaimed = claim_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        let live_writer =
+            Uuid::parse_str(route_json(reclaimed).await["writer"].as_str().unwrap()).unwrap();
+        state.store.close(state.session_id).unwrap();
+        let on_closed = save_draft(
+            State(state.clone()),
+            headers,
+            Json(DraftSaveRequest {
+                writer: live_writer,
+                base_version: 1,
+                draft: Some(serde_json::json!({"instruction": "Closed."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(on_closed.status(), StatusCode::GONE);
+        let final_stored = state.store.load_draft(state.session_id).unwrap();
+        assert_eq!(final_stored.draft, Some(initial));
+        assert_eq!(final_stored.writer, Some(live_writer));
+    }
+
+    #[tokio::test]
+    async fn goodbye_after_submit_changes_nothing() {
+        let (_temp, state) = app_state();
+        let headers = application_headers(&state, true);
+        let revision = state.store.load(state.session_id).unwrap().current_revision;
+        let claimed = claim_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftClaimRequest { force: true }),
+        )
+        .await;
+        let writer =
+            Uuid::parse_str(route_json(claimed).await["writer"].as_str().unwrap()).unwrap();
+        let event_id = Uuid::new_v4();
+
+        let saved = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Submitted words."})),
+                send_id: Some(event_id),
+                goodbye: false,
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+
+        let request: ReviewRequest = serde_json::from_value(serde_json::json!({
+            "writer": writer.to_string(),
+            "event_id": event_id.to_string(),
+            "session_id": state.session_id.to_string(),
+            "revision": revision,
+            "verdict": "approve",
+            "notes": [],
+        }))
+        .unwrap();
+        let submitted = submit_review(State(state.clone()), headers.clone(), Json(request)).await;
+        assert_eq!(submitted.status(), StatusCode::CREATED);
+
+        let draft_path = state
+            .store
+            .session_dir(state.session_id)
+            .join("draft.json");
+        let bytes_after_submit = std::fs::read(&draft_path).unwrap();
+
+        // A late pre-submit goodbye (older version, no send_id) changes nothing.
+        let late_stale = save_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 0,
+                draft: Some(serde_json::json!({"instruction": "Submitted words."})),
+                send_id: None,
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(late_stale.status(), StatusCode::OK);
+        assert_eq!(route_json(late_stale).await["state"], "already_sent");
+        assert_eq!(std::fs::read(&draft_path).unwrap(), bytes_after_submit);
+
+        // A goodbye carrying the submitted send_id on the current version also changes nothing.
+        let late_send_id = save_draft(
+            State(state.clone()),
+            headers,
+            Json(DraftSaveRequest {
+                writer,
+                base_version: 2,
+                draft: Some(serde_json::json!({"instruction": "Submitted words."})),
+                send_id: Some(event_id),
+                goodbye: true,
+            }),
+        )
+        .await;
+        assert_eq!(late_send_id.status(), StatusCode::OK);
+        assert_eq!(route_json(late_send_id).await["state"], "already_sent");
+        assert_eq!(std::fs::read(&draft_path).unwrap(), bytes_after_submit);
+    }
+
+    #[tokio::test]
+    async fn claim_accepts_client_writer_id_idempotently_and_rejects_bad_ids() {
+        let (_temp, state) = app_state();
+        let headers = application_headers(&state, true);
+        let writer = Uuid::new_v4();
+
+        let first_req: DraftClaimRequest = serde_json::from_value(serde_json::json!({
+            "force": false,
+            "writer": writer.to_string(),
+        }))
+        .expect("claim request accepts a page-generated writer id");
+        let first = claim_draft(State(state.clone()), headers.clone(), Json(first_req)).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(
+            route_json(first).await["writer"].as_str(),
+            Some(writer.to_string().as_str())
+        );
+
+        // Repeating the same claim (as after a 5-second browser abort) succeeds.
+        let repeat_req: DraftClaimRequest = serde_json::from_value(serde_json::json!({
+            "force": false,
+            "writer": writer.to_string(),
+        }))
+        .unwrap();
+        let repeat = claim_draft(State(state.clone()), headers.clone(), Json(repeat_req)).await;
+        assert_eq!(repeat.status(), StatusCode::OK);
+        assert_eq!(
+            route_json(repeat).await["writer"].as_str(),
+            Some(writer.to_string().as_str())
+        );
+
+        // A different page's writer id is still refused while this writer lives.
+        let foreign_req: DraftClaimRequest = serde_json::from_value(serde_json::json!({
+            "force": false,
+            "writer": Uuid::new_v4().to_string(),
+        }))
+        .unwrap();
+        let foreign = claim_draft(State(state.clone()), headers.clone(), Json(foreign_req)).await;
+        assert_eq!(foreign.status(), StatusCode::CONFLICT);
+
+        // Untrusted writer ids with wrong form, length, case or version are rejected.
+        for bad in [
+            "",
+            "not-a-uuid",
+            "00000000-0000-0000-0000-000000000000",
+            "550e8400-e29b-11d4-a716-446655440000",
+            &writer.to_string().to_uppercase(),
+            &format!("{{{writer}}}"),
+            &format!("{writer}x"),
+        ] {
+            let bad_req: DraftClaimRequest = serde_json::from_value(serde_json::json!({
+                "force": true,
+                "writer": bad,
+            }))
+            .unwrap();
+            let rejected = claim_draft(State(state.clone()), headers.clone(), Json(bad_req)).await;
+            assert_eq!(
+                rejected.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for writer id {bad:?}"
+            );
+        }
+    }
+
     /// AC-2, AC-3, AC-4 at the route: a stored answer gets a receipt, the
     /// same request replays it after a lost response, and each refusal has
     /// its I3 status and code and leaves the ledger unchanged.
