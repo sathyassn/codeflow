@@ -46,7 +46,7 @@ consequences of ADR-0079.
 
 ## Technical
 
-96 decisions, 3 with `status: superseded`. A
+98 decisions, 3 with `status: superseded`. A
 decision is proposed, then accepted, and may later be superseded; its
 content is never rewritten, and only `superseded_by` or a dated note is added.
 
@@ -137,6 +137,8 @@ Two pages link back to the decisions:
 | Durable work records | [ADR-0078](decisions/ADR-0078-a-planning-amendment-names-every-epic-it-changes.md) | A planning amendment names every epic it changes and carries its instruction text | accepted | none |
 | Durable work records | [ADR-0080](decisions/ADR-0080-a-completed-standalone-task-s-criteria-text-is-c.md) | A completed standalone task's criteria text is corrected by a planning records pull request | accepted | none |
 | Durable work records | [ADR-0084](decisions/ADR-0084-record-only-redactions-retain-acceptance-results.md) | Record-only redactions retain acceptance results and review provenance | proposed | none |
+| Durable work records | [ADR-0107](decisions/ADR-0107-task-closure-reports-hosted-results.md) | Task closure reports hosted results | proposed | none |
+| Durable work records | [ADR-NNNN](decisions/ADR-NNNN-the-board-export-calculates-the-state-of-work.md) | The board export calculates the state of work from its sources | proposed | none |
 | Session orientation and memory | [ADR-0013](decisions/ADR-0013-codex-orient-and-compaction-resilience.md) | Codex gets the orient digest (SessionStart); compaction resilience is a disposition, not a snapshot | accepted | none |
 | Design direction | [ADR-0043](decisions/ADR-0043-design-direction-contract.md) | make product and interface design direction an explicit proportionate contract | accepted | none |
 | Design direction | [ADR-0051](decisions/ADR-0051-bounded-design-sourcing-and-revision.md) | extend product design with bounded variation, trustworthy sourcing, and revision provenance | accepted | none |
