@@ -1236,26 +1236,16 @@ async fn save_draft(
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.save_draft(
+    match state.store.save_draft_with_goodbye(
         state.session_id,
         request.writer,
         request.base_version,
         request.draft,
         request.send_id,
+        request.goodbye,
     ) {
         Ok(crate::draft::DraftSave::Saved { version }) => {
             state.last_activity.store(now_unix(), Ordering::Release);
-            if request.goodbye {
-                if let Err(error) = state
-                    .store
-                    .release_draft_writer(state.session_id, request.writer)
-                {
-                    // The words are saved; the writing goes when the lease ends.
-                    eprintln!(
-                        "present: the draft was saved, but the writing was not given up: {error}"
-                    );
-                }
-            }
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
         }
         Ok(crate::draft::DraftSave::AlreadySent { version }) => {
@@ -1268,6 +1258,12 @@ async fn save_draft(
             *response.status_mut() = StatusCode::CONFLICT;
             response
         }
+        Err(PresentError::SessionClosed(_)) => typed_error(
+            StatusCode::GONE,
+            "session_closed",
+            "session is closed",
+            &serde_json::Value::Null,
+        ),
         Err(PresentError::InvalidRequest(message)) => {
             plain(StatusCode::UNPROCESSABLE_ENTITY, &message)
         }

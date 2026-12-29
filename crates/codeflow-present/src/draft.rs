@@ -59,6 +59,10 @@ pub struct StoredDraft {
     /// The event id of the review the page is about to send with these words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_id: Option<Uuid>,
+    /// The version at which storing a review last took the draft; a goodbye
+    /// based on any older version belongs to before that submit and is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub submitted_version: Option<u64>,
 }
 
 /// How long a writer that is not heard from keeps the writing: a window
@@ -200,6 +204,7 @@ impl SessionStore {
             saved_at_unix: now_unix()?,
             draft: None,
             send_id: None,
+            submitted_version: Some(version),
             ..stored
         };
         write_json_atomic(&self.draft_path(id), &taken)?;
@@ -233,6 +238,24 @@ impl SessionStore {
         draft: Option<serde_json::Value>,
         send_id: Option<Uuid>,
     ) -> Result<DraftSave> {
+        self.save_draft_with_goodbye(id, writer, base_version, draft, send_id, false)
+    }
+
+    /// Saves `draft` and, when `goodbye` is true, releases the writer in the
+    /// same atomic write under the same locks. A goodbye from the current live
+    /// writer is accepted even if an earlier in-flight save of that same
+    /// writer raised `current.version` meanwhile, so a late save cannot
+    /// overwrite it after release. A goodbye never passes for a foreign,
+    /// released or expired writer, or over a closed or submitted review.
+    pub fn save_draft_with_goodbye(
+        &self,
+        id: Uuid,
+        writer: Uuid,
+        base_version: u64,
+        draft: Option<serde_json::Value>,
+        send_id: Option<Uuid>,
+        goodbye: bool,
+    ) -> Result<DraftSave> {
         let draft = draft.filter(has_words);
         if let Some(value) = &draft {
             if !value.is_object() {
@@ -243,12 +266,30 @@ impl SessionStore {
         }
         let _project_lease = self.lock_project_mutation()?;
         let _lock = self.lock_session(id)?;
-        self.load(id)?;
+        let session = self.load(id)?;
+        if goodbye && session.status != SessionStatus::Active {
+            return Err(PresentError::SessionClosed(id.to_string()));
+        }
         let current = self.read_draft_unlocked(id)?;
-        if current.writer != Some(writer) {
+        let now = now_unix()?;
+        if current.writer != Some(writer) || (goodbye && current.writer_free(now)) {
             return Ok(DraftSave::OtherWindow);
         }
-        if current.version != base_version {
+        if goodbye {
+            if base_version > current.version {
+                return Ok(DraftSave::Stale {
+                    version: current.version,
+                });
+            }
+            if current
+                .submitted_version
+                .is_some_and(|submitted| base_version < submitted)
+            {
+                return Ok(DraftSave::AlreadySent {
+                    version: current.version,
+                });
+            }
+        } else if current.version != base_version {
             return Ok(DraftSave::Stale {
                 version: current.version,
             });
@@ -264,6 +305,11 @@ impl SessionStore {
             None => false,
         };
         if already_sent {
+            if goodbye {
+                return Ok(DraftSave::AlreadySent {
+                    version: current.version,
+                });
+            }
             draft = None;
             send_id = None;
         }
@@ -273,20 +319,28 @@ impl SessionStore {
                     version: current.version,
                 });
             }
+            if goodbye {
+                let released = StoredDraft {
+                    writer: None,
+                    writer_seen_unix: None,
+                    ..current
+                };
+                write_json_atomic(&self.draft_path(id), &released)?;
+            }
             return Ok(DraftSave::Saved {
                 version: current.version,
             });
         }
         let version = current.version.saturating_add(1);
-        let now = now_unix()?;
         let stored = StoredDraft {
             schema_version: 1,
             version,
             saved_at_unix: now,
             draft,
-            writer: Some(writer),
-            writer_seen_unix: Some(now),
+            writer: if goodbye { None } else { Some(writer) },
+            writer_seen_unix: if goodbye { None } else { Some(now) },
             send_id,
+            submitted_version: current.submitted_version,
         };
         // The bound is on the bytes of the file as written, the same bound
         // the read takes, so every draft accepted can be read back.
@@ -366,6 +420,7 @@ impl SessionStore {
                     writer: None,
                     writer_seen_unix: None,
                     send_id: None,
+                    submitted_version: None,
                 });
             }
             Err(error) => return Err(PresentError::io(&path, error)),
