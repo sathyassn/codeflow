@@ -460,6 +460,8 @@ records now warn instead of blocking; a review you have not sent is kept.
   later: an older one refuses a policy file that names the key. The rule looks
   at the command line, not into a script file, and does not cover service
   managers such as `launchctl` or `systemctl`.
+
+<!-- codeflow:release-impact patch -->
 - **The browser checks of the docs portal start Chromium with its sandbox.**
   An adopted portal gets this at its next `codeflow update`; on a machine that
   does not let Chromium start that way, such as some Linux systems,
