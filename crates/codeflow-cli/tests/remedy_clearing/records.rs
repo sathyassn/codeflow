@@ -531,7 +531,7 @@ fn clears_record_baseline_exempt() {
 }
 
 #[test]
-fn clears_record_shape_warning() {
+fn clears_record_shape() {
     let dir = planned();
     let root = project(&dir);
     let base = rev(&root, "HEAD");

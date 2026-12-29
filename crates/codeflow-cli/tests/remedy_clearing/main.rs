@@ -1029,7 +1029,7 @@ fn clears_pr_emoji() {
 }
 
 #[test]
-fn clears_pr_ledger_citation() {
+fn clears_coord_ledger_citation() {
     prove_body(
         "COORD_LEDGER_CITATION",
         DEFAULTS,
