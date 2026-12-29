@@ -1236,6 +1236,73 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
     assert!(!free.1.contains("`(must)`"), "{}", free.1);
 }
 
+/// A task pull request that removes its own task's record whole, or
+/// replaces it with a record under a new number, takes the target's
+/// `(must)` criteria away with it: it blocks, naming the old task and its
+/// criteria. An old task without a written mark keeps its answer: no
+/// removal finding.
+#[test]
+fn a_removed_or_renumbered_task_record_keeps_its_must_criteria() {
+    let dir = repo();
+    let root = dir.path();
+    let marked = "- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 (must) When asked, the system shall print its help.\n";
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", Some("EPC-001"), "main", "todo", marked),
+    );
+    commit(root, "docs(records): mark TSK-001 AC-1 and AC-3 as must");
+    let branch = "task/TSK-001-work";
+    git(root, &["switch", "-C", branch, "main"]);
+    write(root, "src/lib.rs", "pub fn work() {}\n");
+    commit(root, "feat: work");
+    let start = git_out(root, &["rev-parse", "HEAD"]);
+
+    for (what, renumbered) in [
+        ("the task record removed whole", false),
+        ("the task record replaced by a new number", true),
+    ] {
+        git(root, &["reset", "-q", "--hard", &start]);
+        git(root, &["rm", "-q", &record_path("TSK-001")]);
+        if renumbered {
+            write(
+                root,
+                &record_path("TSK-005"),
+                &task("TSK-005", Some("EPC-001"), "main", "todo", CRITERIA),
+            );
+        }
+        commit(root, "docs(records): take TSK-001's record away");
+        assert_blocks(
+            &ci_body(root, branch, "Task: TSK-001", ""),
+            what,
+            &[
+                "work.criteria_removal",
+                "TSK-001 removes its record, and with it AC-1, AC-3, which the target marks `(must)`",
+                "a reason in the pull request body does not lift this",
+            ],
+        );
+    }
+
+    // An old task without a written mark keeps the answer it had: the
+    // branch names no visible task record, and no removal finding.
+    let unmarked = "task/TSK-002-work";
+    git(root, &["switch", "-q", "-C", unmarked, "main"]);
+    git(root, &["rm", "-q", &record_path("TSK-002")]);
+    write(root, "src/lib.rs", "pub fn other() {}\n");
+    commit(root, "docs(records): take TSK-002's record away");
+    let plain = ci_body(root, unmarked, "Task: TSK-002", "");
+    assert_blocks(
+        &plain,
+        "an old task without marks removed",
+        &[
+            "work.task_record",
+            "does not identify a visible task record",
+        ],
+    );
+    assert!(!plain.1.contains("work.criteria_removal"), "{}", plain.1);
+    assert!(!plain.1.contains("`(must)`"), "{}", plain.1);
+}
+
 /// TSK-451 AC-3: any change to an epic's or another task's record in a
 /// task pull request needs a planning pull request, whatever field changes.
 #[test]

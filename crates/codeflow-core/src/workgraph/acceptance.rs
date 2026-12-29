@@ -4071,7 +4071,43 @@ fn own_task_findings(
         correctable,
         stacked,
     ));
+    // The own record removed whole, or replaced under a new number, is no
+    // record [`frozen_criteria`] visits at the head: its `(must)` criteria
+    // would leave unseen.
+    if !head.records.contains_key(id) {
+        found.extend(
+            target
+                .records
+                .get(id)
+                .filter(|record| record.kind == RecordKind::Task)
+                .and_then(removed_record_must),
+        );
+    }
     found
+}
+
+/// The [`REMOVAL_RULE`] refusal for a task record the pull request removes
+/// whole while the target's version, `before`, marks criteria `(must)`
+/// ([`Criterion::is_marked_must`]); `None` when it marks none.
+fn removed_record_must(before: &RecordView) -> Option<Finding> {
+    let must: Vec<&str> = before
+        .criteria
+        .items
+        .iter()
+        .filter(|item| item.is_marked_must())
+        .map(|item| item.id.as_str())
+        .collect();
+    (!must.is_empty()).then(|| Finding {
+        epic_record: None,
+        rule: REMOVAL_RULE,
+        message: format!(
+            "{} removes its record, and with it {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep {} with these criteria",
+            before.id,
+            must.join(", "),
+            before.path
+        ),
+        note: false,
+    })
 }
 
 /// The [`REMOVAL_RULE`] findings for the criteria of `old`, the target's
