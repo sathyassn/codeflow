@@ -242,7 +242,11 @@ fn finish(
             .map_err(|error| error.to_string())?
             .len()
             > 1;
-        if !merge && pull_request(&subject(repo, cursor)?).is_none() {
+        let completing_commit = matches!(landing, Landing::Commit(at) if cursor == at);
+        let target_landing = !completing_commit
+            && trusted(repo, cursor, tips)
+            && (merge || pull_request(&subject(repo, cursor)?).is_some());
+        if !target_landing {
             let paths = changed(repo, Some(parent), cursor)?;
             if let Some(path) = paths.iter().find(|path| !planning_or_record(path, task)) {
                 return Err(format!(

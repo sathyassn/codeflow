@@ -13,7 +13,7 @@ use crate::board::online::{closure_checks, ClosureChecks};
 use super::acceptance::{blob_at, later_change};
 use super::closure_criteria::{closure_criteria, ClosureCriteria};
 use super::closure_history::reopened_since_landing;
-use super::closure_patch::carries_reviewed_patch;
+use super::closure_patch::{carries_exact_reviewed_patch, carries_reviewed_patch};
 use super::lifecycle::{Graph, RecordView};
 use super::{history, RecordKind};
 
@@ -180,9 +180,18 @@ impl<'repo> TaskClosures<'repo> {
         };
         let reviewing = self.review(task, &landed, &checks, pr_head, source, landing)?;
         let reviewed = self.record_at(reviewing.0, task)?;
-        self.check_transport(&land_commit, source)?;
-        if let Some(head) = pr_head.filter(|head| *head != source) {
-            self.check_transport(&land_commit, head)?;
+        let exact_head = match pr_head {
+            Some(head) => Some(head),
+            None if witness != landing => history::parents(self.repo, &land_commit)
+                .map_err(|error| error.to_string())?
+                .get(1)
+                .copied(),
+            None => None,
+        };
+        let exact_source = witness == landing || exact_head == Some(source);
+        self.check_transport(&land_commit, source, exact_source)?;
+        if let Some(head) = exact_head.filter(|head| *head != source) {
+            self.check_transport(&land_commit, head, true)?;
         }
         let result = ClosureResult {
             landing: candidate.clone(),
@@ -307,14 +316,23 @@ impl<'repo> TaskClosures<'repo> {
             == tree(right).map_err(|error| error.to_string())?)
     }
 
-    fn check_transport(&self, landing: &git2::Commit<'_>, source: Oid) -> Result<(), String> {
+    fn check_transport(
+        &self,
+        landing: &git2::Commit<'_>,
+        source: Oid,
+        exact: bool,
+    ) -> Result<(), String> {
         let parent =
             history::parent_id(self.repo, landing, 0).map_err(|error| error.to_string())?;
         let base =
             history::merge_base(self.repo, source, parent).map_err(|error| error.to_string())?;
-        if !carries_reviewed_patch(self.repo, base, source, landing.id())
-            .map_err(|error| error.to_string())?
-        {
+        let carries = if exact {
+            carries_exact_reviewed_patch(self.repo, base, source, landing.id())
+        } else {
+            carries_reviewed_patch(self.repo, base, source, landing.id())
+        }
+        .map_err(|error| error.to_string())?;
+        if !carries {
             return Err("the landing does not carry the reviewed task change".into());
         }
         let mut commits = history::revwalk(self.repo).map_err(|error| error.to_string())?;
@@ -533,6 +551,87 @@ mod tests {
         assert!(matches!(
             TaskClosures::new(&repo, reverted, true).assess(&record, &|_| Ok(checks.clone())),
             Closure::Open(reason) if reason.contains("reverted")
+        ));
+    }
+
+    #[test]
+    fn tampered_squash_and_merge_landings_stay_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, base) = crate::git::repo_with_tree(
+            dir.path(),
+            &[(PATH.as_bytes(), OPEN.as_bytes()), (b"file", b"before")],
+        );
+        let head = crate::git::add_commit(&repo, &[(b"file", b"reviewed")]);
+        let reviewed = repo.find_commit(head).unwrap();
+        let parent = repo.find_commit(base).unwrap();
+        let sig = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        let reviewed_tree = reviewed.tree().unwrap();
+        let mut builder = repo.treebuilder(Some(&reviewed_tree)).unwrap();
+        builder
+            .insert("extra", repo.blob(b"unreviewed").unwrap(), 0o100_644)
+            .unwrap();
+        let tampered_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+        let record = RecordView::parse(RecordKind::Task, PATH, OPEN).unwrap();
+        let checks = ClosureChecks {
+            check: "codeflow gates".into(),
+            landing_green: Ok(Some(())),
+            request: Some(ClosureRequest {
+                head: head.to_string(),
+                body: String::new(),
+                reviews_heading: "Reviews".into(),
+                green: Ok(()),
+                approvals: vec![ClosureApproval {
+                    commit: head.to_string(),
+                    reviewer: "peer".into(),
+                }],
+                changes_requested: false,
+            }),
+        };
+        let expected_reason = "the landing does not carry the reviewed task change";
+
+        let squash = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "fix(work): show closing (TSK-1834) (#1)",
+                &tampered_tree,
+                &[&parent],
+            )
+            .unwrap();
+        assert_eq!(
+            TaskClosures::new(&repo, squash, true).assess(&record, &|_| Ok(checks.clone())),
+            Closure::Open(expected_reason.into())
+        );
+
+        let merge = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "Merge pull request #2 from owner/task/TSK-1834-work",
+                &tampered_tree,
+                &[&parent, &reviewed],
+            )
+            .unwrap();
+        assert_eq!(
+            TaskClosures::new(&repo, merge, true).assess(&record, &|_| Ok(checks.clone())),
+            Closure::Open(expected_reason.into())
+        );
+
+        let clean_merge = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "Merge pull request #3 from owner/task/TSK-1834-work",
+                &reviewed_tree,
+                &[&parent, &reviewed],
+            )
+            .unwrap();
+        assert!(matches!(
+            TaskClosures::new(&repo, clean_merge, true).assess(&record, &|_| Ok(checks.clone())),
+            Closure::Closed(_)
         ));
     }
 }

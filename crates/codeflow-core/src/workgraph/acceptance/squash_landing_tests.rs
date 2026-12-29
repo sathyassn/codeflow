@@ -105,6 +105,42 @@ impl Repo {
             &tips,
         )
     }
+
+    /// Bind a worktree completion over `HEAD`, trusting `tip` as the target line.
+    fn bind_worktree(
+        &self,
+        reviewed: Oid,
+        tip: Oid,
+    ) -> Option<Result<super::CompletionProof, String>> {
+        let repo = Repository::open(self.root()).unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+        let task = RecordView::parse(RecordKind::Task, RECORD, &record("complete")).unwrap();
+        let changed = [GitName::from_text(RECORD)];
+        let tips = RunBases::new([tip]).stacking();
+        squash_landing(
+            &repo,
+            &task,
+            Landing::Worktree {
+                head,
+                changed: &changed,
+            },
+            reviewed,
+            &tips,
+        )
+    }
+
+    /// Bind a committed completion at `commit`, trusting `tip` as the target line.
+    fn bind_commit(
+        &self,
+        reviewed: Oid,
+        commit: Oid,
+        tip: Oid,
+    ) -> Option<Result<super::CompletionProof, String>> {
+        let repo = Repository::open(self.root()).unwrap();
+        let task = RecordView::parse(RecordKind::Task, RECORD, &record("complete")).unwrap();
+        let tips = RunBases::new([tip]).stacking();
+        squash_landing(&repo, &task, Landing::Commit(commit), reviewed, &tips)
+    }
 }
 
 fn record(status: &str) -> String {
@@ -301,4 +337,67 @@ fn another_record_whose_status_moves_on_after_a_squash_still_passes() {
     repo.write(TARGET_RECORD, &target_record("in_progress"));
     repo.commit("docs(plan): start TSK-201");
     assert!(repo.bind(reviewed).expect("a landing").is_ok());
+}
+
+#[test]
+fn an_untrusted_request_subject_after_a_squash_is_refused() {
+    // Completing commit with (#999) changing product code is refused whether
+    // untrusted above tips or even when tips includes the completing commit.
+    let repo = Repo::new();
+    let reviewed = repo.reviewed_branch();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    let squash = repo.commit("feat: a (TSK-200) (#10)");
+    repo.git(&["switch", "-q", "-c", "chore/close-200"]);
+    repo.write(RECORD, &record("complete"));
+    repo.write("src/unreviewed.rs", "fn sneak() {}\n");
+    let completing = repo.commit("chore: complete TSK-200 (#999)");
+    for tip in [squash, completing] {
+        let landed = repo.bind_commit(reviewed, completing, tip);
+        let refusal = landed.expect("a landing").unwrap_err();
+        assert!(refusal.contains("src/unreviewed.rs"), "{refusal}");
+    }
+
+    // Untrusted commit with (#999) above tips under a worktree completion.
+    let repo = Repo::new();
+    let reviewed = repo.reviewed_branch();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    let squash = repo.commit("feat: a (TSK-200) (#10)");
+    repo.git(&["switch", "-q", "-c", "chore/untrusted-pr-subject"]);
+    repo.write("src/b.rs", "fn b() { unreviewed(); }\n");
+    repo.commit("feat: sneak in change (#999)");
+    let landed = repo.bind_worktree(reviewed, squash);
+    let refusal = landed.expect("a landing").unwrap_err();
+    assert!(refusal.contains("src/b.rs"), "{refusal}");
+}
+
+#[test]
+fn an_untrusted_merge_after_a_squash_is_refused() {
+    let repo = Repo::new();
+    let reviewed = repo.reviewed_branch();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    let squash = repo.commit("feat: a (TSK-200) (#10)");
+    repo.git(&["switch", "-q", "-c", "side/x"]);
+    repo.write("src/unreviewed.rs", "fn sneak() {}\n");
+    repo.commit("feat: unreviewed side work");
+    let squash_id = squash.to_string();
+    repo.git(&["switch", "-q", "-c", "chore/merge", &squash_id]);
+    repo.git(&["merge", "-q", "--no-ff", "-m", "Merge x", "side/x"]);
+    let landed = repo.bind_worktree(reviewed, squash);
+    let refusal = landed.expect("a landing").unwrap_err();
+    assert!(refusal.contains("src/unreviewed.rs"), "{refusal}");
+}
+
+#[test]
+fn a_trusted_merge_after_a_squash_still_passes() {
+    let repo = Repo::new();
+    let reviewed = repo.reviewed_branch();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    let squash = repo.commit("feat: a (TSK-200) (#10)");
+    repo.git(&["switch", "-q", "-c", "side/y"]);
+    repo.write("src/b.rs", "fn b() { other(); }\n");
+    repo.commit("feat: other branch work");
+    repo.git(&["switch", "-q", "main"]);
+    repo.git(&["merge", "-q", "--no-ff", "-m", "Merge y", "side/y"]);
+    let proof = repo.bind(reviewed).expect("a landing").expect("bound");
+    assert_eq!(proof.landing_merge, Some(squash));
 }
