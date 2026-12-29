@@ -8,27 +8,17 @@
     "idea": "The verdict in the work-start/v1 document sets the exit code: ready 0, refused 1, error 2, unknown 3.",
     "title": "Verdicts and exit codes",
     "kicker": "Asking work start",
-    "caption": "A refusal needs one answer that is no; unknown means no answer is no and at least one is unknown.",
+    "caption": "A refusal needs one answer that is no, and unknown means that no answer is no and at least one is unknown.",
     "states": [
       {
-        "name": "ready",
-        "mark": "done",
-        "means": "All three answers are yes"
+        "name": "verdict",
+        "mark": "state",
+        "means": "A verdict and its exit code"
       },
       {
-        "name": "refused",
-        "mark": "blocked",
-        "means": "At least one answer is no"
-      },
-      {
-        "name": "error",
-        "mark": "stop",
-        "means": "The command could not judge"
-      },
-      {
-        "name": "unknown",
-        "mark": "na",
-        "means": "No answer is no, one is unknown"
+        "name": "flows",
+        "mark": "trans",
+        "means": "Leads to"
       }
     ],
     "facts": [
@@ -65,124 +55,128 @@
     ],
     "wide": {
       "width": 720,
-      "height": 104,
+      "height": 196,
       "draw": [
         {
-          "state": "ready",
+          "state": "verdict",
           "shape": "rect",
           "x": 10,
-          "y": 30,
-          "w": 160,
-          "h": 48,
+          "y": 80,
+          "w": 150,
+          "h": 36,
+          "rx": 8,
+          "id": "v"
+        },
+        {
+          "text": "the verdict",
+          "x": 85,
+          "y": 103,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "v"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M162 92L338 28",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M162 96L338 74",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M162 100L338 120",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M162 104L338 166",
+          "head": "end",
+          "id": "f4"
+        },
+        {
+          "state": "verdict",
+          "shape": "rect",
+          "x": 340,
+          "y": 10,
+          "w": 290,
+          "h": 32,
           "rx": 8,
           "id": "a"
         },
         {
-          "text": "0 ready",
-          "x": 90,
-          "y": 50,
+          "text": "0 ready: all three yes",
+          "x": 485,
+          "y": 31,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "a"
           ]
         },
         {
-          "text": "all three yes",
-          "x": 90,
-          "y": 68,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "a"
-          ]
-        },
-        {
-          "state": "refused",
+          "state": "verdict",
           "shape": "rect",
-          "x": 190,
-          "y": 30,
-          "w": 160,
-          "h": 48,
+          "x": 340,
+          "y": 56,
+          "w": 290,
+          "h": 32,
           "rx": 8,
           "id": "b"
         },
         {
-          "text": "1 refused",
-          "x": 270,
-          "y": 50,
+          "text": "1 refused: one answer is no",
+          "x": 485,
+          "y": 77,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "b"
           ]
         },
         {
-          "text": "one answer is no",
-          "x": 270,
-          "y": 68,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "b"
-          ]
-        },
-        {
-          "state": "error",
+          "state": "verdict",
           "shape": "rect",
-          "x": 370,
-          "y": 30,
-          "w": 160,
-          "h": 48,
+          "x": 340,
+          "y": 102,
+          "w": 290,
+          "h": 32,
           "rx": 8,
           "id": "c"
         },
         {
-          "text": "2 error",
-          "x": 450,
-          "y": 50,
+          "text": "2 error: could not judge",
+          "x": 485,
+          "y": 123,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "c"
           ]
         },
         {
-          "text": "could not judge",
-          "x": 450,
-          "y": 68,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "c"
-          ]
-        },
-        {
-          "state": "unknown",
+          "state": "verdict",
           "shape": "rect",
-          "x": 550,
-          "y": 30,
-          "w": 160,
-          "h": 48,
+          "x": 340,
+          "y": 148,
+          "w": 290,
+          "h": 32,
           "rx": 8,
           "id": "d"
         },
         {
-          "text": "3 unknown",
-          "x": 630,
-          "y": 50,
+          "text": "3 unknown: none no, one unknown",
+          "x": 485,
+          "y": 169,
           "anchor": "middle",
-          "style": "strong",
-          "for": [
-            "d"
-          ]
-        },
-        {
-          "text": "none no, one unknown",
-          "x": 630,
-          "y": 68,
-          "anchor": "middle",
-          "style": "mute",
           "for": [
             "d"
           ]
@@ -194,124 +188,128 @@
       "drops": [],
       "marks": "same",
       "width": 360,
-      "height": 136,
+      "height": 228,
       "draw": [
         {
-          "state": "ready",
+          "state": "verdict",
           "shape": "rect",
           "x": 8,
           "y": 8,
-          "w": 165,
-          "h": 52,
+          "w": 200,
+          "h": 32,
+          "rx": 8,
+          "id": "v"
+        },
+        {
+          "text": "the verdict",
+          "x": 108,
+          "y": 29,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "v"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 40V72H46",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 40V116H46",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 40V160H46",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 40V204H46",
+          "head": "end",
+          "id": "f4"
+        },
+        {
+          "state": "verdict",
+          "shape": "rect",
+          "x": 48,
+          "y": 56,
+          "w": 300,
+          "h": 32,
           "rx": 8,
           "id": "a"
         },
         {
-          "text": "0 ready",
-          "x": 90,
-          "y": 30,
+          "text": "0 ready: all three yes",
+          "x": 198,
+          "y": 77,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "a"
           ]
         },
         {
-          "text": "all three yes",
-          "x": 90,
-          "y": 48,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "a"
-          ]
-        },
-        {
-          "state": "refused",
+          "state": "verdict",
           "shape": "rect",
-          "x": 187,
-          "y": 8,
-          "w": 165,
-          "h": 52,
+          "x": 48,
+          "y": 100,
+          "w": 300,
+          "h": 32,
           "rx": 8,
           "id": "b"
         },
         {
-          "text": "1 refused",
-          "x": 269,
-          "y": 30,
+          "text": "1 refused: one answer is no",
+          "x": 198,
+          "y": 121,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "b"
           ]
         },
         {
-          "text": "one answer is no",
-          "x": 269,
-          "y": 48,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "b"
-          ]
-        },
-        {
-          "state": "error",
+          "state": "verdict",
           "shape": "rect",
-          "x": 8,
-          "y": 72,
-          "w": 165,
-          "h": 52,
+          "x": 48,
+          "y": 144,
+          "w": 300,
+          "h": 32,
           "rx": 8,
           "id": "c"
         },
         {
-          "text": "2 error",
-          "x": 90,
-          "y": 94,
+          "text": "2 error: could not judge",
+          "x": 198,
+          "y": 165,
           "anchor": "middle",
-          "style": "strong",
           "for": [
             "c"
           ]
         },
         {
-          "text": "could not judge",
-          "x": 90,
-          "y": 112,
-          "anchor": "middle",
-          "style": "mute",
-          "for": [
-            "c"
-          ]
-        },
-        {
-          "state": "unknown",
+          "state": "verdict",
           "shape": "rect",
-          "x": 187,
-          "y": 72,
-          "w": 165,
-          "h": 52,
+          "x": 48,
+          "y": 188,
+          "w": 300,
+          "h": 32,
           "rx": 8,
           "id": "d"
         },
         {
-          "text": "3 unknown",
-          "x": 269,
-          "y": 94,
+          "text": "3 unknown: none no, one unknown",
+          "x": 198,
+          "y": 209,
           "anchor": "middle",
-          "style": "strong",
-          "for": [
-            "d"
-          ]
-        },
-        {
-          "text": "none no, one unknown",
-          "x": 269,
-          "y": 112,
-          "anchor": "middle",
-          "style": "mute",
           "for": [
             "d"
           ]

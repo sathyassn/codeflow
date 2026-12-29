@@ -22,7 +22,7 @@
       },
       {
         "name": "never",
-        "mark": "blocked",
+        "mark": "denied",
         "means": "What the read-only path never does"
       }
     ],

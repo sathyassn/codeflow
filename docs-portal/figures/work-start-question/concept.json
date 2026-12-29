@@ -18,17 +18,12 @@
       {
         "name": "answer",
         "mark": "state",
-        "means": "One of the three answers"
+        "means": "An answer, or the verdict the three give"
       },
       {
         "name": "flows",
         "mark": "trans",
         "means": "Leads to"
-      },
-      {
-        "name": "ready",
-        "mark": "done",
-        "means": "The verdict when all three are yes"
       }
     ],
     "facts": [
@@ -175,7 +170,7 @@
           "id": "g3"
         },
         {
-          "state": "ready",
+          "state": "answer",
           "shape": "rect",
           "x": 480,
           "y": 70,
@@ -316,7 +311,7 @@
           "id": "g1"
         },
         {
-          "state": "ready",
+          "state": "answer",
           "shape": "rect",
           "x": 8,
           "y": 198,
