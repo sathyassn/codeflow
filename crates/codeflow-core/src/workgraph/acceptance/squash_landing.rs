@@ -28,8 +28,8 @@
 use git2::{Oid, Repository};
 
 use super::{
-    blob_at, first_parent, is_ancestor_or_same, is_first_parent_ancestor, reviewed_part,
-    CompletionProof, Landing, StackingTips,
+    blob_at, first_parent, is_ancestor_or_same, is_first_parent_ancestor, is_other_record,
+    other_record_kept, reviewed_part, CompletionProof, Landing, StackingTips,
 };
 use crate::git::GitName;
 use crate::workgraph::classify::is_planning_path;
@@ -98,7 +98,7 @@ fn reviewed_landed_commit(
     if !names_request {
         return None;
     }
-    Some(finish(repo, task, landing, reviewed, reviewed))
+    Some(finish(repo, task, (landing, tips), reviewed, reviewed))
 }
 
 /// The reviewed commit is off the line; find the squashed commit that
@@ -135,7 +135,7 @@ fn squashed(
         };
         if let (true, Some(parent)) = (candidate, parent) {
             match same_change(repo, task, reviewed, at, parent) {
-                Ok(None) => return Some(finish(repo, task, landing, reviewed, at)),
+                Ok(None) => return Some(finish(repo, task, (landing, tips), reviewed, at)),
                 Ok(Some(problem)) => {
                     let named = match names_task(repo, at, &task.id) {
                         Ok(named) => named,
@@ -221,11 +221,12 @@ fn same_change(
     Ok(None)
 }
 
-/// The record and the commits after the landed commit decide the rest.
+/// The record and the commits after the landed commit decide the rest. A
+/// record that leaves after the landing is judged against `tips`.
 fn finish(
     repo: &Repository,
     task: &RecordView,
-    landing: Landing<'_>,
+    (landing, tips): (Landing<'_>, &[Oid]),
     reviewed: Oid,
     landed: Oid,
 ) -> Result<CompletionProof, String> {
@@ -242,12 +243,29 @@ fn finish(
             .len()
             > 1;
         if !merge && pull_request(&subject(repo, cursor)?).is_none() {
-            if let Some(path) = changed(repo, Some(parent), cursor)?
-                .iter()
-                .find(|path| !planning_or_record(path, task))
-            {
+            let paths = changed(repo, Some(parent), cursor)?;
+            if let Some(path) = paths.iter().find(|path| !planning_or_record(path, task)) {
                 return Err(format!(
                     "{cursor} changes {} after the landing {landed} of the reviewed commit {reviewed}; only merges, other request landings and planning records may follow it",
+                    path.display()
+                ));
+            }
+            // Another task's or an epic's record is judged as on the direct
+            // way: it may change its status and Closeout, and only a record
+            // the branch added itself may leave.
+            let tree = |oid: Oid| {
+                repo.find_commit(oid)
+                    .and_then(|commit| commit.tree())
+                    .map_err(|error| format!("cannot read the tree of {oid}: {error}"))
+            };
+            let (before, after) = (tree(parent)?, tree(cursor)?);
+            if let Some(path) = paths.iter().find(|path| {
+                path.bytes() != task.path.as_bytes()
+                    && is_other_record(path)
+                    && !other_record_kept(repo, (&before, &after), path, reviewed, tips)
+            }) {
+                return Err(format!(
+                    "{cursor} changes the record {} after the landing {landed} of the reviewed commit {reviewed}: a record the target holds may change only its status and Closeout after a review, and only a record the branch added itself may leave; review the result again",
                     path.display()
                 ));
             }

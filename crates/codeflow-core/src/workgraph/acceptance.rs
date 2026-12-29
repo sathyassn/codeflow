@@ -2492,12 +2492,7 @@ fn later_change_judged(
         .filter(|changed| {
             changed.bytes() != path.as_bytes()
                 && !other_records_onto.is_some_and(|targets| {
-                    is_other_record(changed)
-                        && changed.rule_text().is_ok_and(|path| {
-                            other_record_keeps_criteria(repo, (&before, &after), path, |removed| {
-                                added_by_branch(repo, reviewed, targets, path, removed)
-                            })
-                        })
+                    other_record_kept(repo, (&before, &after), changed, reviewed, targets)
                 })
         })
         .filter(|changed| {
@@ -2522,6 +2517,27 @@ fn later_change_judged(
     (reviewed_part(&then) != reviewed_part(completed)).then(|| {
         LaterChange::Other("the record changed outside its status and Closeout".to_string())
     })
+}
+
+/// Whether `changed`, a path that differs from `before` to `after` after a
+/// review made at `reviewed`, is another task or epic record that leaves
+/// the review standing ([`other_record_keeps_criteria`]), a record that
+/// leaves judged against `targets` ([`added_by_branch`]). The direct check
+/// ([`later_change_judged`]) and the squashed landing's commits after its
+/// landed commit (`squash_landing::finish`) both judge by it.
+pub(super) fn other_record_kept(
+    repo: &Repository,
+    (before, after): (&git2::Tree<'_>, &git2::Tree<'_>),
+    changed: &crate::git::GitName,
+    reviewed: Oid,
+    targets: &[Oid],
+) -> bool {
+    is_other_record(changed)
+        && changed.rule_text().is_ok_and(|path| {
+            other_record_keeps_criteria(repo, (before, after), path, |removed| {
+                added_by_branch(repo, reviewed, targets, path, removed)
+            })
+        })
 }
 
 /// Whether another planning record that changed after the review keeps its

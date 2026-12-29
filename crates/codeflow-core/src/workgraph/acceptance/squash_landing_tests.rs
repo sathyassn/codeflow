@@ -233,3 +233,72 @@ fn a_program_file_changed_after_the_review_is_refused() {
     let found = super::later_change(&git, RECORD, &completed, reviewed, head, &[reviewed]);
     assert_eq!(found.as_deref(), Some("src/a.rs changed"));
 }
+
+// ---------------------------------------------------------------------------
+// A record of the target removed or moved after the landing is a change,
+// through the squashed way as on the direct one.
+
+const TARGET_RECORD: &str = "project-management/tasks/TSK-201.md";
+
+fn target_record(status: &str) -> String {
+    record(status)
+        .replace("TSK-200", "TSK-201")
+        .replace("a works", "b works")
+}
+
+/// A repository whose `main` also holds another task's record.
+fn with_target_record() -> Repo {
+    let repo = Repo::new();
+    repo.write(TARGET_RECORD, &target_record("todo"));
+    repo.commit("docs(plan): file TSK-201");
+    repo
+}
+
+#[test]
+fn a_target_record_removed_after_the_landing_is_refused_both_ways() {
+    // Directly: the review of the landed commit, then a commit that removes
+    // the target's record.
+    let repo = with_target_record();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    let landed = repo.commit("feat: a (TSK-200) (#10)");
+    repo.git(&["rm", "-q", TARGET_RECORD]);
+    let head = repo.commit("docs(plan): remove TSK-201");
+    let git = Repository::open(repo.root()).unwrap();
+    let found = super::later_change(&git, RECORD, &record("complete"), landed, head, &[head]);
+    assert_eq!(
+        found.as_deref(),
+        Some("project-management/tasks/TSK-201.md changed")
+    );
+    let refusal = repo.bind(landed).expect("a landing").unwrap_err();
+    assert!(refusal.contains(TARGET_RECORD), "{refusal}");
+
+    // Through a squash: removed, and moved to another path.
+    for moved in [None, Some("project-management/tasks/TSK-201-moved.md")] {
+        let repo = with_target_record();
+        let reviewed = repo.reviewed_branch();
+        repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+        repo.commit("feat: a (TSK-200) (#10)");
+        match moved {
+            None => {
+                repo.git(&["rm", "-q", TARGET_RECORD]);
+            }
+            Some(to) => {
+                repo.git(&["mv", TARGET_RECORD, to]);
+            }
+        }
+        repo.commit("docs(plan): take TSK-201 away");
+        let refusal = repo.bind(reviewed).expect("a landing").unwrap_err();
+        assert!(refusal.contains(TARGET_RECORD), "{moved:?}: {refusal}");
+    }
+}
+
+#[test]
+fn another_record_whose_status_moves_on_after_a_squash_still_passes() {
+    let repo = with_target_record();
+    let reviewed = repo.reviewed_branch();
+    repo.write("src/a.rs", "fn a() { reviewed(); }\n");
+    repo.commit("feat: a (TSK-200) (#10)");
+    repo.write(TARGET_RECORD, &target_record("in_progress"));
+    repo.commit("docs(plan): start TSK-201");
+    assert!(repo.bind(reviewed).expect("a landing").is_ok());
+}
