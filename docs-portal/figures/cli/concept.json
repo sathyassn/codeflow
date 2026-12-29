@@ -5,10 +5,10 @@
     "family": "structure",
     "binding": "authored",
     "question": "What can the binary do, and which commands are never typed by hand?",
-    "idea": "Thirty-one subcommands cover six jobs. The settings presets, git hooks and CI run three commands for you.",
+    "idea": "Thirty-three subcommands cover six jobs. The settings presets, git hooks and CI run three commands for you.",
     "title": "The command surface, by job",
     "kicker": "Command reference",
-    "caption": "You type twenty-eight commands, and the wiring that init installs calls hook, git-hook and ci.",
+    "caption": "You type thirty commands, and the wiring that init installs calls hook, git-hook and ci.",
     "states": [
       {
         "name": "typed",
@@ -55,7 +55,7 @@
     ],
     "wide": {
       "width": 720,
-      "height": 326,
+      "height": 354,
       "draw": [
         {
           "text": "Scaffold",
@@ -565,31 +565,65 @@
           ]
         },
         {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 629,
+          "cy": 213,
+          "r": 7,
+          "id": "g3c5"
+        },
+        {
+          "text": "board",
+          "x": 645,
+          "y": 218,
+          "style": "mono",
+          "for": [
+            "g3c5"
+          ]
+        },
+        {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 124,
+          "cy": 241,
+          "r": 7,
+          "id": "g3c6"
+        },
+        {
+          "text": "goal",
+          "x": 140,
+          "y": 246,
+          "style": "mono",
+          "for": [
+            "g3c6"
+          ]
+        },
+        {
           "deco": "rule",
           "shape": "line",
           "x1": 16,
-          "y1": 236,
+          "y1": 264,
           "x2": 704,
-          "y2": 236
+          "y2": 264
         },
         {
           "text": "Delegate",
           "x": 16,
-          "y": 264,
+          "y": 292,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 124,
-          "cy": 259,
+          "cy": 287,
           "r": 7,
           "id": "g4c0"
         },
         {
           "text": "delegate",
           "x": 140,
-          "y": 264,
+          "y": 292,
           "style": "mono",
           "for": [
             "g4c0"
@@ -599,14 +633,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 242,
-          "cy": 259,
+          "cy": 287,
           "r": 7,
           "id": "g4c1"
         },
         {
           "text": "models",
           "x": 258,
-          "y": 264,
+          "y": 292,
           "style": "mono",
           "for": [
             "g4c1"
@@ -616,28 +650,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 16,
-          "y1": 282,
+          "y1": 310,
           "x2": 704,
-          "y2": 282
+          "y2": 310
         },
         {
           "text": "Present",
           "x": 16,
-          "y": 310,
+          "y": 338,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 124,
-          "cy": 305,
+          "cy": 333,
           "r": 7,
           "id": "g5c0"
         },
         {
           "text": "portal",
           "x": 140,
-          "y": 310,
+          "y": 338,
           "style": "mono",
           "for": [
             "g5c0"
@@ -647,14 +681,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 225,
-          "cy": 305,
+          "cy": 333,
           "r": 7,
           "id": "g5c1"
         },
         {
           "text": "present",
           "x": 241,
-          "y": 310,
+          "y": 338,
           "style": "mono",
           "for": [
             "g5c1"
@@ -668,7 +702,7 @@
       "marks": "same",
       "reason": "Each job stays one row of the same marks at phone width; its subcommands wrap under the job name instead of changing form.",
       "width": 360,
-      "height": 482,
+      "height": 510,
       "draw": [
         {
           "text": "Scaffold",
@@ -1178,31 +1212,65 @@
           ]
         },
         {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 201,
+          "cy": 385,
+          "r": 7,
+          "id": "g3c5"
+        },
+        {
+          "text": "board",
+          "x": 215,
+          "y": 390,
+          "style": "mono",
+          "for": [
+            "g3c5"
+          ]
+        },
+        {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 110,
+          "cy": 413,
+          "r": 7,
+          "id": "g3c6"
+        },
+        {
+          "text": "goal",
+          "x": 124,
+          "y": 418,
+          "style": "mono",
+          "for": [
+            "g3c6"
+          ]
+        },
+        {
           "deco": "rule",
           "shape": "line",
           "x1": 8,
-          "y1": 404,
+          "y1": 432,
           "x2": 352,
-          "y2": 404
+          "y2": 432
         },
         {
           "text": "Delegate",
           "x": 8,
-          "y": 428,
+          "y": 456,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 423,
+          "cy": 451,
           "r": 7,
           "id": "g4c0"
         },
         {
           "text": "delegate",
           "x": 124,
-          "y": 428,
+          "y": 456,
           "style": "mono",
           "for": [
             "g4c0"
@@ -1212,14 +1280,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 218,
-          "cy": 423,
+          "cy": 451,
           "r": 7,
           "id": "g4c1"
         },
         {
           "text": "models",
           "x": 232,
-          "y": 428,
+          "y": 456,
           "style": "mono",
           "for": [
             "g4c1"
@@ -1229,28 +1297,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 8,
-          "y1": 442,
+          "y1": 470,
           "x2": 352,
-          "y2": 442
+          "y2": 470
         },
         {
           "text": "Present",
           "x": 8,
-          "y": 466,
+          "y": 494,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 461,
+          "cy": 489,
           "r": 7,
           "id": "g5c0"
         },
         {
           "text": "portal",
           "x": 124,
-          "y": 466,
+          "y": 494,
           "style": "mono",
           "for": [
             "g5c0"
@@ -1260,14 +1328,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 201,
-          "cy": 461,
+          "cy": 489,
           "r": 7,
           "id": "g5c1"
         },
         {
           "text": "present",
           "x": 215,
-          "y": 466,
+          "y": 494,
           "style": "mono",
           "for": [
             "g5c1"
@@ -1299,7 +1367,7 @@
         ],
         [
           "Remember",
-          "`orient`, `status`, `recall`, `report`, `follow`",
+          "`orient`, `status`, `recall`, `report`, `follow`, `board`, `goal`",
           "none"
         ],
         [
