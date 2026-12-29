@@ -6515,6 +6515,17 @@ mod tests {
             "must not tell the user to clobber their manager: {}",
             r.message
         );
+        let text = warn_remedy(&r);
+        assert!(
+            text.contains("git commit -m \"chore: check the hooks\""),
+            "{text}"
+        );
+        assert!(text.contains("git.conflict_markers"), "{text}");
+        assert!(
+            text.contains("git commit --allow-empty -m \"unknown: check the hooks\""),
+            "{text}"
+        );
+        assert!(text.contains("git.commit_format"), "{text}");
     }
 
     /// A repo whose hooks another manager owns in `.husky`, each hook
@@ -6623,6 +6634,11 @@ mod tests {
                 "{label}: {text}"
             );
             assert!(text.contains("git.conflict_markers"), "{label}: {text}");
+            assert!(
+                text.contains("git commit --allow-empty -m \"unknown: check the hooks\""),
+                "{label}: {text}"
+            );
+            assert!(text.contains("git.commit_format"), "{label}: {text}");
         }
     }
 

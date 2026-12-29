@@ -3756,30 +3756,118 @@ fn clears_doctor_delegates() {
     );
 }
 
-/// TSK-147 round 4 F6: manager hooks that name every shim are a note,
-/// never a pass, because reading cannot show that a hook runs its shim. A
-/// note is not cleared by reading, so this proof shows the printed step is
-/// the confirmation: the same real git event is refused by a hook that
-/// runs its shim and accepted by each inactive form doctor cannot tell
-/// apart from it (the reviewer's probes).
-#[cfg(unix)]
-#[test]
-fn confirms_doctor_hook_wiring_unseen() {
-    // (label, the hook each shim gets, whether it runs the shim)
-    type Form<'a> = (&'a str, &'a dyn Fn(&str) -> String, bool);
-    use std::os::unix::fs::PermissionsExt;
+/// Extract the `commit-msg` confirmation command (`git commit --allow-empty ...`)
+/// printed inside a hook-wiring remedy block.
+fn printed_commit_msg_command(printed: &str, row: &str) -> String {
+    printed
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.starts_with("git commit --allow-empty"))
+        .unwrap_or_else(|| {
+            panic!("{row}: no `git commit --allow-empty ...` printed in:\n{printed}")
+        })
+        .to_string()
+}
+
+/// Outcome of running both printed hook-confirmation probes (`pre-commit`
+/// conflict marker and `commit-msg` unlisted type).
+struct HookConfirmation {
+    pre_commit_refused: bool,
+    pre_commit_output: String,
+    commit_msg_warned: bool,
+    commit_msg_output: String,
+}
+
+impl HookConfirmation {
+    fn confirmed(&self) -> bool {
+        self.pre_commit_refused && self.commit_msg_warned
+    }
+}
+
+/// Run the printed `pre-commit` conflict-marker probe and `commit-msg`
+/// unlisted-type probe, resetting any commits or staged files they leave
+/// behind so the branch stays clean.
+fn probe_both_hooks(root: &Path, pre_commit_cmd: &str, commit_msg_cmd: &str) -> HookConfirmation {
+    let pre_parts = words(pre_commit_cmd);
+    write(root, "hook-check.txt", "<<<<<<< check\n");
+    git(root, &["add", "hook-check.txt"]);
+    let pre_event = command(&pre_parts[0], root)
+        .args(&pre_parts[1..])
+        .output()
+        .unwrap();
+    let pre_commit_output = text(&pre_event);
+    if pre_event.status.success() {
+        git(root, &["reset", "-q", "--soft", "HEAD~1"]);
+    }
+    git(root, &["reset", "-q", "HEAD", "--", "hook-check.txt"]);
+    std::fs::remove_file(root.join("hook-check.txt")).unwrap();
+    let pre_commit_refused =
+        !pre_event.status.success() && pre_commit_output.contains("git.conflict_markers (block)");
+
+    let msg_parts = words(commit_msg_cmd);
+    let msg_event = command(&msg_parts[0], root)
+        .args(&msg_parts[1..])
+        .output()
+        .unwrap();
+    let commit_msg_output = text(&msg_event);
+    if msg_event.status.success() {
+        git(root, &["reset", "-q", "--soft", "HEAD~1"]);
+    }
+    let commit_msg_warned = commit_msg_output.contains("git.commit_format (warn)")
+        && commit_msg_output.contains("commit type \"unknown\"");
+
+    HookConfirmation {
+        pre_commit_refused,
+        pre_commit_output,
+        commit_msg_warned,
+        commit_msg_output,
+    }
+}
+
+/// A scaffolded repository whose hooks another manager (`.husky`) owns before
+/// `codeflow init`, switched to `feat/x`, with the list of codeflow shim names.
+fn unwired_husky_project() -> (tempfile::TempDir, PathBuf, Vec<String>) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("p");
     std::fs::create_dir(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     write(&root, ".husky/pre-commit", "#!/bin/sh\ntrue\n");
     git(&root, &["config", "core.hooksPath", ".husky"]);
-    codeflow(&root, &["init", "--yes", "--standard"]);
+    let out = codeflow(&root, &["init", "--yes", "--standard"]);
+    assert!(
+        read(&root, ".codeflow/project.toml").contains("git_hooks = \"unwired\""),
+        "{out}"
+    );
     let shims: Vec<String> = std::fs::read_dir(root.join(".codeflow/git-hooks"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     git(&root, &["switch", "-q", "-c", "feat/x"]);
+    (dir, root, shims)
+}
+
+#[cfg(unix)]
+fn write_exec_husky_hook(root: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = root.join(".husky").join(name);
+    std::fs::write(&path, body).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// TSK-147 round 4 F6: manager hooks that name every shim are a note,
+/// never a pass, because reading cannot show that a hook runs its shim. A
+/// note is not cleared by reading, so this proof shows the printed steps are
+/// the confirmation: both real git events (`pre-commit` conflict marker and
+/// `commit-msg` unlisted type) confirm only when the hooks run their shims
+/// live, and fail to confirm for each inactive form doctor cannot tell apart
+/// from live calls (the reviewer's probes).
+#[cfg(unix)]
+#[test]
+fn confirms_doctor_hook_wiring_unseen() {
+    // (label, the hook each shim gets, whether it runs the shim)
+    type Form<'a> = (&'a str, &'a dyn Fn(&str) -> String, bool);
+    let (_dir, root, shims) = unwired_husky_project();
     let call = |name: &str| format!(".codeflow/git-hooks/{name} \"$@\"");
     let forms: [Form; 8] = [
         (
@@ -3826,9 +3914,7 @@ fn confirms_doctor_hook_wiring_unseen() {
     ];
     for (label, hook, runs) in forms {
         for name in &shims {
-            let path = root.join(".husky").join(name);
-            std::fs::write(&path, hook(name)).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_exec_husky_hook(&root, name, &hook(name));
         }
         let out = doctor(&root, "hooks");
         let printed = block(&out, "wiring not verified").to_string();
@@ -3838,68 +3924,146 @@ fn confirms_doctor_hook_wiring_unseen() {
                 .any(|line| line.starts_with(&doctor_badge("note")) && line.contains("hooks")),
             "{label}: a note, never a pass:\n{out}"
         );
-        let step = printed_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN", None);
-        let parts = words(&step);
-        write(&root, "hook-check.txt", "<<<<<<< check\n");
-        git(&root, &["add", "hook-check.txt"]);
-        let event = command(&parts[0], &root)
-            .args(&parts[1..])
-            .output()
-            .unwrap();
+        let pre_step = printed_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN", None);
+        let msg_step = printed_commit_msg_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN");
+        let result = probe_both_hooks(&root, &pre_step, &msg_step);
         if runs {
-            assert!(!event.status.success(), "{label}: {}", text(&event));
             assert!(
-                text(&event).contains("git.conflict_markers"),
+                result.pre_commit_refused,
                 "{label}: {}",
-                text(&event)
+                result.pre_commit_output
+            );
+            assert!(
+                result.commit_msg_warned,
+                "{label}: {}",
+                result.commit_msg_output
+            );
+            assert!(result.confirmed(), "{label}: both hooks must confirm");
+        } else {
+            assert!(
+                !result.pre_commit_refused,
+                "{label}: {}",
+                result.pre_commit_output
+            );
+            if label != "masked failure" {
+                assert!(
+                    !result.commit_msg_output.contains("git.commit_format"),
+                    "{label}: {}",
+                    result.commit_msg_output
+                );
+            }
+            assert!(
+                !result.confirmed(),
+                "{label}: inactive hooks must not confirm (pre={}, msg={})",
+                result.pre_commit_output,
+                result.commit_msg_output
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+fn assert_pre_live_msg_dead(result: &HookConfirmation, label: &str) {
+    assert!(
+        result.pre_commit_refused,
+        "{label}: pre-commit should refuse: {}",
+        result.pre_commit_output
+    );
+    assert!(
+        !result.commit_msg_warned && !result.commit_msg_output.contains("git.commit_format"),
+        "{label}: dead commit-msg must not warn: {}",
+        result.commit_msg_output
+    );
+    assert!(
+        !result.confirmed(),
+        "{label}: pre-commit live + commit-msg dead must not confirm"
+    );
+}
+
+/// Confirming hook wiring requires BOTH `pre-commit` and `commit-msg` to run
+/// live: a project where `pre-commit` refuses conflict markers while
+/// `commit-msg` is dead must not count as confirmed.
+#[cfg(unix)]
+#[test]
+fn hook_wiring_confirmation_requires_both_pre_commit_and_commit_msg() {
+    let (_dir, root, shims) = unwired_husky_project();
+    for name in &shims {
+        if name == "commit-msg" {
+            // Names the shim after `exit 0`, so doctor emits the note.
+            write_exec_husky_hook(
+                &root,
+                name,
+                "#!/bin/sh\nexit 0\n.codeflow/git-hooks/commit-msg \"$@\"\n",
             );
         } else {
-            assert!(event.status.success(), "{label}: {}", text(&event));
-            git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
+            write_exec_husky_hook(
+                &root,
+                name,
+                &format!("#!/bin/sh\n.codeflow/git-hooks/{name} \"$@\"\n"),
+            );
         }
-        git(&root, &["reset", "-q", "HEAD", "--", "hook-check.txt"]);
-        std::fs::remove_file(root.join("hook-check.txt")).unwrap();
     }
+    let out = doctor(&root, "hooks");
+    let printed = block(&out, "wiring not verified").to_string();
+    assert_prints_row(&printed, "DOCTOR_HOOK_WIRING_UNSEEN");
+    let pre_step = printed_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN", None);
+    let msg_step = printed_commit_msg_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN");
+
+    // Pre-commit runs live, commit-msg exits before calling its shim.
+    let dead_after_exit = probe_both_hooks(&root, &pre_step, &msg_step);
+    assert_pre_live_msg_dead(&dead_after_exit, "commit-msg after exit");
+
+    // Pre-commit runs live, commit-msg is a bare stub (`true`).
+    write_exec_husky_hook(&root, "commit-msg", "#!/bin/sh\ntrue\n");
+    let dead_stub = probe_both_hooks(&root, &pre_step, &msg_step);
+    assert_pre_live_msg_dead(&dead_stub, "commit-msg stub");
+
+    // Wire commit-msg live as well: now both probes confirm.
+    write_exec_husky_hook(
+        &root,
+        "commit-msg",
+        "#!/bin/sh\n.codeflow/git-hooks/commit-msg \"$@\"\n",
+    );
+    let both_live = probe_both_hooks(&root, &pre_step, &msg_step);
+    assert!(
+        both_live.pre_commit_refused,
+        "{}",
+        both_live.pre_commit_output
+    );
+    assert!(
+        both_live.commit_msg_warned,
+        "{}",
+        both_live.commit_msg_output
+    );
+    assert!(
+        both_live.confirmed(),
+        "both pre-commit and commit-msg live must confirm"
+    );
 }
 
 #[test]
 fn clears_doctor_hook_manager() {
     // A project whose git hooks another manager owned before `codeflow init`,
     // which records them as unwired and leaves them alone.
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("p");
-    std::fs::create_dir(&root).unwrap();
-    git(&root, &["init", "-q", "-b", "main"]);
-    write(&root, ".husky/pre-commit", "#!/bin/sh\ntrue\n");
-    git(&root, &["config", "core.hooksPath", ".husky"]);
-    let out = codeflow(&root, &["init", "--yes", "--standard"]);
-    assert!(
-        read(&root, ".codeflow/project.toml").contains("git_hooks = \"unwired\""),
-        "{out}"
+    let (_dir, root, shims) = unwired_husky_project();
+    // While the manager's hooks do not call the shims, neither pre-commit nor
+    // commit-msg confirms.
+    let before = probe_both_hooks(
+        &root,
+        "git commit -m \"chore: check the hooks\"",
+        "git commit --allow-empty -m \"unknown: check the hooks\"",
     );
-    let shims: Vec<String> = std::fs::read_dir(root.join(".codeflow/git-hooks"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    git(&root, &["switch", "-q", "-c", "feat/x"]);
-    // A real git event: a commit of a file with a conflict marker, which
-    // the shipped policy refuses in every project. While the manager's
-    // hooks do not call the shims, git lets it through.
-    let bad_commit = || {
-        write(&root, "hook-check.txt", "<<<<<<< check\n");
-        git(&root, &["add", "hook-check.txt"]);
-        command("git", &root)
-            .args(["commit", "-q", "-m", "chore: check the hooks"])
-            .output()
-            .unwrap()
-    };
-    let unstage_check = || {
-        git(&root, &["reset", "-q", "HEAD", "--", "hook-check.txt"]);
-        std::fs::remove_file(root.join("hook-check.txt")).unwrap();
-    };
-    assert!(bad_commit().status.success(), "no shim runs yet");
-    git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
-    unstage_check();
+    assert!(
+        !before.pre_commit_refused,
+        "no shim runs yet: {}",
+        before.pre_commit_output
+    );
+    assert!(
+        !before.commit_msg_warned && !before.commit_msg_output.contains("git.commit_format"),
+        "no shim runs yet: {}",
+        before.commit_msg_output
+    );
+    assert!(!before.confirmed(), "no shim runs yet");
     let exec = |path: &Path| {
         #[cfg(unix)]
         {
@@ -3909,12 +4073,16 @@ fn clears_doctor_hook_manager() {
         #[cfg(not(unix))]
         let _ = path;
     };
+    let mut pre_cmd = String::new();
+    let mut msg_cmd = String::new();
     prove(
         "DOCTOR_HOOK_MANAGER",
         "another hook manager owns",
         || doctor(&root, "hooks"),
         |printed| {
             assert!(printed.contains("in .husky executable"), "{printed}");
+            pre_cmd = printed_command(printed, "DOCTOR_HOOK_MANAGER", Some("git commit"));
+            msg_cmd = printed_commit_msg_command(printed, "DOCTOR_HOOK_MANAGER");
             // Each manager hook calls its codeflow shim on a live line. The
             // call alone is not enough: TSK-147 round 3 F6 found a hook git
             // skips (not executable) passing on its text, so doctor must
@@ -3934,25 +4102,32 @@ fn clears_doctor_hook_manager() {
             {
                 let still = doctor(&root, "hooks");
                 assert!(still.contains("not executable"), "{still}");
+                let skipped = probe_both_hooks(&root, &pre_cmd, &msg_cmd);
                 assert!(
-                    bad_commit().status.success(),
-                    "git skips a hook that is not executable"
+                    !skipped.pre_commit_refused,
+                    "git skips a hook that is not executable: {}",
+                    skipped.pre_commit_output
                 );
-                git(&root, &["reset", "-q", "--soft", "HEAD~1"]);
-                unstage_check();
+                assert!(
+                    !skipped.commit_msg_warned
+                        && !skipped.commit_msg_output.contains("git.commit_format"),
+                    "git skips a hook that is not executable: {}",
+                    skipped.commit_msg_output
+                );
+                assert!(!skipped.confirmed());
             }
             for name in &shims {
                 exec(&root.join(".husky").join(name));
             }
         },
     );
-    // The same real git event is now refused by the codeflow shim.
-    let refused = bad_commit();
-    assert!(!refused.status.success(), "{}", text(&refused));
+    // Both printed confirmation probes now confirm the wired shims.
+    let after = probe_both_hooks(&root, &pre_cmd, &msg_cmd);
+    let pre_out = &after.pre_commit_output;
     assert!(
-        text(&refused).contains("git.conflict_markers (block)")
-            && text(&refused).contains("unresolved opening conflict marker"),
-        "{}",
-        text(&refused)
+        after.pre_commit_refused && pre_out.contains("unresolved opening conflict marker"),
+        "{pre_out}"
     );
+    assert!(after.commit_msg_warned, "{}", after.commit_msg_output);
+    assert!(after.confirmed(), "both hooks must confirm once wired");
 }
