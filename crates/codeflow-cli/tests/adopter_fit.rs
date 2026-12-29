@@ -272,8 +272,10 @@ fn trusted_dependabot_pr_passes_with_profile_sections() {
         all.contains("level pr_sections = block (configured)"),
         "{all}"
     );
+    // AI attribution warns by default for other projects (lean checks
+    // paper, "AI attribution, emoji" row); the shipped policy says warn.
     assert!(
-        all.contains("level ai_attribution = block (configured)"),
+        all.contains("level ai_attribution = warn (configured)"),
         "{all}"
     );
 }
@@ -462,8 +464,12 @@ fn a_profile_without_a_unit_name_leaves_the_bot_pr_refused() {
         DEPENDABOT_BODY,
     );
     let all = text(&out);
-    assert_eq!(out.status.code(), Some(1), "{all}");
-    assert!(all.contains("work.classification"), "{all}");
+    // A `block` for pr_one_task only warns since 4.4.0 (lean checks paper,
+    // line 70; policy reference `git.pr_one_task`): the profile supplies no
+    // Task line, so the request carries the one-task warning.
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(all.contains("work.one_task (warn)"), "{all}");
+    assert!(all.contains("level pr_one_task = warn"), "{all}");
     assert!(!all.contains("`Task:"), "{all}");
 }
 
@@ -494,8 +500,21 @@ fn a_profile_added_by_the_head_itself_is_not_trusted() {
     git(dir.path(), &["commit", "-m", "Widen my own checks"]);
     let out = ci_as(dir.path(), "mallory", "bot/x", DEPENDABOT_BODY);
     let all = text(&out);
-    assert_eq!(out.status.code(), Some(1), "{all}");
+    // The target's shipped policy judges: the Task line, the sections and
+    // the branch name only warn there (lean checks paper, line 70 and the
+    // form rows), so the request passes. The head's own profile and its
+    // `block` levels are not used: no profile applies and every section it
+    // would have filled is still named.
+    assert_eq!(out.status.code(), Some(0), "{all}");
     assert!(!all.contains("applies (actor"), "{all}");
+    for section in ["Summary", "Changes", "Reviews", "Testing"] {
+        assert!(
+            all.contains(&format!("missing required section '## {section}'")),
+            "{section}: {all}"
+        );
+    }
+    assert!(all.contains("git.branch_naming (warn)"), "{all}");
+    assert!(all.contains("work.one_task (warn)"), "{all}");
 }
 
 /// Codex review F3: the enforcing job runs from the target checkout. A head
@@ -797,8 +816,10 @@ fn first_install_diagnoses_the_kept_template_and_warns_until_decided() {
         all.contains("missing required section '## Summary'"),
         "{all}"
     );
+    // The installed policy holds the shipped commit_format, warn (lean
+    // checks paper, line 55).
     assert!(
-        all.contains("level commit_format = block (configured)"),
+        all.contains("level commit_format = warn (configured)"),
         "{all}"
     );
 
@@ -982,7 +1003,13 @@ fn the_lighter_rules_command_moves_only_the_named_keys_once() {
             "{key}: {all}"
         );
     }
-    assert!(expected.contains("\"commit_format\": \"block\""));
+    // commit_format is no rule this command moves; the shipped policy holds
+    // it at warn (lean checks paper, line 55), and it stays as it was.
+    assert!(
+        expected.contains("\"commit_format\": \"warn\""),
+        "{expected}"
+    );
+    assert!(!all.contains("moved git.commit_format"), "{all}");
     // Which policy judges: a pull request may target another branch.
     assert!(
         all.contains("judges a pull request by the policy of its target branch"),
@@ -1751,11 +1778,22 @@ fn a_profile_the_judging_policy_revoked_no_longer_applies() {
     );
     let out = ci_dependabot_judged_by_main(dir.path());
     let all = text(&out);
-    assert_eq!(out.status.code(), Some(1), "{all}");
+    // The shipped policy main now holds lets the Task line, the sections
+    // and the branch name only warn (lean checks paper, line 70 and the form
+    // rows); the revoked profile is not used: it does not apply and each
+    // section it would have filled is still named.
+    assert_eq!(out.status.code(), Some(0), "{all}");
     assert!(
         !all.contains("automation profile 'dependabot' applies"),
         "{all}"
     );
+    for section in ["Summary", "Changes", "Reviews", "Testing"] {
+        assert!(
+            all.contains(&format!("missing required section '## {section}'")),
+            "{section}: {all}"
+        );
+    }
+    assert!(all.contains("work.one_task (warn)"), "{all}");
 }
 
 #[test]
