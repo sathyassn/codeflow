@@ -443,8 +443,10 @@ fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
     init(&root, "--minimal");
 
     // Direct commit-msg hook invocation: unknown type warns under 4.4.0
-    // defaults; valid conventional message passes cleanly.
-    let bad = root.join("bad-msg.txt");
+    // defaults; valid conventional message passes cleanly. The message is in
+    // git's own file, so commit-msg secret-scan file classification does not
+    // refuse an unknown path.
+    let bad = root.join(".git/COMMIT_EDITMSG");
     std::fs::write(&bad, "unknown: add a feature\n").unwrap();
     let bad_out = codeflow(&root, &["git-hook", "commit-msg", bad.to_str().unwrap()]);
     let bad_msg = format!(
