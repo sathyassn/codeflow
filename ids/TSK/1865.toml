@@ -1,0 +1,11 @@
+id = "TSK-1865"
+uid = "761f40b5-3cf0-4841-8a4e-5e98693a69ec"
+kind = "TSK"
+title = "Support recorded exceptions in CodeFlow policy checks (4.4.1)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T20:07:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
