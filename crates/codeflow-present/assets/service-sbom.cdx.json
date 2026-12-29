@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-5A3BOLIW.js.br",
-      "name": "service/app-5A3BOLIW.js.br",
+      "bom-ref": "service/app-4A3APP3E.js.br",
+      "name": "service/app-4A3APP3E.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "ba13d75d835b246ee2c4be61b5a4188c3dde775c44c88125d2cf760944416743"
+          "content": "01aa7a327a5de581c53a1f964a0fec7de9425b39ee7604a7a097754d6c9da11e"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-5A3BOLIW.js.gz",
-      "name": "service/app-5A3BOLIW.js.gz",
+      "bom-ref": "service/app-4A3APP3E.js.gz",
+      "name": "service/app-4A3APP3E.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "5463586a6642b56b1a73417a304ae075ac3ebd2cb2e327ab6b7d91d601ac9d31"
+          "content": "f9861fe127ae48337c27602adb66ab1b58b24a00fe4df16fb2908695d2ff95b4"
         }
       ]
     },
