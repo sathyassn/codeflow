@@ -4319,6 +4319,9 @@ fn visual_requirements_are_hard_and_owned_by_the_grammar_and_method() {
             .iter()
             .filter(|entry| entry.0 == pack)
             .map(|entry| entry.2)
+            // A pack may also grade a shared output or presentation rule
+            // (CF-OUT-003, CF-PRES-004); this check is about its own ids.
+            .filter(|id| id.starts_with(prefix))
             .collect();
         let requirement_ids: BTreeSet<&str> = matching
             .iter()
