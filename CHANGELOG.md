@@ -74,6 +74,13 @@ records now warn instead of blocking; a review you have not sent is kept.
   there installs only the look and the two tables.
 
 <!-- codeflow:release-impact minor -->
+- **The session guidance names cf-ui only where the repository chose it.**
+  The rules shown again after a compaction, a resume or a fork list the
+  `cf-ui` skill only when `[ui] parts` in `.codeflow/project.toml` chose
+  it. A wrong value there is reported first, and the usual guidance
+  follows as if no part were chosen.
+
+<!-- codeflow:release-impact minor -->
 - **`codeflow report checks` shows which checks stopped work, how often, and
   what recorded test runs cost.** Over the last 14 days, or `--since` and
   `--until`, it counts the stops of each rule from the refusals ledger,
@@ -118,6 +125,12 @@ records now warn instead of blocking; a review you have not sent is kept.
   `Tasks:` or `Refs:` line, or a merged task branch; a plain mention names
   nothing. CodeFlow 4.3.0 and older write nothing: their `work next` shows
   such a task as "merged but not closed".
+
+<!-- codeflow:release-impact minor -->
+- **A task left open for lack of a current review says how to close it.**
+  When no current review names the reviewed result, the reason CodeFlow
+  gives for leaving the task open ends with "review the landed result
+  again"; a new review of the landed result lets it close.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow update --plan` shows what an update would add, change, delete or
@@ -218,10 +231,34 @@ records now warn instead of blocking; a review you have not sent is kept.
   besides the task's own record changed between the reviewed commit and the
   head. Now a change to another task or epic record at its usual place
   under `project-management/`, kept as an ordinary file, is accepted when
-  its acceptance criteria read the same, or when the whole record was added
-  or removed. A program, a link or any other file there still counts. A change to code, or to another record's criteria,
-  still refuses completion. A reviewed pin that a later task builds on still
-  covers only changes to its own record's status and Closeout.
+  its acceptance criteria read the same, when the whole record was added,
+  or when a record that the branch itself added after its base with the
+  target is removed again. A record that the target already holds counts
+  as a change when it is removed, moved or renamed, even when it keeps its
+  id and its text. The same holds for a record of the target that the
+  branch moved or renamed before the review and removed after it, because
+  a record is known by its file name, its id and its uid at any path on
+  the target, and for a standalone task that nothing depends on. Once the
+  epic line carries the completion, the line is read as it stood before
+  that work landed on it, so the branch's own follow-up record can still
+  be removed. A squashed landing judges the commits after it by the same
+  rule. A program, a link or any other file there still counts. A change
+  to code, or to another record's criteria, still refuses completion. A
+  reviewed pin that a later task builds on still covers only changes to
+  its own record's status and Closeout.
+
+<!-- codeflow:release-impact patch -->
+- **Known limits until 4.4.1.** Two removals of another record after a
+  review are judged too leniently. After a squash or merge landing, a
+  record of the target that a later merge or a later pull request removes
+  does not cancel the review. A record that the target added after the
+  branch began, kept by the squash and removed later, can be taken for the
+  branch's own record. In four other cases completion asks for a new
+  review: when a branch removes its own follow-up record after the review
+  and is then squashed; when a record of the target cannot be read; when
+  the work reached the line by a fast-forward and the branch removed its
+  own follow-up record; and when, after a squash, a commit without a pull
+  request number changes another task's criteria.
 
 <!-- codeflow:release-impact patch -->
 - **Before changing a name, guide or skill, find the tests that refer to it.**
@@ -251,9 +288,18 @@ records now warn instead of blocking; a review you have not sent is kept.
   has those levels at `"warn"`. A project that has set `git.pr_one_task` to
   `"block"` gets only a warning from 4.4.0 until 4.4.1; from 4.4.1 on its
   setting blocks again. A pull request whose class cannot be worked out is
-  judged as code, the strictest class. Taking an acceptance criterion out of a
-  task without a reason in the pull request body only warns, and the reviewer
-  decides on the scope.
+  judged as code, the strictest class. Taking an unmarked acceptance
+  criterion out of a task without a reason in the pull request body only
+  warns, naming the criterion, and the reviewer decides on the scope,
+  although the task template reads a criterion without a mark as "must". A
+  task pull request that deletes a criterion the target marks `(must)`, or
+  removes or changes that mark, is blocked, and a reason in the pull
+  request body does not lift it. A task pull request that removes its own
+  task's record whole, or replaces it with a record under a new number, is
+  blocked the same way when the target's record marks criteria `(must)`,
+  and the refusal names them. Each refusal names the two ways out: keep the
+  criterion with its own number and its mark, or change it through a
+  planning amendment.
 
 ### Fixed
 
@@ -294,6 +340,15 @@ records now warn instead of blocking; a review you have not sent is kept.
   the meantime keeps its new content there and is named in the output.
   Anything else untracked, such as an empty folder, stays where it is and is
   named too.
+
+<!-- codeflow:release-impact patch -->
+- **A spike branch outside its scope is named even when the tracking
+  state cannot be read.** Before, `codeflow ci` blocked on the unreadable
+  tracking state without judging the paths of a `spike/` branch. Now it
+  also blocks with the spike finding, which names the paths outside the
+  spike's scope. Because the task record
+  cannot be read then, only findings under `docs/research/` count as
+  inside the scope.
 
 <!-- codeflow:release-impact minor -->
 - **A review you have not sent is kept when the window closes, when the agent
