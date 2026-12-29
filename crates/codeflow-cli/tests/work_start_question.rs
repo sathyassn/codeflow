@@ -96,16 +96,9 @@ impl Fixture {
     fn add_origin(&self) {
         let root = self.root();
         let origin = self.parent.path().join("origin.git");
-        git(
-            self.parent.path(),
-            &[
-                "clone",
-                "-q",
-                "--bare",
-                root.to_str().unwrap(),
-                origin.to_str().unwrap(),
-            ],
-        );
+        codeflow_fixture::clone(self.parent.path(), &root, &origin)
+            .bare()
+            .run();
         git(
             &root,
             &["remote", "add", "origin", origin.to_str().unwrap()],

@@ -711,7 +711,9 @@ fn a_shallow_clone_gives_an_unknown_approval() {
     let dir = repository("todo");
     let clone = tempfile::tempdir().unwrap();
     let source = format!("file://{}", dir.path().display());
-    git(clone.path(), &["clone", "-q", "--depth", "1", &source, "."]);
+    codeflow_fixture::clone(clone.path(), &source, ".")
+        .depth(1)
+        .run();
     let goal = show_json(clone.path());
     let approval = &goal["value"]["approval"];
     assert!(approval["value"].is_null(), "{approval}");

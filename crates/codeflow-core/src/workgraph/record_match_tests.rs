@@ -407,11 +407,9 @@ fn a_shallow_clone_is_not_known_and_never_clean() {
     repo.work("src/i.rs", "feat: work (TSK-111)");
     let clone = tempfile::tempdir().unwrap();
     let url = format!("file://{}", repo.root().display());
-    let out = history::command()
-        .args(["clone", "-q", "--depth", "1", &url])
-        .arg(clone.path().join("c"))
-        .output()
-        .unwrap();
+    let out = codeflow_fixture::clone(clone.path(), &url, "c")
+        .depth(1)
+        .output();
     assert!(
         out.status.success(),
         "{}",
