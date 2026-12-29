@@ -2506,8 +2506,8 @@ fn later_change_judged(
 }
 
 /// Whether another planning record that changed after the review keeps its
-/// `## Acceptance Criteria` section line for line: a new record does, a
-/// removed or unreadable one does not. TSK-1859 AC-11 lets another record's
+/// `## Acceptance Criteria` section line for line: a record added or
+/// removed whole passes here, an unreadable one does not. TSK-1859 AC-11 lets another record's
 /// status or Closeout move on after a review; a changed or weaker criterion
 /// of another task still counts against the binding ("Scope weakened on
 /// another task" keeps blocking).
@@ -2527,7 +2527,11 @@ fn other_record_keeps_criteria(
         String::from_utf8(bytes).map(Some).map_err(|_| ())
     };
     match (text(before), text(after)) {
-        (Ok(None), Ok(Some(_))) => true,
+        // A record added or removed whole: what it does to the target's
+        // scope is judged over the range by the criteria rules
+        // (`work.criteria_frozen`), as a follow-up record that leaves its
+        // pull request (TSK-1859 AC-11).
+        (Ok(None), Ok(Some(_))) | (Ok(Some(_)), Ok(None)) => true,
         (Ok(Some(old)), Ok(Some(new))) => criteria_section(&old) == criteria_section(&new),
         _ => false,
     }
