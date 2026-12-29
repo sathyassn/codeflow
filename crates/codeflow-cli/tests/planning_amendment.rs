@@ -1220,23 +1220,27 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
     );
     assert!(!kept.1.contains("work.criteria_removal"), "{}", kept.1);
 
-    // A task the branch adds itself is free: its must criterion may go.
+    // A task the branch adds itself is free: its must criterion may go, and
+    // the pull request passes. It is a standalone task, which carries its
+    // own record on its branch, and a maintainer registers its id.
     let new_branch = "task/TSK-004-new";
     git(root, &["switch", "-q", "-C", new_branch, "main"]);
     write(
         root,
         &record_path("TSK-004"),
-        &task("TSK-004", Some("EPC-001"), "main", "todo", marked),
+        &task("TSK-004", None, "main", "todo", marked),
     );
     write(root, "src/lib.rs", "pub fn new_work() {}\n");
     commit(root, "feat: new work with its record");
     write(
         root,
         &record_path("TSK-004"),
-        &task("TSK-004", Some("EPC-001"), "main", "todo", deleted),
+        &task("TSK-004", None, "main", "todo", deleted),
     );
     commit(root, "docs(records): drop AC-1 of the new task");
+    assert!(run(root, &["ids", "seed"]).0, "ids seed");
     let free = ci_body(root, new_branch, "Task: TSK-004", "");
+    assert_passes(&free, "a task the branch adds itself", &[]);
     assert!(!free.1.contains("work.criteria_removal"), "{}", free.1);
     assert!(!free.1.contains("`(must)`"), "{}", free.1);
 }
