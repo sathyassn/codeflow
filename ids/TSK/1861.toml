@@ -1,0 +1,11 @@
+id = "TSK-1861"
+uid = "0d41def2-4093-4d80-b8fb-bd280997c6c3"
+kind = "TSK"
+title = "Add JSON output for programmatically read CLI commands (4.5.0)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T17:37:32Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
