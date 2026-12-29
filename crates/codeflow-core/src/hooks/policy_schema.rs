@@ -781,7 +781,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of CI's evidence check for tasks serving an epic journey.",
-        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. TSK-1822 adds off, which skips acceptance binding and records `binding: not checked`. Taking an unmarked acceptance criterion out of a task without a reason in the pull request body only warns (`work.criteria_removal`), at every level, although the template reads no mark as `(must)`; the reviewer decides on the scope. A task pull request that deletes a criterion the target's record marks `(must)`, or takes its mark off, blocks at every level, and a reason in the body does not lift that; a task the branch adds itself is free, and a planning amendment keeps its own rules.",
+        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an unmarked acceptance criterion out of a task without a reason in the pull request body only warns (`work.criteria_removal`), at every level, although the template reads no mark as `(must)`; the reviewer decides on the scope. A task pull request that deletes a criterion the target's record marks `(must)`, or takes its mark off, blocks at every level, and a reason in the body does not lift that; a task the branch adds itself is free, and a planning amendment keeps its own rules.",
     },
     KeySpec {
         path: "git.work_planning",
@@ -2031,6 +2031,25 @@ mod tests {
             .unwrap()
             .valid
             .contains("task"));
+    }
+
+    /// A key's notes never promise a level its values do not take:
+    /// `git.work_records` takes only block and warn, so its notes may not
+    /// say that an `off` level was added.
+    #[test]
+    fn notes_promise_no_off_level_a_key_does_not_take() {
+        for key in schema() {
+            if let KeyKind::Enum(values) = key.kind {
+                if !values.contains(&"off") {
+                    assert!(
+                        !key.notes.contains("adds off"),
+                        "{}: {}",
+                        key.path,
+                        key.notes
+                    );
+                }
+            }
+        }
     }
 
     /// Collect every dotted leaf path in a serialized policy JSON object.
