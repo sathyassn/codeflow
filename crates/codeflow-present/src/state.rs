@@ -2190,7 +2190,7 @@ impl SessionStore {
         self.session_dir(id).join("events.jsonl")
     }
 
-    fn lock_project_mutation(&self) -> Result<File> {
+    pub(crate) fn lock_project_mutation(&self) -> Result<File> {
         let sessions = self.root.join("sessions");
         create_private_dir_all(&sessions)?;
         let path = sessions.join(PROJECT_MUTATION_LOCK);

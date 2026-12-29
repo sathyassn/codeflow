@@ -118,6 +118,10 @@ impl SessionStore {
     /// that opens) it takes the writing only when no window writes, and
     /// returns `None` otherwise; with `force` (Edit here) it always does.
     pub fn claim_draft(&self, id: Uuid, force: bool) -> Result<Option<(StoredDraft, Uuid)>> {
+        // Hold the project mutation lock before the session lock, matching
+        // every other atomic writer so project-wide temp cleanup and size
+        // scans cannot race with `.draft.json.<uuid>.tmp`.
+        let _project_lease = self.lock_project_mutation()?;
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let mut stored = self.read_draft_unlocked(id)?;
@@ -135,6 +139,7 @@ impl SessionStore {
     /// Whether `writer` still writes this session's draft; when it does, it
     /// is counted as heard from now.
     pub fn touch_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<bool> {
+        let _project_lease = self.lock_project_mutation()?;
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let mut stored = self.read_draft_unlocked(id)?;
@@ -155,6 +160,7 @@ impl SessionStore {
     /// A closing window gives the writing up, so the next window to open
     /// writes at once.
     pub fn release_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<()> {
+        let _project_lease = self.lock_project_mutation()?;
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let mut stored = self.read_draft_unlocked(id)?;
@@ -232,6 +238,7 @@ impl SessionStore {
                 ));
             }
         }
+        let _project_lease = self.lock_project_mutation()?;
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let current = self.read_draft_unlocked(id)?;
