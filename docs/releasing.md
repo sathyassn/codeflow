@@ -406,10 +406,9 @@ Work through each section below that your release touches.
 
 ### Cross-build toolchain
 
-Release CI uses native cargo-dist runners for macOS, Linux and Windows. Each
-binary links against its platform SDK and can be exercised there. For an
-earlier host-agnostic target lint and build check, the repository also provides
-Cargo aliases.
+Release CI uses native cargo-dist runners for macOS, Linux and Windows, where
+each binary links against its platform SDK. For host-agnostic target lint and
+build checks, the repository also provides Cargo aliases.
 
 ```sh
 cargo install --locked cargo-xwin --version 0.23.0
@@ -424,14 +423,13 @@ cargo cross-check-linux       # requires Zig on PATH
 cargo cross-build-linux       # requires Zig on PATH
 ```
 
-- `cargo-xwin` acquires the Windows CRT and SDK inputs needed to lint and
-  build MSVC targets from macOS or Linux.
-- `cargo-zigbuild` uses Zig as the linker for a Linux GNU binary with a glibc
-  2.17 floor.
-- macOS artifacts still build on macOS, because Apple SDK redistribution and
-  licensing prevent a generic bundled cross toolchain.
-- A cross-build proves compilation and linking only. It never replaces a native
-  Windows, Linux or macOS test and installer canary.
+- `cargo-xwin` supplies Windows CRT and SDK inputs to lint and build MSVC
+  targets from macOS or Linux.
+- `cargo-zigbuild` links Linux GNU binaries against a glibc 2.17 floor.
+- macOS artifacts still build on macOS due to Apple SDK redistribution and
+  licensing rules.
+- Cross-builds prove compilation and linking only; they never replace native
+  Windows, Linux or macOS tests and installer canaries.
 
 ### Presentation renderer assets
 
@@ -452,12 +450,12 @@ npm run check:browser
 | `npm run check` | Proves two clean builds are byte-identical and enforces the raw, Brotli and export budgets and the integrity manifest |
 | `npm run check:browser` | Exercises the renderer's accessibility, display modes, saved appearance, static export and review behavior (selection, comments and submit) in a task-owned browser whose network stays on loopback |
 
-Review the generated diff. Never hand-edit the distribution or its evidence
-files. Release builds consume only the committed assets, and consumer machines
-do not need Node.
+Review the generated diff and never hand-edit the distribution or its evidence
+files. Release builds consume only committed assets; consumer machines do not
+need Node.
 
-Repeat the runtime journey on every claimed native platform. Cross-compilation
-is useful adapter-shape evidence but does not satisfy these native cases.
+Repeat the runtime journey on every claimed native platform; cross-compilation
+does not satisfy these native cases.
 
 | Platform | Native evidence the journey must cover |
 |---|---|
@@ -469,18 +467,17 @@ is useful adapter-shape evidence but does not satisfy these native cases.
 | macOS | Its equivalent ownership boundary |
 | Every platform | Every browser route, auxiliary tool route and other external child excludes provider-secret environment canaries through the shared restricted environment |
 
-Measure the stripped release binary against the recorded pre-presentation
-reference build. Record the embedded service and export payload contribution
-using the procedure captured for the release, and enforce the per-payload and
-combined limits in `codeflow_present::limits`. A debug binary, cross-build or
-compressed archive size is not equivalent evidence.
+Measure the stripped release binary against the pre-presentation reference
+build, record embedded service and export payload sizes, and enforce the
+per-payload and combined limits in `codeflow_present::limits` (debug,
+cross-build or archive sizes do not substitute).
 
 ### Portal ownership migration
 
-Architecture decision record ADR-0058 and spec SPC-008 define the bundled
-portal's ownership lifecycle. The migration breaks managed portal update
-behavior only. General scaffold merging and Markdown authority do not change,
-and a successful build implies no publishing.
+Architecture decision record ADR-0058 and spec SPC-008 define the portal's
+ownership lifecycle. Migration breaks managed portal update behavior only;
+general scaffold merging and Markdown authority stay unchanged, and a green
+build implies no publishing.
 
 | Existing state | Safe next step |
 |---|---|
@@ -519,19 +516,18 @@ Portal release evidence covers:
 - measured unpacked, archive and release-binary size changes
 
 Keep native macOS, Linux and Windows execution claims separate from
-cross-target type checking. Missing native platform or installer evidence stays
-explicit and blocks claiming that platform's release qualification.
+cross-target type checking; missing native or installer evidence stays explicit
+and blocks claiming that platform's qualification.
 
 ### Policy key upgrade order
 
-`codeflow update` adds each new `.codeflow/policy.json` key to an existing
-consumer with its default. The git-hook shims run whichever `codeflow` is on
-`PATH`. A binary older than the key rejects the policy file, so every commit
-fails at `commit-msg`.
+`codeflow update` adds new `.codeflow/policy.json` keys with defaults. Because
+git-hook shims run the `codeflow` on `PATH`, an older binary rejects unknown
+keys and fails every commit at `commit-msg`.
 
-A release that adds a policy key tells users in its notes to:
+When a release adds a policy key, tell users in its notes to:
 
-1. Upgrade the `codeflow` on `PATH`.
+1. Upgrade `codeflow` on `PATH`.
 2. Run `codeflow update`.
 
 | Policy file | Hook binary | Result |
@@ -572,17 +568,15 @@ again:
 | By a kill, just as a fragment was moved | `changelog.d/.<name>.md.<random>.removing` with the fragment's text | Refuses the misnamed file. Delete it if it is empty; otherwise rename it to `<name>.md`. If that file is there again, bring the two together, keep the edits and remove the `.removing` file. Then run the command again |
 | Before `sync` ended | The new section and old version stamps, `Cargo.toml` old or new as a whole | Runs `sync` |
 
-**A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
-changelog and never changes, and `CHANGELOG.md` follows the
-[changelog standard](changelog-standard.md). A repository has an archive when
-`changelog` in its `.release/config.json` names it: `archive`, its file name;
-`archive_sha256`, the SHA-256 of its bytes; and `repository`, the address the
-comparison links start with. The tool reads this from the tree it judges.
-Until then the rules for one file hold, and a file named
-`CHANGELOG-ARCHIVE.md` without the setting is refused. The reasons are under
-[Why the old changelog is an archive](#why-the-old-changelog-is-an-archive).
-With an archive, `check-pr`, `check-state`, `sync` and `assemble` refuse a tree
-that breaks one of these rules, and change nothing:
+**A changelog with an archive.** `CHANGELOG-ARCHIVE.md` is the immutable old
+changelog, and `CHANGELOG.md` follows the
+[changelog standard](changelog-standard.md). Archive mode activates when
+`.release/config.json` sets `changelog` (`archive`, `archive_sha256`,
+`repository`) in the judged tree; without it, single-file rules hold and any
+`CHANGELOG-ARCHIVE.md` is refused (see
+[Why the old changelog is an archive](#why-the-old-changelog-is-an-archive)).
+In archive mode, `check-pr`, `check-state`, `sync` and `assemble` refuse
+violations without writing:
 
 | Rule | Detail |
 |---|---|
@@ -713,62 +707,54 @@ change.
 
 ### Same-PR preparation and deliberate publication
 
-1. Add curated notes and adjacent impact markers in the normal work PR's own
-   fragment, `changelog.d/<task id>.md`. Then run
+1. Add curated notes and adjacent impact markers in the work PR's fragment,
+   `changelog.d/<task id>.md`, then run
    `python3 scripts/release.py sync --repository sathyassn/codeflow`.
-   - It discovers public state read-only and calculates from the latest
-     verified public release.
-   - It updates coupled stamps through Cargo and `codeflow update` only when
-     needed.
-   - It never pushes, opens a PR, tags or publishes.
-   - Read-scoped PR and main checks cannot see GitHub draft releases and do not
-     claim to. The publisher guards check draft absence later with write scope,
-     while behaving read-only.
-2. Refresh against the current target before merge. The human merger requires
-   the fresh check described in the Merge row of Architecture.
-3. Before the tag, render the notes from the final assembled source:
+   - Reads public state from the latest verified release and updates coupled
+     stamps via Cargo and `codeflow update` only when needed.
+   - Never pushes, opens a PR, tags or publishes; read-scoped checks do not see
+     GitHub drafts (publisher guards check draft absence later with write scope).
+2. Refresh against the current target before merge; the human merger requires
+   the fresh check in Architecture (Merge).
+3. Before tagging, render notes from the assembled source:
 
    ```sh
    python3 scripts/release.py release-notes --ref <source> --source <source> \
      --tag vX.Y.Z --repository sathyassn/codeflow --output notes.md
    ```
 
-   Read them twice, as a new user (what the release does) and as a user
-   upgrading from the last release (what to do, in order). Record both reads in
-   the release checklist.
-4. Prove that the release judges a project of the last one as before. Run the
-   fixed cases through both programs, on Linux and macOS:
+   Read them twice (as a new user and as an upgrading user) and record both
+   reads in the release checklist.
+4. Prove the release judges a prior-release project as before by running the
+   fixed cases through both binaries on Linux and macOS:
 
    ```sh
    CODEFLOW_LAST_RELEASE_BIN=<path of the released codeflow> \
      cargo test -p codeflow-cli --test last_release_compat -- --include-ignored
    ```
 
-   The variable names an installed or attested program of the last release;
-   nothing builds or downloads one, and without it this run fails. The full
-   test runs only the half for this build and shows the other as ignored, so
-   it does not take the place of this run. A point that must refuse more than
-   before is named in the notes with the way back, or the release declares a
-   breaking change. A point that refuses less names its task in the case and
-   stands in the notes. After the release, take its policy file and version
-   into `crates/codeflow-cli/tests/fixtures/last-release/cases.json`, turn
-   each `milder` case into what the release does now, and add a case for each
-   rule the next release adds or changes.
-5. When the evidence is complete, the operator tags and a human dispatches
-   cargo-dist's generated Release workflow, as the Dispatch row describes.
-6. The authority job, the recheck, and cargo-dist's upload, announcement and
-   verification run as the remaining Architecture rows describe.
+   `CODEFLOW_LAST_RELEASE_BIN` must point to an installed or attested prior
+   binary (nothing builds or downloads one; unset fails). The full gate runs
+   only the new-build half and ignores the other, so it does not replace this
+   run. Stricter refusals need notes with a rollback path or a breaking
+   declaration; milder refusals name their task in the case and notes. After
+   shipping, update `crates/codeflow-cli/tests/fixtures/last-release/cases.json`
+   with the shipped policy and version, promote `milder` cases to current
+   expectations, and add cases for next-release rule changes.
+5. With evidence complete, the operator tags and a human dispatches
+   cargo-dist's Release workflow (Architecture, Dispatch).
+6. Authority, recheck, upload, announce and verification then run as in
+   Architecture.
 
 ### Public version baseline
 
-A baseline advances automatically only from a stable public release with an
-exact-source marker and asset digests. A stable-looking prerelease, a draft, or
-a tag without a verified public release is never a baseline.
+A baseline advances automatically only from a stable public release carrying an
+exact-source marker and asset digests (never a prerelease, draft or unverified
+tag).
 
-3.0.0 is published, but `.release/config.json` still records the bounded
-v2.1.0 bootstrap as historical provenance. The automatic baseline is the
-highest verified public release, 3.0.0. It keeps v2.1.0's public source and tag
-mismatch as recorded facts.
+`.release/config.json` keeps the bounded v2.1.0 bootstrap as historical
+provenance while 3.0.0 is the active automatic baseline, preserving v2.1.0's
+recorded source and tag mismatch:
 
 | Fact | Value |
 |---|---|
@@ -888,11 +874,9 @@ Neither value is estimated.
 
 ### Versioning in a project that consumes CodeFlow
 
-CodeFlow gives your repository the groundwork for clean releases. The
-commit-msg gate enforces Conventional Commits, so your history supports SemVer
-derivation. CodeFlow does **not** scaffold a release pipeline. Release, version
-and changelog tooling is stack-specific and stays yours to choose. Because your
-commits are already conventional, each of these tools gets clean input.
+CodeFlow enforces Conventional Commits at `commit-msg` so your history supports
+SemVer derivation, but does **not** scaffold a release pipeline; release,
+version and changelog tooling is stack-specific and stays yours.
 
 | Situation | Reasonable choice |
 |---|---|
@@ -901,6 +885,4 @@ commits are already conventional, each of these tools gets clean input.
 | Any language, PR-based automation | `release-please` |
 | Changelog only | `git-cliff` or `conventional-changelog` |
 
-Release tooling is as stack-specific as a test runner. CodeFlow records
-standards and enforces commit hygiene, and each consumer chooses the release
-tool.
+CodeFlow enforces commit hygiene while each consumer chooses its release tool.

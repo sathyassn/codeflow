@@ -144,14 +144,14 @@ call it.
 Run `codeflow init` from the project root at the lowest tier whose conventions
 the project accepts.
 
-1. Change to the intended project root. `init` and `update` act on the current
-   directory and do not look for a Git root.
-2. Inventory what exists: source and build units, deployables, release and data
+1. Change to the project root; `init` and `update` act on the current
+   directory and do not walk up for a Git root.
+2. Inventory existing source and build units, deployables, release and data
    owners, instructions, docs, work tracking, hooks and CI.
-3. Pick a tier. Init does not rearrange product source. It installs the fixed
-   homes in the table below, and no link or config setting relocates them.
+3. Pick a tier. Init does not rearrange product source; it installs the fixed
+   homes below, which no link or config relocates.
 4. For an existing repository, create an adoption branch and run
-   `codeflow init --minimal` or a higher tier. For a new one, run:
+   `codeflow init --minimal` or higher. For a new one:
 
    ```sh
    mkdir myproject && cd myproject && git init -b main
@@ -159,15 +159,14 @@ the project accepts.
    ```
 
 5. Inspect every created, skipped or merged file. Init preserves existing
-   content mechanically, but a skipped file or combined instruction file may
-   still need reconciling by hand. Do not use `--force` to get past a collision.
-6. At standard or full, run `/cf-customize`. It verifies the installed harness
-   settings and tools, then walks the project's own docs, instructions,
-   manifests, CI commands, policy and required Model Context Protocol (MCP)
-   servers. CodeFlow never invents these facts or silently changes global
-   harness settings, so review them and commit.
+   content mechanically, so reconcile any skipped or combined instruction file
+   by hand; never use `--force` past a collision.
+6. At standard or full, run `/cf-customize` to verify harness settings and
+   tools and walk the project's docs, instructions, manifests, CI commands,
+   policy and required Model Context Protocol (MCP) servers. CodeFlow never
+   invents facts or silently edits global harness settings; review and commit.
 7. With an empty remote, push the scaffold commit yourself with the
-   override, which lifts only the protected-branch rules:
+   override (lifting protected-branch rules only):
 
    ```sh
    git remote add origin <url>
@@ -646,30 +645,28 @@ Each task follows these steps, and each step has a check.
   land on the integration line     or a human merges into main
 ```
 
-1. **Orient and route.** Read the SessionStart digest, or run `codeflow orient`.
-   The paths a change touches decide its entry: "Route by touched paths" in
-   your `AGENTS.md` names the work that starts with `/cf-model-orchestrator`.
-   Other edits go direct.
-2. **Attach to a task and branch in a worktree.** Every change names a task
-   before substantive work starts. Work on a
-   `task/TSK-NNN-<slug>` branch, or another `{prefix}/{kebab-name}`, in a
-   worktree, never on the root checkout.
-3. **Commit small.** The hooks in the table below check every commit, merge and
-   push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
-   before push. Before review, merge the latest head of the task's declared
-   target into its branch and resolve conflicts on the task branch.
-4. **Open one PR for the whole task.** Its body carries a `Task:` line,
-   the template sections, and the test evidence with revision and command. [How
-   work moves to main](delivery.md) gives the forms of that line and says when
-   Release impact is required.
-5. **One review, then land.** A seat of the other model lineage reviews the
-   whole change once, and a material finding is fixed in the same PR. A
-   reviewed head for an integration line joins its next batch. When the PR
-   targets `main`, a human merges it once the required checks are evidenced
-   green. An agent's `gh pr merge` into a protected base is blocked.
+1. **Orient and route.** Read the SessionStart digest or run `codeflow orient`.
+   "Route by touched paths" in `AGENTS.md` names work that starts with
+   `/cf-model-orchestrator`; other edits go direct.
+2. **Attach to a task and branch in a worktree.** Name a task before
+   substantive work starts and work on `task/TSK-NNN-<slug>` (or another
+   `{prefix}/{kebab-name}`) in a worktree, never the root checkout.
+3. **Commit small.** The hooks below check every commit, merge and push. Keep
+   `codeflow test --mode quick` and `codeflow validate --docs` green before
+   push, and merge the task's latest declared target into the branch before
+   review, resolving conflicts on the task branch.
+4. **Open one PR for the whole task.** Include a `Task:` line, the template
+   sections and test evidence (revision and command). [How work moves to
+   main](delivery.md) gives the forms of that line and when Release impact is
+   required.
+5. **One review, then land.** Another model lineage reviews the whole change
+   once; fix material findings in the same PR. Reviewed heads for an
+   integration line join its next batch; a human merges PRs into `main` once
+   required checks are evidenced green, and agent `gh pr merge` into a
+   protected base is blocked.
 6. **With no remote**, land with `codeflow integrate <branch> --into <target>`.
-   A human can override the git layer for a local merge or a protected
-   push with `CODEFLOW_HUMAN_OVERRIDE=1`.
+   A human overrides the git layer for a local merge or protected push with
+   `CODEFLOW_HUMAN_OVERRIDE=1`.
 
 | Hook | Checks |
 |---|---|
