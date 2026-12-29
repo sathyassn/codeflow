@@ -1668,7 +1668,9 @@ fn an_unrelated_deployment_branch_s_new_commit_is_still_judged() {
 fn an_unrelated_history_joined_into_a_related_branch_is_checked_in_full() {
     let dir = scaffolded("--standard");
     let root = project(&dir);
-    let (dest, old) = deployment(&root, &[]);
+    // The subject form warns by default (lean checks, line 55); the
+    // destination blocks it so the old history's subject must stop the push.
+    let (dest, old) = deployment(&root, &[("commit_format", "block".into())]);
     let head = head_sha(&root);
     let tree = text(&run("git", &root, &["rev-parse", "HEAD^{tree}"]));
     let joined = commit_tree(&root, tree.trim(), &[&head, &old], "feat: join the pages");

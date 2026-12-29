@@ -2218,6 +2218,9 @@ fn pushed(root: &Path) -> String {
 fn clears_push_set_ci() {
     let dir = scaffolded("--standard");
     let root = project(&dir);
+    // The subject form warns by default (lean checks, line 55); this row
+    // needs a check that fails, so the destination's policy blocks it.
+    push::set_policy(&root, &[("commit_format", "block".into())]);
     with_destination(&root);
     write(&root, ".codeflow/test-config.json", QUICK_CONFIG);
     commit_all(&root, "chore: add a quick target");
