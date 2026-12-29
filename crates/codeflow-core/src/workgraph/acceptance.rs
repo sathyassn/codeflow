@@ -2474,7 +2474,12 @@ fn later_change_judged(
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
         .filter(|changed| {
-            changed.bytes() != path.as_bytes() && !(allow_other_records && is_other_record(changed))
+            changed.bytes() != path.as_bytes()
+                && !(allow_other_records
+                    && is_other_record(changed)
+                    && changed
+                        .rule_text()
+                        .is_ok_and(|path| other_record_keeps_criteria(repo, &before, &after, path)))
         })
         .filter(|changed| {
             !allow_other_closeouts
@@ -2498,6 +2503,44 @@ fn later_change_judged(
     (reviewed_part(&then) != reviewed_part(completed)).then(|| {
         LaterChange::Other("the record changed outside its status and Closeout".to_string())
     })
+}
+
+/// Whether another planning record that changed after the review keeps its
+/// `## Acceptance Criteria` section line for line: a new record does, a
+/// removed or unreadable one does not. TSK-1859 AC-11 lets another record's
+/// status or Closeout move on after a review; a changed or weaker criterion
+/// of another task still counts against the binding ("Scope weakened on
+/// another task" keeps blocking).
+fn other_record_keeps_criteria(
+    repo: &Repository,
+    before: &git2::Tree<'_>,
+    after: &git2::Tree<'_>,
+    path: &str,
+) -> bool {
+    let text = |tree: &git2::Tree<'_>| -> Result<Option<String>, ()> {
+        let entry = match tree.get_path(std::path::Path::new(path)) {
+            Ok(entry) => entry,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        let bytes = crate::board::read_blob_limited(repo, entry.id()).map_err(|_| ())?;
+        String::from_utf8(bytes).map(Some).map_err(|_| ())
+    };
+    match (text(before), text(after)) {
+        (Ok(None), Ok(Some(_))) => true,
+        (Ok(Some(old)), Ok(Some(new))) => criteria_section(&old) == criteria_section(&new),
+        _ => false,
+    }
+}
+
+/// The lines of the `## Acceptance Criteria` section, up to the next
+/// second-level heading; `None` when the record has none.
+fn criteria_section(text: &str) -> Option<Vec<&str>> {
+    let mut lines = text
+        .lines()
+        .skip_while(|line| line.trim_end() != "## Acceptance Criteria");
+    lines.next()?;
+    Some(lines.take_while(|line| !line.starts_with("## ")).collect())
 }
 
 /// A regular task record changes only its status and Closeout as it completes.

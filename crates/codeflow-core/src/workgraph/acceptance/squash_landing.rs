@@ -59,7 +59,15 @@ pub(super) fn squash_landing(
     if let Err(error) = history::check(repo) {
         return Some(Err(error.to_string()));
     }
-    if let Landing::Worktree { changed, .. } = landing {
+    let start = landing.commit();
+    let bound = match is_ancestor_or_same(repo, reviewed, start) {
+        Ok(true) => reviewed_landed_commit(repo, task, landing, reviewed, &tips),
+        Ok(false) => squashed(repo, task, landing, reviewed, &tips),
+        Err(error) => Some(Err(error)),
+    }?;
+    // Only a landing this judge found speaks for the completion; with none,
+    // the caller's own refusal (uncommitted code included) stands.
+    if let (Ok(_), Landing::Worktree { changed, .. }) = (&bound, landing) {
         if let Some(path) = changed.iter().find(|path| !planning_or_record(path, task)) {
             return Some(Err(format!(
                 "the completion also changes {}; a completion after a squashed landing changes planning records only",
@@ -67,12 +75,7 @@ pub(super) fn squash_landing(
             )));
         }
     }
-    let start = landing.commit();
-    match is_ancestor_or_same(repo, reviewed, start) {
-        Ok(true) => reviewed_landed_commit(repo, task, landing, reviewed, &tips),
-        Ok(false) => squashed(repo, task, landing, reviewed, &tips),
-        Err(error) => Some(Err(error)),
-    }
+    Some(bound)
 }
 
 /// The review was made on a commit that is itself on the completion's
