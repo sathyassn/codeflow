@@ -4101,7 +4101,7 @@ fn removed_record_must(before: &RecordView) -> Option<Finding> {
         epic_record: None,
         rule: REMOVAL_RULE,
         message: format!(
-            "{} removes its record, and with it {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep {} with these criteria",
+            "{} removes its record, and with it {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep each criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
             before.id,
             must.join(", "),
             before.path
@@ -4130,7 +4130,7 @@ fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
             let (message, note) = match next {
                 None if must => (
                     format!(
-                        "{} removes its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep it with its mark in {}",
+                        "{} removes its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
                         record.id, item.id, record.path
                     ),
                     false,
@@ -4138,7 +4138,7 @@ fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
                 None => (format!("{} {}", record.id, item.id), true),
                 Some(next) if must && !next.is_marked_must() => (
                     format!(
-                        "{} takes the `(must)` mark off its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep the mark in {}",
+                        "{} takes the `(must)` mark off its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: in {}, keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
                         record.id, item.id, record.path
                     ),
                     false,

@@ -1114,6 +1114,9 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
     git(root, &["reset", "-q", "--hard", "HEAD~1"]);
 }
 
+/// The two ways out every `(must)` refusal names.
+const WAYS_OUT: &str = "keep the criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)";
+
 /// A criterion the target's record marks `(must)` may not vanish in a task
 /// pull request: deleted, with its mark removed or with its mark changed to
 /// `(can follow)`, it blocks, and a reason in the PR body does not lift
@@ -1162,6 +1165,7 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
                 "work.criteria_removal",
                 "TSK-001 removes its criterion AC-1, which the target marks `(must)`",
                 "a reason in the pull request body does not lift this",
+                WAYS_OUT,
             ],
         );
     }
@@ -1184,6 +1188,7 @@ fn a_must_criterion_may_not_vanish_in_a_task_pull_request() {
             &[
                 "work.criteria_removal",
                 "TSK-001 takes the `(must)` mark off its criterion AC-1",
+                WAYS_OUT,
             ],
         );
     }
@@ -1279,6 +1284,7 @@ fn a_removed_or_renumbered_task_record_keeps_its_must_criteria() {
                 "work.criteria_removal",
                 "TSK-001 removes its record, and with it AC-1, AC-3, which the target marks `(must)`",
                 "a reason in the pull request body does not lift this",
+                "keep each criterion with its own number and its mark, or change it through a planning amendment (ADR-0078)",
             ],
         );
     }
