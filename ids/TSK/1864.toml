@@ -1,0 +1,11 @@
+id = "TSK-1864"
+uid = "fe36a0db-f0ad-47b5-a038-ee180212dfbf"
+kind = "TSK"
+title = "Guard reads literal shell variables, loops, passive texts and local copies (4.4.1)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T20:07:38Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
