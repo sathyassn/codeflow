@@ -424,7 +424,7 @@ catalog! {
         "nothing to change: the completion is bound to its reviewed commit, which `codeflow ci` proves for binding only; a human reviewer confirms that the review the block names covers that commit";
     /// Evidence an outside reviewer must consider before accepting a closeout.
     ACCEPTANCE_EVIDENCE_GAP = Step::Codeflow("codeflow ci"),
-        "review the reason in Closeout and confirm the omitted evidence is acceptable; require a passing test for a criterion marked `(must)`";
+        "a human reviewer checks the reason in Closeout and confirms that the omitted evidence is acceptable; `codeflow ci` still refuses a waiver of a criterion marked `(must)`, and a journey criterion marked `(must)` needs `journey: verified`";
     /// What a planning amendment changes, per epic (ADR-0078): evidence,
     /// not a refusal.
     PLANNING_AMENDMENT = Step::Codeflow("codeflow ci"),
