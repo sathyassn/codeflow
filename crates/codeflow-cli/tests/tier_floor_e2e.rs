@@ -576,8 +576,10 @@ fn push_set_blocks_a_bad_push_at_every_tier() {
         assert!(err.contains("push set finished in"), "{tier}: {err}");
 
         // A commit that skipped commit-msg is caught by `codeflow ci` on the
-        // pushed range.
-        let bad = ["--no-verify", "-m", "Not conventional."];
+        // pushed range. A plain subject only warns by default (lean checks
+        // paper, line 55); a type outside git.commit_types blocks at every
+        // tier.
+        let bad = ["--no-verify", "-m", "unknown: a type outside the list"];
         commit_on_branch(&root, "feat/base", "feat/bad", "a.txt", "a\n", &bad);
         let (ok, err) = push(&root, "feat/bad");
         assert!(!ok, "{tier}: bad push went through");
