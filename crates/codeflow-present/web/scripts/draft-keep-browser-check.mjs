@@ -610,6 +610,86 @@ try {
     }
   });
 
+  // a260 (1): before the repair a reload after a goodbye that saved the exact
+  // same content saw a newer version than sessionStorage's unsavedSince and
+  // marked its own copy stale, turning read-only and stopping retries.
+  await runCase("reload after a goodbye with the same content is editable", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "Saved by goodbye.");
+    // Reload immediately before the 300 ms debounce flush so sessionStorage
+    // still carries unsavedSince while pagehide's goodbye raises the version.
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page marked its own goodbye draft stale");
+    if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the reloaded page is not editable");
+    const rows = await page.getByTestId("note-row").allInnerTexts();
+    if (!rows.some((row) => row.includes("Saved by goodbye."))) throw new Error(`the note is gone: ${JSON.stringify(rows)}`);
+    await saveNote(page, "Edited after goodbye reload.");
+    await waitSaved(page);
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    for (const body of ["Saved by goodbye.", "Edited after goodbye reload."]) {
+      if (!bodies.includes(body)) throw new Error(`the draft lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+  });
+
+  // a260 (2): before the repair the read-only retry treated words that the
+  // second window only displayed as typed there, restoring a submitted draft.
+  await runCase("second window displayed, first submits, retry leaves the draft empty and sends no save", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Only displayed in second.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    const secondSaves = [];
+    second.on("request", (req) => {
+      if (req.url().endsWith("/app/api/draft/save")) secondSaves.push(req.postData() ?? "");
+    });
+    await first.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await first.getByTestId("submit-all").click();
+    await first.getByTestId("review-sent").waitFor({ timeout: 10_000 });
+    await first.close();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    if (await second.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the second window did not become editable");
+    if (await second.getByTestId("note-row").count()) throw new Error("the second window kept notes from the submitted review");
+    if (secondSaves.length) throw new Error(`the second window sent unexpected draft saves: ${JSON.stringify(secondSaves)}`);
+    const kept = await serviceDraft(id);
+    if (kept?.notes?.length) throw new Error(`the submitted draft came back on disk: ${JSON.stringify(kept)}`);
+  });
+
+  // a260 (2): a read-only second window holding words typed in it must keep
+  // them and must not overwrite the service's saved draft when the first leaves.
+  await runCase("second window with own typed words keeps them and does not write over anything", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Saved by first window.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    let refused = 0;
+    await second.route("**/app/api/draft/load", async (route) => {
+      if (refused++ === 0) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
+      else await route.continue();
+    });
+    await second.reload();
+    await second.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(second);
+    await saveNote(second, "Typed in second window.");
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 15_000 });
+    await first.close();
+    // Wait for one read-only retry probe after the first window closed.
+    await second.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 15_000 });
+    const rows = await second.getByTestId("note-row").allInnerTexts();
+    if (!rows.some((row) => row.includes("Typed in second window."))) throw new Error(`the second window lost its typed words: ${JSON.stringify(rows)}`);
+    if (!await second.getByTestId("other-window").isVisible()) throw new Error("the second window dropped read-only over a diverging draft");
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    if (bodies.join("|") !== "Saved by first window.") throw new Error(`the saved draft was overwritten: ${JSON.stringify(bodies)}`);
+  });
+
   // P1: before the repair a first load that never answered kept the
   // review panel from starting at all.
   await runCase("a first load that hangs gives up after 5 seconds and the page starts", async () => {
