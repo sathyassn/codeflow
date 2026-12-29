@@ -115,13 +115,17 @@ fn hooked_merge_refuses_root_and_lands_from_a_linked_worktree() {
     assert_eq!(policy["git"]["root_checkout_commits"], "warn");
     policy["git"]["root_checkout_commits"] = "block".into();
     std::fs::write(&policy_path, serde_json::to_vec_pretty(&policy).unwrap()).unwrap();
+    // `master`, where init made the scaffold commit, is protected, so the
+    // policy lands as the line's first commit. Without a remote the hooks
+    // read the policy at HEAD, and both the line and the reviewed branch
+    // descend from this commit, so each judges agent commits at block.
+    git(&["checkout", "-b", "integration/landing"]);
     git(&["add", ".codeflow/policy.json"]);
     git(&[
         "commit",
         "-m",
         "chore: require a worktree for agent commits",
     ]);
-    git(&["checkout", "-b", "integration/landing"]);
     git(&["checkout", "-b", "feat/reviewed"]);
     std::fs::write(root.join("feature.txt"), "reviewed\n").unwrap();
     git(&["add", "feature.txt"]);
