@@ -860,6 +860,47 @@ fn task_status_complete_binds_the_block() {
     }
 }
 
+/// 4.3.1 compatibility: under `work_records = "warn"`, `codeflow ci` only
+/// warns on a stale review and exits 0; under default `"block"`, it refuses.
+#[test]
+fn stale_review_warns_in_ci_when_work_records_is_warn() {
+    for (policy, blocks) in [("", true), (", \"work_records\": \"warn\"", false)] {
+        let dir = repo(&[("TSK-001", OWN_JOURNEY)], policy);
+        let root = dir.path();
+        let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+        write(root, "src/lib.rs", "pub fn later() {}\n");
+        commit(root, "feat: change after review");
+        let closeout = block(
+            &reviewed,
+            &[
+                "AC-1: verified | cargo test | 3 passed",
+                "AC-2: verified | journey ran",
+            ],
+            "verified | tests/journey.rs",
+            "none: nothing deferred",
+        );
+        complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+        let result = ci(root, BRANCH, "TSK-001");
+        assert!(
+            result.1.contains("work.acceptance_binding")
+                && result
+                    .1
+                    .contains("1 path changed between the reviewed commit"),
+            "{policy}: {}",
+            result.1
+        );
+        if blocks {
+            assert_blocks(
+                &result,
+                "stale review blocks at default",
+                &["first: src/lib.rs"],
+            );
+        } else {
+            assert_passes(&result, "stale review warns at work_records warn");
+        }
+    }
+}
+
 /// AC-8: a criterion observable only after release is deferred with an
 /// owner, a window and a listed follow-up; verified at build time fails.
 #[test]
