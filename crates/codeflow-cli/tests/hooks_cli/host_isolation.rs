@@ -65,10 +65,12 @@ pub(super) fn isolate_clone(clone: codeflow_fixture::Clone) -> codeflow_fixture:
         .env("USERPROFILE", empty_home())
 }
 
-/// A `git` command that reads nothing from the host.
+/// A `git` command that reads nothing from the host and runs this build's
+/// `codeflow` binary inside any wired git hook.
 pub(super) fn git_command() -> Command {
     let mut cmd = Command::new("git");
     isolate_git(&mut cmd);
+    cmd.env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"));
     cmd
 }
 

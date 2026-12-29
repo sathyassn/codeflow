@@ -903,6 +903,7 @@ fn line_to_main(shape: Shape, side: Option<&str>) -> (i32, String) {
                 "main",
             ])
             .current_dir(root)
+            .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
             .output()
             .unwrap();
         if !merged.status.success() {

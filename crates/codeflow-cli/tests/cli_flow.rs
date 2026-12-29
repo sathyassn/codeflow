@@ -30,6 +30,7 @@ fn codeflow(dir: &Path, args: &[&str]) -> Output {
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
+        .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")

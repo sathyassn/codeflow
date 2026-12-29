@@ -16,6 +16,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(root)
+        .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .output()

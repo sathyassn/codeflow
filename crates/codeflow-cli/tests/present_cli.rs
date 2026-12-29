@@ -3759,6 +3759,7 @@ fn tsk193_revision_context_and_opt_in_export() {
     ] {
         assert!(Command::new("git")
             .args(args)
+            .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
             .current_dir(&fixture.project)
             .status()
             .unwrap()
