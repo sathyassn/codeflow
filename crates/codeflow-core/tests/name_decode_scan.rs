@@ -5266,6 +5266,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // A record path that is not found in a tree is a record added or removed whole; added_by_branch then decides a removal, and any other read error counts as a change.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance.rs",
+        "other_record_keeps_criteria",
+        "obtain-absent:get_path",
+        1,
+        "unproven",
+    ),
     // A commit that cannot be read gives None, the line before the landing cannot be found, and the removal counts as a change.
     (
         "crates/codeflow-core/src/workgraph/acceptance.rs",
