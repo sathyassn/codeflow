@@ -299,7 +299,7 @@ fn keep_earliest(slot: &mut Option<(u64, String)>, secs: u64, timestamp: &str) {
 /// Read the refusals ledger under `ledger_dir`.
 ///
 /// Reads both the base file (`refusals/refusals.jsonl`) and any session
-/// fragments (`refusals/refusals-ses-*.jsonl`) through [`crate::contained`]:
+/// fragments (`refusals/refusals-ses-*.jsonl`) through `crate::contained`:
 /// no link is followed, only a regular file is read, a pipe or device is
 /// refused without waiting on it, and a file over [`FILE_LIMIT`] bytes is
 /// refused. A line that is not valid UTF-8 or not a valid event is counted
