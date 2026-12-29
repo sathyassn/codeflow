@@ -462,7 +462,9 @@ fn a_standard_tier_project_without_records_sees_no_record_rule() {
     let validate = codeflow(&root, &["validate", "--docs"]);
     let text = String::from_utf8_lossy(&validate.stderr);
     assert!(validate.status.success(), "{text}");
-    assert!(!text.contains("warning"), "{text}");
+    // The docs check always ends with its warning count (TSK-1833).
+    assert!(text.contains("validate --docs: 0 warning(s)"), "{text}");
+    assert!(!text.contains("warning:"), "{text}");
 }
 
 /// A branch forked before its target adopted `work_records_baseline` is

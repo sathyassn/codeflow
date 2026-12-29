@@ -438,13 +438,16 @@ fn an_amendment_names_every_epic_it_changes() {
             "no epic: TSK-003 criteria delta",
         ],
     );
-    // An epic it names must exist and must not be cancelled before.
+    // An epic it names must exist and must not be cancelled before. The
+    // Task: line only warns (lean checks paper, line 70); without a named
+    // amendment the criteria changes still block.
     assert_blocks(
         &ci(root, "plan/standalone", "Task: EPC-001, EPC-009"),
         "an epic with no record",
         &[
-            "work.classification",
+            "work.one_task (warn)",
             "names an epic that has no epic record",
+            "work.criteria_frozen",
         ],
     );
 }
@@ -460,10 +463,12 @@ fn a_task_line_list_takes_only_distinct_epics() {
         "Task: EPC-001, EPC-001",
         "Task: EPC-001, TSK-002",
     ] {
+        // The Task: line itself only warns (lean checks paper, line 70);
+        // the other records' criteria changes still block.
         assert_blocks(
             &ci(root, PLAN, line),
             line,
-            &["work.classification", "a task id never takes a list"],
+            &["work.one_task (warn)", "a task id never takes a list"],
         );
     }
 }

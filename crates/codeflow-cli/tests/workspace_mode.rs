@@ -847,8 +847,9 @@ fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     git(&root, &["branch", "integration/other", "HEAD"]);
     let other = ci(&root, "integration/other", Some(body));
     let said = both(&other);
-    assert!(!other.status.success(), "{said}");
-    assert!(said.contains("work.classification"), "{said}");
+    // A missing Task: line only warns (lean checks paper, line 70).
+    assert!(other.status.success(), "{said}");
+    assert!(said.contains("work.one_task (warn)"), "{said}");
     // Without durable tracking there are no epic records to prove a line
     // by, so a body-less pull request is not judged on its line.
     let bodyless = ci_bitbucket(&root, "integration/other", "main");
