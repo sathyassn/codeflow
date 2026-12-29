@@ -15,19 +15,50 @@ const KEYS: [&str; 3] = [
 ];
 
 /// The only production sources that may name them, and why: the judge
-/// that reads the tables and the marker, the project state `init` and
-/// `update` write the marker through, and the remedy text of the legacy
-/// notice.
-const OWNERS: [(&str, &str); 5] = [
+/// that reads the tables and the marker, the project state that owns the
+/// marker (`update` and its plan set it through
+/// `ProjectState::mark_release_adopted`), `init`, which writes it, and the
+/// remedy text of the legacy notice.
+const OWNERS: [(&str, &str); 4] = [
     ("codeflow-core/src/workgraph/release_line.rs", "the reader"),
-    ("codeflow-core/src/scaffold/state.rs", "the marker's field"),
+    (
+        "codeflow-core/src/scaffold/state.rs",
+        "the marker's field and its one writer for update",
+    ),
     ("codeflow-core/src/scaffold/init.rs", "writes the marker"),
-    ("codeflow-core/src/scaffold/update.rs", "writes the marker"),
     (
         "codeflow-core/src/remedy.rs",
         "names the table in a notice's remedy",
     ),
 ];
+
+/// Whether `file` is a module its parent declares only for tests
+/// (`#[cfg(test)]` on the line before `mod <name>;`): like a unit test
+/// inside a source file, it is a fixture, not a door.
+fn test_only_module(file: &Path) -> bool {
+    let Some(stem) = file.file_stem().and_then(|stem| stem.to_str()) else {
+        return false;
+    };
+    let Some(dir) = file.parent() else {
+        return false;
+    };
+    let declaration = format!("mod {stem};");
+    [
+        dir.with_extension("rs"),
+        dir.join("mod.rs"),
+        dir.join("lib.rs"),
+        dir.join("main.rs"),
+    ]
+    .iter()
+    .filter(|parent| parent.as_path() != file)
+    .filter_map(|parent| std::fs::read_to_string(parent).ok())
+    .any(|parent| {
+        let lines: Vec<&str> = parent.lines().map(str::trim).collect();
+        lines
+            .windows(2)
+            .any(|pair| pair[0] == "#[cfg(test)]" && pair[1] == declaration)
+    })
+}
 
 /// Variables whose names say RELEASE without opening the bridge, each with
 /// the one source allowed to read it and why: they choose where a release
@@ -74,7 +105,11 @@ fn no_flag_variable_or_policy_key_opens_the_bridge() {
             .expect("under crates/")
             .to_string_lossy()
             .replace('\\', "/");
-        // Unit tests inside a source file are fixtures, not a door.
+        // Unit tests inside a source file, and files declared only for
+        // tests, are fixtures, not a door.
+        if test_only_module(file) {
+            continue;
+        }
         let text = std::fs::read_to_string(file).expect("source is readable");
         let production = text.split("#[cfg(test)]").next().unwrap_or_default();
         for key in KEYS {
@@ -117,4 +152,25 @@ fn no_flag_variable_or_policy_key_opens_the_bridge() {
         "the release rule's bridge has another door:\n  {}",
         found.join("\n  ")
     );
+}
+
+/// The skip for test-only files takes a file its parent declares only under
+/// `#[cfg(test)]`, and never a production module beside it.
+#[test]
+fn only_files_declared_for_tests_are_skipped() {
+    let root = crates_dir();
+    for file in [
+        "codeflow-core/src/scaffold/update/owned_tests.rs",
+        "codeflow-core/src/workgraph/acceptance/squash_landing_tests.rs",
+    ] {
+        assert!(test_only_module(&root.join(file)), "{file}");
+    }
+    for file in [
+        "codeflow-core/src/scaffold/update/plan.rs",
+        "codeflow-core/src/scaffold/update/pending.rs",
+        "codeflow-core/src/scaffold/update.rs",
+        "codeflow-core/src/workgraph/acceptance/squash_landing.rs",
+    ] {
+        assert!(!test_only_module(&root.join(file)), "{file}");
+    }
 }

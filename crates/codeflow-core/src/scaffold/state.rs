@@ -64,6 +64,15 @@ impl ProjectState {
         root.join(PROJECT_TOML)
     }
 
+    /// Write the release rule's adoption marker (SPC-013 R-120) the first
+    /// time an `update` of the release that brings the rule runs: once set,
+    /// it is never rewritten, and no table is ever written. The one place
+    /// `update` and its plan set the marker, so the release rule's bridge
+    /// keeps its owners (`release_bridge_contract`).
+    pub fn mark_release_adopted(&mut self) {
+        self.release_rules.get_or_insert(1);
+    }
+
     #[must_use]
     pub fn exists(root: &Path) -> bool {
         Self::path(root).exists()

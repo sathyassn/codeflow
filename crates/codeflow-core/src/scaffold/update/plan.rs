@@ -298,7 +298,8 @@ pub fn plan(
     let installed = planner.installed.text()?;
     planner.write(INSTALLED_MANIFEST, installed);
     state.scaffold_version = binary_version.to_string();
-    state.release_rules.get_or_insert(1);
+    // The release rule's adoption marker, as `update` writes it.
+    state.mark_release_adopted();
     let mut text = state.next_text(root)?;
     if let Some((next, _)) = work_records_baseline(root, Some(&text))? {
         text = next;
