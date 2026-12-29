@@ -3895,16 +3895,47 @@ fn own_task_findings(
     found
 }
 
-/// One [`REMOVAL_RULE`] note per criterion of `old` that `record` no longer
-/// holds (TSK-451).
+/// The [`REMOVAL_RULE`] findings for the criteria of `old`, the target's
+/// version of `record` (TSK-451). A criterion `record` no longer holds is a
+/// note, `<task> <criterion>`, whose pull request body gives the reason. A
+/// criterion `old` marks `(must)` ([`Criterion::is_marked_must`]) that is
+/// deleted, or that keeps its id but loses the mark, is a refusal
+/// (`note: false`) that no reason in the body lifts; a planning amendment
+/// judges its criteria by its own rules. An unmarked criterion stays a
+/// note, although the template reads no mark as `must`.
 fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
     old.iter()
-        .filter(|item| !record.criteria.items.iter().any(|next| next.id == item.id))
-        .map(|item| Finding {
-            epic_record: None,
-            rule: REMOVAL_RULE,
-            message: format!("{} {}", record.id, item.id),
-            note: true,
+        .filter_map(|item| {
+            let next = record
+                .criteria
+                .items
+                .iter()
+                .find(|next| next.id == item.id);
+            let must = item.is_marked_must();
+            let (message, note) = match next {
+                None if must => (
+                    format!(
+                        "{} removes its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep it with its mark in {}",
+                        record.id, item.id, record.path
+                    ),
+                    false,
+                ),
+                None => (format!("{} {}", record.id, item.id), true),
+                Some(next) if must && !next.is_marked_must() => (
+                    format!(
+                        "{} takes the `(must)` mark off its criterion {}, which the target marks `(must)`; a reason in the pull request body does not lift this: keep the mark in {}",
+                        record.id, item.id, record.path
+                    ),
+                    false,
+                ),
+                Some(_) => return None,
+            };
+            Some(Finding {
+                epic_record: None,
+                rule: REMOVAL_RULE,
+                message,
+                note,
+            })
         })
         .collect()
 }

@@ -99,7 +99,9 @@ pub(super) fn dispatch(
     match found {
         Ok(found) => {
             for found in found {
-                if found.rule == REMOVAL_RULE {
+                if found.rule == REMOVAL_RULE && !found.note {
+                    tagged.push(must_removal(found));
+                } else if found.rule == REMOVAL_RULE {
                     if let Some(refused) = removal(body, &found) {
                         tagged.push(refused);
                     }
@@ -655,6 +657,25 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
             codeflow_core::remedy::CRITERIA_DELTA.remedy(),
         ),
     })
+}
+
+/// A criterion the target marks `(must)` that a task deletes or takes the
+/// mark off (`found` is a [`REMOVAL_RULE`] refusal, not a note): it blocks at
+/// every level, with or without a body, and no reason in the body lifts it.
+/// Its step is an edit to the record the message names.
+fn must_removal(found: Finding) -> super::TaggedViolation {
+    super::TaggedViolation {
+        sha: None,
+        violation: Violation {
+            level_fixed: true,
+            ..Violation::new(
+                REMOVAL_RULE,
+                PolicyLevel::Block,
+                found.message,
+                codeflow_core::remedy::RECORD_SHAPE.with(&[("path", "the record named above")]),
+            )
+        },
+    }
 }
 
 fn violation(git: &GitPolicy, found: Finding) -> super::TaggedViolation {
