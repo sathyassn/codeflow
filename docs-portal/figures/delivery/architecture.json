@@ -58,12 +58,12 @@
         "value": true
       },
       {
-        "claim": "the primary proves the epic once, closes it and raises the pull request into main",
+        "claim": "for the final delivery, the primary proves the epic, closes it and raises the pull request into main",
         "source": "docs/delivery.md#architecture",
         "derive": "the primary bullet",
         "check": {
           "kind": "contains",
-          "text": "the primary proves the epic once on the"
+          "text": "For the final delivery, the primary proves the epic on the"
         },
         "value": true
       },
@@ -650,7 +650,7 @@
         [
           "close",
           "the primary",
-          "proves the epic once on the integration line, closes it and raises one pull request into `main`"
+          "for the final delivery, proves the epic on the integration line, closes it and raises the one pull request into `main`"
         ],
         [
           "main",
