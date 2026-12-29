@@ -1,0 +1,11 @@
+id = "TSK-1866"
+uid = "f2d8e696-f793-4c47-b95d-79558370b680"
+kind = "TSK"
+title = "Make explicit git.pr_one_task = block refuse and update its three texts (4.4.1)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T20:08:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
