@@ -1109,7 +1109,15 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         match crate::workgraph::readiness::backlog(repo_root) {
             Ok(backlog) => (Some(backlog), None),
             // Fixed words: the reader's message can hold a path or a
-            // value of a record.
+            // value of a record. A partial clone is named as the reason,
+            // in words of its own, since nothing there is damaged.
+            Err(error) if error.starts_with("this is a partial clone") => (
+                None,
+                Some(
+                    "readiness cannot be read: this is a partial clone, so objects may be missing here"
+                        .to_string(),
+                ),
+            ),
             Err(_) => (
                 None,
                 Some(
