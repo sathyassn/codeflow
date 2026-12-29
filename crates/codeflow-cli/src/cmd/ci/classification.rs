@@ -711,6 +711,7 @@ pub(super) fn dispatch(
 ) -> Option<Class> {
     ran.push("classification");
     if !classification_applies(root, body, branch, range, tagged) {
+        unread_spike_scope(root, branch, range, tagged);
         return None;
     }
     let Some(range) = range else {
@@ -1407,6 +1408,45 @@ fn sibling_completions(
     task_completions_in_range(&repo, anchor.base, anchor.head, &candidates)
 }
 
+/// A spike outside its scope blocks even when the tracking state cannot be
+/// read (R-64, R-22): the classification stops at that refusal, so a
+/// `spike/` branch's paths are judged here. Its task record cannot be read,
+/// so only findings under `docs/research/` count as inside the scope. A
+/// tracking state that reads (on or off) leaves this to the classification.
+fn unread_spike_scope(
+    root: &Path,
+    branch: &str,
+    range: Option<&Range<'_>>,
+    tagged: &mut Vec<super::TaggedViolation>,
+) {
+    if !branch.starts_with("spike/") || tracking_on(root, range).is_ok() {
+        return;
+    }
+    let Some(range) = range else {
+        return;
+    };
+    // A range that cannot be listed leaves nothing to judge; the tracking
+    // state refusal already blocks the run.
+    let Ok(changes) = range_changes(root, range.base, range.head) else {
+        return;
+    };
+    if let Some((_, path)) = changes.iter().find(|(_, path)| {
+        path.rule_text()
+            .map_or(true, |path| !path.starts_with("docs/research/"))
+    }) {
+        push(
+            tagged,
+            RULE,
+            format!(
+                "spike branch '{}' changes {}; the tracking state cannot be read, so its task record is unknown, and a spike lands only findings under docs/research/ and its own record",
+                codeflow_core::git::display_text(branch),
+                path.display()
+            ),
+            "move the product change to a task of its own",
+        );
+    }
+}
+
 fn spike_paths(task_id: &str, files: &[GitName], tagged: &mut Vec<super::TaggedViolation>) {
     // A name that is not valid UTF-8 is never a spike path.
     if let Some(path) = files.iter().find(|path| {
@@ -1649,33 +1689,88 @@ mod tests {
         }
     }
 
+    /// A `spike/` branch with `file` committed on it, cut from `main`.
+    /// Returns the repository, the base and the head.
+    fn spike_repo(file: &str) -> (tempfile::TempDir, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = codeflow_core::git::command()
+                .arg("-C")
+                .arg(dir.path())
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "chore: start"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["switch", "-q", "-c", "spike/TSK-001-test"]);
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "docs: a spike change"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        (dir, base, head)
+    }
+
+    /// R-22: a spike outside its scope blocks also when the tracking state
+    /// cannot be read. That refusal stops the classification before the
+    /// class is known, so `dispatch`, where the spike scope is decided now,
+    /// judges the spike's paths itself: on the branch's own task and on a
+    /// body that names another, a product path blocks with the spike
+    /// finding, while findings under `docs/research/` add none.
     #[test]
     fn r22_spike_branch_scope_survives_unreadable_tracking_state() {
-        let dir = tempfile::tempdir().unwrap();
-        for own_branch in [false, true] {
-            let mut tagged = Vec::new();
-            tracked(
-                dir.path(),
-                "TSK-001",
-                Anchor {
-                    exemption: false,
-                    own_branch,
-                    level: PolicyLevel::Off,
-                    one_task: PolicyLevel::Block,
-                    branch: "spike/TSK-001-test",
-                    base: "HEAD",
-                    head: "HEAD",
-                },
-                &["src/lib.rs".into()],
-                &[],
-                &mut tagged,
-            );
-            assert!(tagged.iter().any(|finding| finding.violation.rule == RULE
-                && finding
-                    .violation
-                    .message
-                    .contains("a spike lands only findings")
-                && (finding.violation.level == PolicyLevel::Block)));
+        for (file, outside) in [("src/lib.rs", true), ("docs/research/notes.md", false)] {
+            for body in ["Task: TSK-001\n", "Task: TSK-002\n"] {
+                let (dir, base, head) = spike_repo(file);
+                // `.codeflow` as a file: the tracking state cannot be read.
+                std::fs::write(dir.path().join(".codeflow"), "not a directory\n").unwrap();
+                let range = Range {
+                    base: &base,
+                    head: &head,
+                    target: "main",
+                };
+                let mut tagged = Vec::new();
+                let mut ran = Vec::new();
+                let class = dispatch(
+                    dir.path(),
+                    &GitPolicy::default(),
+                    body,
+                    "spike/TSK-001-test",
+                    Some(&range),
+                    None,
+                    None,
+                    &mut tagged,
+                    &mut ran,
+                );
+                assert!(class.is_none(), "{file} {body}");
+                assert!(
+                    tagged
+                        .iter()
+                        .any(|finding| finding.violation.rule == "work.tracking_state"
+                            && finding.violation.level == PolicyLevel::Block),
+                    "{file} {body}"
+                );
+                let spike = tagged.iter().any(|finding| {
+                    finding.violation.rule == RULE
+                        && finding
+                            .violation
+                            .message
+                            .contains("a spike lands only findings")
+                        && finding.violation.level == PolicyLevel::Block
+                });
+                assert_eq!(spike, outside, "{file} {body}");
+            }
         }
     }
 
