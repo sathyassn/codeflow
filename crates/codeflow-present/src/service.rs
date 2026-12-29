@@ -1106,22 +1106,69 @@ async fn end_session(
     }
 }
 
+/// Validates a page-supplied writer id as untrusted input: an exact 36-byte
+/// canonical lowercase hyphenated UUID v4 (`8-4-4-4-12`).
+fn parse_client_writer_id(raw: &str) -> std::result::Result<Uuid, &'static str> {
+    if raw.len() != 36 {
+        return Err("writer id must be a 36-character UUID");
+    }
+    for (index, &byte) in raw.as_bytes().iter().enumerate() {
+        let valid = if matches!(index, 8 | 13 | 18 | 23) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+        };
+        if !valid {
+            return Err("writer id must be a lowercase hyphenated UUID");
+        }
+    }
+    let uuid = Uuid::parse_str(raw).map_err(|_| "writer id is not a valid UUID")?;
+    if uuid.get_version() != Some(uuid::Version::Random) {
+        return Err("writer id must be a version 4 UUID");
+    }
+    Ok(uuid)
+}
+
+fn parse_optional_client_writer_id(
+    raw: Option<&str>,
+) -> std::result::Result<Option<Uuid>, &'static str> {
+    raw.map(parse_client_writer_id).transpose()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftLoadRequest {
+    /// Optional page-generated UUID v4 so `free` recognizes this page's own
+    /// writer if an earlier claim completed after the browser aborted.
+    #[serde(default)]
+    writer: Option<String>,
+}
+
 /// The reviewer's unsent draft as the service keeps it (A1). Loading only
-/// reads: `free` says whether no window writes, so the page may claim. A
-/// writer id belongs to one living page and is never handed back: a
-/// reloaded page gets a new one once the old page has said goodbye (its
-/// last save or a release) or has been silent for the lease, and a
-/// duplicated tab with a copied id only looks. A closed session still
-/// answers: its draft is the reviewer's.
-async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
+/// reads: `free` says whether no window writes (or this page already holds
+/// the writer), so the page may claim. A writer id belongs to one living
+/// page and is never stored in tab storage: a reloaded page gets a new one
+/// once the old page has said goodbye or has been silent for the lease, and
+/// a duplicated tab only looks. A closed session still answers: its draft is
+/// the reviewer's.
+async fn load_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftLoadRequest>,
+) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
+    let writer = match parse_optional_client_writer_id(request.writer.as_deref()) {
+        Ok(writer) => writer,
+        Err(message) => return plain(StatusCode::BAD_REQUEST, message),
+    };
     match state.store.load_draft(state.session_id) {
         Ok(stored) => no_store_json(&serde_json::json!({
             "version": stored.version,
             "draft": stored.draft,
-            "free": stored.writer_free(now_unix()),
+            "free": stored.writer_free(now_unix())
+                || writer.is_some_and(|id| stored.writer == Some(id)),
         })),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -1132,11 +1179,15 @@ async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Respon
 struct DraftClaimRequest {
     /// Edit here: take the writing even while another window writes.
     force: bool,
+    /// Optional page-generated UUID v4 so a repeated claim from the same
+    /// page is idempotent.
+    #[serde(default)]
+    writer: Option<String>,
 }
 
 /// Makes the asking window the one that writes: an opening window only
-/// when no window writes (409 `other_window` otherwise), Edit here always.
-/// Answers the draft and the window's writer id.
+/// when no window writes or it already holds the writer (409 `other_window`
+/// otherwise), Edit here always. Answers the draft and the window's writer id.
 async fn claim_draft(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1145,7 +1196,14 @@ async fn claim_draft(
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.claim_draft(state.session_id, request.force) {
+    let requested_writer = match parse_optional_client_writer_id(request.writer.as_deref()) {
+        Ok(writer) => writer,
+        Err(message) => return plain(StatusCode::BAD_REQUEST, message),
+    };
+    match state
+        .store
+        .claim_draft_as(state.session_id, request.force, requested_writer)
+    {
         Ok(Some((stored, writer))) => no_store_json(&serde_json::json!({
             "version": stored.version,
             "draft": stored.draft,
@@ -2513,7 +2571,10 @@ mod tests {
         let claimed = claim_draft(
             State(state.clone()),
             headers.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         assert_eq!(claimed.status(), StatusCode::OK);
@@ -2601,7 +2662,10 @@ mod tests {
         let claimed_a = claim_draft(
             State(state_a.clone()),
             headers_a.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         let writer_a =
@@ -2651,7 +2715,10 @@ mod tests {
         let claimed_b = claim_draft(
             State(state_b.clone()),
             headers_b.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         let writer_b =
@@ -2703,7 +2770,10 @@ mod tests {
         let claimed = claim_draft(
             State(state.clone()),
             headers.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         let writer =
@@ -2801,7 +2871,10 @@ mod tests {
         let reclaimed = claim_draft(
             State(state.clone()),
             headers.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         let live_writer =
@@ -2833,7 +2906,10 @@ mod tests {
         let claimed = claim_draft(
             State(state.clone()),
             headers.clone(),
-            Json(DraftClaimRequest { force: true }),
+            Json(DraftClaimRequest {
+                force: true,
+                writer: None,
+            }),
         )
         .await;
         let writer =
@@ -2908,6 +2984,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)]
     async fn claim_accepts_client_writer_id_idempotently_and_rejects_bad_ids() {
         let (_temp, state) = app_state();
         let headers = application_headers(&state, true);
@@ -2937,6 +3014,49 @@ mod tests {
             route_json(repeat).await["writer"].as_str(),
             Some(writer.to_string().as_str())
         );
+
+        // `load_draft` reports `free: true` for this page's own writer id and
+        // `free: false` for a foreign or omitted writer id.
+        let own_load = load_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftLoadRequest {
+                writer: Some(writer.to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(own_load.status(), StatusCode::OK);
+        assert_eq!(route_json(own_load).await["free"], true);
+
+        let foreign_load = load_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftLoadRequest {
+                writer: Some(Uuid::new_v4().to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(foreign_load.status(), StatusCode::OK);
+        assert_eq!(route_json(foreign_load).await["free"], false);
+
+        let anonymous_load = load_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftLoadRequest { writer: None }),
+        )
+        .await;
+        assert_eq!(anonymous_load.status(), StatusCode::OK);
+        assert_eq!(route_json(anonymous_load).await["free"], false);
+
+        let bad_load = load_draft(
+            State(state.clone()),
+            headers.clone(),
+            Json(DraftLoadRequest {
+                writer: Some("not-a-uuid".to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(bad_load.status(), StatusCode::BAD_REQUEST);
 
         // A different page's writer id is still refused while this writer lives.
         let foreign_req: DraftClaimRequest = serde_json::from_value(serde_json::json!({

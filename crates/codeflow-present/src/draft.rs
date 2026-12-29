@@ -122,6 +122,19 @@ impl SessionStore {
     /// that opens) it takes the writing only when no window writes, and
     /// returns `None` otherwise; with `force` (Edit here) it always does.
     pub fn claim_draft(&self, id: Uuid, force: bool) -> Result<Option<(StoredDraft, Uuid)>> {
+        self.claim_draft_as(id, force, None)
+    }
+
+    /// Like [`Self::claim_draft`], accepting a page-generated writer id so
+    /// that a repeated claim from the same page (for example after a 5-second
+    /// browser abort while waiting on a lock) is idempotent instead of locking
+    /// the page out behind its own unseen writer.
+    pub fn claim_draft_as(
+        &self,
+        id: Uuid,
+        force: bool,
+        requested_writer: Option<Uuid>,
+    ) -> Result<Option<(StoredDraft, Uuid)>> {
         // Hold the project mutation lock before the session lock, matching
         // every other atomic writer so project-wide temp cleanup and size
         // scans cannot race with `.draft.json.<uuid>.tmp`.
@@ -130,10 +143,11 @@ impl SessionStore {
         self.load(id)?;
         let mut stored = self.read_draft_unlocked(id)?;
         let now = now_unix()?;
-        if !force && !stored.writer_free(now) {
+        let same_writer = requested_writer.is_some() && stored.writer == requested_writer;
+        if !force && !stored.writer_free(now) && !same_writer {
             return Ok(None);
         }
-        let writer = Uuid::new_v4();
+        let writer = requested_writer.unwrap_or_else(Uuid::new_v4);
         stored.writer = Some(writer);
         stored.writer_seen_unix = Some(now);
         write_json_atomic(&self.draft_path(id), &stored)?;
