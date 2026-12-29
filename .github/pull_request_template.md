@@ -99,20 +99,6 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
 - Rationale:
 - Migration: `none`, steps, or "see Breaking change"
 
-<!-- Judged by `codeflow ci`'s one evaluator, which `scripts/release.py`
-     calls on every PR,
-     docs and planning included: keep this section here.
-     A major pending entry needs Breaking: yes. The
-     adjacent changelog annotations are the one version input: put a
-     codeflow:release-impact patch|minor|major HTML marker directly before
-     each pending changelog entry, which a unique bold label identifies, and
-     Impact must equal the highest one this PR adds or edits. Declared
-     impact cannot be below conventional commit markers. A
-     watched contract path needs Breaking stated; a path match does not prove
-     a break. When this PR removes pending content or lowers the target, add
-     a Withdrawal field that says what was removed and why the remaining net
-     contract permits it; do not add Withdrawal to ordinary PRs. -->
-
 <!-- Conditional sections: add each as a `##` sibling after its parent only
      when its condition holds. A PR type never cancels a condition; a mixed
      or epic PR takes the union.
@@ -133,6 +119,5 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
                           secret scan, sandbox or permission surface changed,
                           or landing needs a human step. Bullets: what can go
                           wrong, how to back out, steps after merge.
-     Links                last: the task, epic, ADR and capability IDs this
-                          serves, and the gate run the Testing section
-                          cites. Omit it when there is nothing to link. -->
+     Links                last: the issue, ticket, decision or record this
+                          serves. Omit it when there is nothing to link. -->

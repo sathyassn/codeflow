@@ -299,7 +299,7 @@ Plan settlement and review each take one review, one repair and one check of
 the repair (CodeFlow ADR-0076, note of 2026-12-23). A repeated attempt
 without a new hypothesis or changed evidence is not progress. When the check
 of a repair still finds a material fault, the work is cut smaller, or it goes
-out with an owner and a date for the repair; privacy, security and loss of
+out with an owner and a follow-up task for the repair; privacy, security and loss of
 data still hold the merge. Neither closes the finding: it stays open until it
 is fixed. If two seats then still
 disagree on a reversible choice inside the accepted outcome, the Claude
@@ -331,7 +331,7 @@ to repair.
 | A credit is missing, or a seat or tool is refused or unavailable after preflight | 2: do not purchase; name the gap; a review or plan challenge moves to another family's available seat, which is not reduced assurance; otherwise record reduced assurance and continue on the recorded fallback only within effective permission rules; a refused action follows Seat prompts and refusals above | `AGENTS.md` Entry points; `capability-routing.md` |
 | A seat is lost mid-run after approval | 2: move the unit to the recorded fallback and record the reassignment where the assignment lives (an unstarted task's in the batched epic amendment); the lost seat's actual verdict stays recorded | CodeFlow ADR-0070; ADR-0076 for the reassignment |
 | Two seats still disagree once repairs stop producing evidence | 2 on a reversible item: the Claude judgment primary settles it and records `SETTLED_DISSENT`, never approval; 3 on an operator-owned item: ask; not settleable on safety, security, correctness or evidence adequacy: keep the gate closed and repair | Settled dissent above; CodeFlow ADR-0070 |
-| A green, reviewed pull request into an `integration/` branch that policy does not protect | 2: once the full gate is green on that exact candidate, the primary merges it without fast forward or with `codeflow integrate`, then confirms the landed state against the candidate's evidence with `codeflow status`; a changed candidate or a failed check gets the rerun that applies | `AGENTS.md` Git rules, Bodies of work; `codeflow integrate`; `.codeflow/policy.json` |
+| A green, reviewed pull request into an `integration/` branch that policy does not protect | 2: once the candidate's own checks are green on its exact head (`codeflow integrate`, or the line pull request's required checks), the primary merges it without fast forward or with `codeflow integrate`, then confirms the landed state against the candidate's evidence with `codeflow status`; a changed candidate or a failed check gets the rerun that applies | `AGENTS.md` Git rules, Bodies of work; `codeflow integrate`; `.codeflow/policy.json` |
 | Local evidence is green and hosted jobs never ran | 2: report "ready for your merge on local evidence" only with a completed green result of every owed check, local or hosted, and name each hosted job that did not run and why | `cf-ship` `references/pr-evidence.md` |
 | An owed check has no completed result anywhere | 1: a missing gate; the guide's point 5 | `cf-ship` `references/pr-evidence.md` |
 | An external dependency the agent cannot clear | 2: name it as the blocker with the input that clears it; ask (3) only when the operator is the one who can supply that input | `quality-contract.md` blocker navigation |

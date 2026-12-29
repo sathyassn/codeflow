@@ -114,16 +114,15 @@ helper-only task folds into the task it helps; a misfiled task moves to the
 epic that owns its outcome. No number caps a task's size or a plan's task
 count, so each merge, fold or split is a stated judgement. An epic is one
 coherent outcome built from meaningful Medium-to-Hard tasks, small enough that
-its finished part reaches main within a few days through checkpoint PRs;
+its finished part reaches main as soon as it is ready, through checkpoint PRs;
 `cf-plan` gives the size rules for epics and tasks. Grade tasks by
 judgement: most are Medium or Hard, an Easy task usually belongs with a
 sibling that shares its cause, code path or proof, and a Very Hard task is
 split before claim. Every task carries its own outcome and proof.
 
-A target date says when we expect to be finished. It never says when to
-start. Ready work starts at once when a place is free, and goes to main when
-it is ready, however early. Only a named real dependency holds work: another
-task it needs, a machine that is taken, or a person's step.
+Work has an order and needs. Ready work starts at once. An estimate is
+agent hours left. A day stands only where the user sets it, or an outside
+party does; name who set it.
 
 For an explicit estimate, capacity or deadline request, use
 `cf-estimate`. For a durable repository guide, `cf-docs-portal` owns the
@@ -193,18 +192,20 @@ waive the clarity, safety, review or protected-branch conditions.
    unit review and carries it as `codeflow ci` binds it; a hand-resolved
    product hunk is that task's own work and returns it to a whole-unit
    review at its new head; a path two tasks both changed is looked at on the
-   candidate, and that look is not a unit review), and runs one full gate on
-   that exact candidate. It lands through one of two
+   candidate, and that look is not a unit review), and checks the candidate, the combined version itself:
+   in **Local** mode `codeflow integrate` runs every target on it, and in
+   **PR** mode the pull request into the line runs the project's hosted
+   checks on it. Each member's own tests and review do not replace that check,
+   and no full test is owed for each candidate beyond it.
+   It lands through one of two
    sanctioned modes: **Local**, `codeflow integrate <candidate> --into
-   integration/<…>` on a candidate cut from the current line tip (one per line at a time,
-   runs the non-selective full gate, keeps the tested tip); or **PR** into the
-   integration branch, merged by the primary once the candidate's
-   `codeflow test --mode full --all` gate is complete and green and the PR's
-   required checks pass. The PR cites the gate run by its id and
-   revision from its durable home. Local mode rebases by default; `--merge`
+   integration/<…>` on a candidate cut from the current line tip (one per line at a time; the command still runs the non-selective full
+   gate and keeps the tested tip); or **PR** into the
+   integration branch, merged by the primary once the PR's
+   required checks pass on the candidate's exact head. Local mode rebases by default; `--merge`
    runs from a linked worktree and gates a no-fast-forward merge commit that
-   keeps the reviewed head and advances only the local line. Both modes execute
-   every target and refuse failures, skips and incomplete gates. A repository
+   keeps the reviewed head and advances only the local line. Local mode executes
+   every target and refuses failures, skips and incomplete gates. A repository
    with no targets retains the loud warning that the merge is not test-verified
    and may land. Neither variant pushes.
 4. **A red batch is diagnosed first**, by the discipline rules' "When a check
@@ -315,7 +316,7 @@ growth is mechanical, never re-architecture.
 
 | Signal | Graduation |
 |---|---|
-| Work outlives sessions; planning spans days | tier standard → full (`codeflow init --full`, additive) |
+| Work outlives sessions; planning spans many sessions | tier standard → full (`codeflow init --full`, additive) |
 | ~15 capability entries | `capabilities.md` → `docs/capabilities/CAP-*.md` + index |
 | architecture.md section outgrows a screen | → `docs/architecture/<area>.md`, one-line pointer left behind |
 | A doc-set or small tool grows into a code project needing the method | `--minimal` → `--standard` re-init (idempotent, additive) |

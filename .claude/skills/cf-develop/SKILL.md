@@ -81,7 +81,7 @@ assurance.
       batch, fixed in this PR, each material fix confirmed by its finder on
       the delta. That is one review, one repair and one check of the repair.
       If the check still finds a material fault, cut the work smaller or let
-      it go out with an owner and a date for the repair; privacy, security
+      it go out with an owner and a follow-up task for the repair; privacy, security
       and loss of data still hold the merge. Surface an operator-owned
       decision. If the workspace has the `hill-climbing` skill installed,
       follow its producer contract inside that one repair and keep earlier
@@ -91,9 +91,13 @@ assurance.
       `codeflow test --mode essential --only <target>`),
       `codeflow test --mode quick` once before ready (a push runs
       no test) and `codeflow validate --docs`, each cited with revision and
-      command. The full gate runs once on the landing candidate. Run a
+      command. The full test runs nightly, not for each batch. Run a
       property, mutation or fitness check only where verification-selection
-      earns it.
+      earns it. A passing test is the proof and needs no paper beside it; a
+      fault of form alone (spelling, wording, order, layout or a count in a
+      text, where nothing a user, program or contract relies on changes) is a
+      remark and never stops a merge, while every other check before a merge
+      stays.
 6. Report completion: first the result for its consumer and what still
    depends on other work, then the evidence (test output, review verdict,
    file:line for each criterion). Write the report plainly: simple,
