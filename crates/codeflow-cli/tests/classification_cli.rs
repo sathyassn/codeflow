@@ -209,6 +209,45 @@ fn assert_passes(result: &(i32, String), what: &str) {
     assert_eq!(result.0, 0, "{what}: {}", result.1);
 }
 
+/// A request whose class cannot be worked out is judged as code and the
+/// finding only warns (lean checks paper, line 70); whether the run passes
+/// is up to the code checks it then gets.
+fn assert_unclassified(result: &(i32, String), what: &str) {
+    for needle in [
+        "work.one_task (warn)",
+        "is neither",
+        "applying the code checks",
+    ] {
+        assert!(
+            result.1.contains(needle),
+            "{what}: missing {needle:?} in {}",
+            result.1
+        );
+    }
+    assert!(
+        !result.1.contains("work.classification (block)"),
+        "{what}: {}",
+        result.1
+    );
+}
+
+/// A missing, extra or mismatched `Task:` line only warns (lean checks
+/// paper, line 70).
+fn assert_task_line_warns(result: &(i32, String), what: &str, needle: &str) {
+    for needle in [needle, "work.one_task (warn)"] {
+        assert!(
+            result.1.contains(needle),
+            "{what}: missing {needle:?} in {}",
+            result.1
+        );
+    }
+    assert!(
+        !result.1.contains("work.classification (block)"),
+        "{what}: {}",
+        result.1
+    );
+}
+
 fn assert_blocks(result: &(i32, String), what: &str, needle: &str) {
     assert_eq!(result.0, 1, "{what}: {}", result.1);
     assert!(
@@ -257,7 +296,7 @@ fn task_line_values_the_body_selects_never_reach_the_log() {
         &[("src/lib.rs", "pub fn r() {}\n")],
     );
     let result = ci(root, "fix/TSK-001-repair", &body("Task: TSK-987654"));
-    assert_blocks(&result, "mismatch", "names another task than branch");
+    assert_task_line_warns(&result, "mismatch", "names another task than branch");
     assert!(!result.1.contains("987654"), "{}", result.1);
     let result = ci(root, "feat/work", &body("Task: TSK-001"));
     assert_passes(&result, "a vouched task");
@@ -316,9 +355,24 @@ fn a_second_record_warns_and_an_unbound_secret_scan_exemption_blocks() {
         ],
     );
     let second = ci(root, "fix/TSK-001-repair", &body("Task: TSK-001"));
-    assert_passes(&second, "a second record");
+    // The second record only warns (lean checks paper, line 70). The one
+    // block left is the id registry's: this fixture fetched no
+    // `codeflow/registry` for the added record (R-20, unchanged since
+    // 98fa46ed9).
     assert!(
-        second.1.contains("only its own standalone task"),
+        second.1.contains("work.one_task (warn)")
+            && second.1.contains("only its own standalone task"),
+        "{}",
+        second.1
+    );
+    let blocks: Vec<&str> = second
+        .1
+        .lines()
+        .filter(|line| line.contains("BLOCKED"))
+        .collect();
+    assert_eq!(
+        blocks,
+        vec!["codeflow ci: BLOCKED — lifecycle invariant work.id_registry (block)"],
         "{}",
         second.1
     );
@@ -535,10 +589,9 @@ fn each_class_passes_and_an_unclassified_pull_request_blocks() {
     );
 
     branch_with(root, "fix/bad", &[("docs/guide.md", "# Guide\n")]);
-    assert_blocks(
+    assert_unclassified(
         &ci(root, "fix/bad", &body("Task: TSK-NNN | none: <reason>")),
         "template placeholder",
-        "is neither",
     );
 }
 
@@ -570,7 +623,7 @@ fn an_unnamed_change_blocks_on_every_surface() {
             "x\n"
         };
         branch_with(root, "fix/direct", &[(path, content)]);
-        assert_blocks(&ci(root, "fix/direct", &direct), path, "is neither");
+        assert_unclassified(&ci(root, "fix/direct", &direct), path);
     }
 
     let forbid = tracked_repo("\"direct_changes\": \"forbid\"");
@@ -579,11 +632,7 @@ fn an_unnamed_change_blocks_on_every_surface() {
         "docs/typo",
         &[("docs/guide.md", "# Guide\n")],
     );
-    assert_blocks(
-        &ci(forbid.path(), "docs/typo", &direct),
-        "forbidden",
-        "is neither",
-    );
+    assert_unclassified(&ci(forbid.path(), "docs/typo", &direct), "forbidden");
 
     // An empty product list does not exempt unnamed work.
     let narrowed = tracked_repo("\"product_paths\": []");
@@ -592,11 +641,7 @@ fn an_unnamed_change_blocks_on_every_surface() {
         "ci/tweak",
         &[(".github/workflows/ci.yml", "x\n")],
     );
-    assert_blocks(
-        &ci(narrowed.path(), "ci/tweak", &direct),
-        "narrowed",
-        "is neither",
-    );
+    assert_unclassified(&ci(narrowed.path(), "ci/tweak", &direct), "narrowed");
 }
 
 /// AC-2: the anchored preflight runs for the named task whatever the branch
@@ -638,7 +683,7 @@ fn the_preflight_runs_on_any_branch_and_a_mismatch_blocks() {
         "fix/TSK-001-repair",
         &[("src/lib.rs", "pub fn r() {}\n")],
     );
-    assert_blocks(
+    assert_task_line_warns(
         &ci(root, "fix/TSK-001-repair", &body("Task: TSK-002")),
         "mismatch",
         "names another task than branch 'fix/TSK-001-repair' (TSK-001)",
