@@ -20,8 +20,9 @@
   has all of them at `"warn"`. The hosted policy check reads the body itself
   and fails when it cannot read it, whatever the levels. Attribution or emoji
   in a body it can read only warns in the hosted check too, where a project
-  has those levels at `"warn"`. `git.pr_one_task = "block"` now only warns,
-  and a pull request whose class cannot be worked out is judged as code, the
-  strictest class. Taking an acceptance criterion out of a task without a
-  reason in the pull request body only warns, and the reviewer decides on the
-  scope.
+  has those levels at `"warn"`. A project that has set `git.pr_one_task` to
+  `"block"` gets only a warning from 4.4.0 until 4.4.1; from 4.4.1 on its
+  setting blocks again. A pull request whose class cannot be worked out is
+  judged as code, the strictest class. Taking an acceptance criterion out of a
+  task without a reason in the pull request body only warns, and the reviewer
+  decides on the scope.
