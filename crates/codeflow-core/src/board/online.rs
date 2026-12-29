@@ -608,39 +608,7 @@ pub fn closure_checks(
                         format!("the host shows no {check} test at the request head")
                     })
                 });
-                let reviews_complete =
-                    pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
-                let changes_requested = !reviews_complete
-                    || pr.latest_reviews.nodes.iter().any(|review| {
-                        review.state == "CHANGES_REQUESTED"
-                            && review
-                                .commit
-                                .as_ref()
-                                .is_some_and(|commit| commit.oid == pr.head_ref_oid)
-                    });
-                let approvals = if reviews_complete {
-                    pr.latest_reviews
-                        .nodes
-                        .into_iter()
-                        .filter(|review| review.state == "APPROVED")
-                        .filter_map(|review| {
-                            Some(ClosureApproval {
-                                commit: review.commit?.oid,
-                                reviewer: review.author?.login,
-                            })
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                ClosureRequest {
-                    head: pr.head_ref_oid,
-                    body: pr.body,
-                    reviews_heading,
-                    green,
-                    approvals,
-                    changes_requested,
-                }
+                closure_request_from_pr(pr, reviews_heading, green)
             })
     } else {
         None
@@ -650,6 +618,46 @@ pub fn closure_checks(
         landing_green,
         request,
     })
+}
+
+fn closure_request_from_pr(
+    pr: ClosurePr,
+    reviews_heading: String,
+    green: Result<(), String>,
+) -> ClosureRequest {
+    let reviews_complete = pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
+    // `latestReviews` returns each reviewer's current state on the request; an
+    // unresolved `CHANGES_REQUESTED` on an earlier commit still blocks on the
+    // host until that reviewer approves or the review is dismissed.
+    let changes_requested = !reviews_complete
+        || pr
+            .latest_reviews
+            .nodes
+            .iter()
+            .any(|review| review.state == "CHANGES_REQUESTED");
+    let approvals = if reviews_complete {
+        pr.latest_reviews
+            .nodes
+            .into_iter()
+            .filter(|review| review.state == "APPROVED")
+            .filter_map(|review| {
+                Some(ClosureApproval {
+                    commit: review.commit?.oid,
+                    reviewer: review.author?.login,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    ClosureRequest {
+        head: pr.head_ref_oid,
+        body: pr.body,
+        reviews_heading,
+        green,
+        approvals,
+        changes_requested,
+    }
 }
 
 fn closure_test_status(
@@ -1462,5 +1470,57 @@ mod tests {
             applied.pull_requests.missing.unwrap().key,
             ReasonKey::HostFailed
         );
+    }
+
+    #[test]
+    fn earlier_commit_changes_requested_still_counts_after_another_approval() {
+        let c1 = "1111111111111111111111111111111111111111";
+        let c2 = "2222222222222222222222222222222222222222";
+        let pr: ClosurePr = serde_json::from_str(&format!(
+            r#"{{
+                "merged": true,
+                "mergeCommit": {{"oid": "{c2}"}},
+                "headRefOid": "{c2}",
+                "body": "",
+                "latestReviews": {{
+                    "totalCount": 2,
+                    "nodes": [
+                        {{"state": "CHANGES_REQUESTED", "commit": {{"oid": "{c1}"}}, "author": {{"login": "alice"}}}},
+                        {{"state": "APPROVED", "commit": {{"oid": "{c2}"}}, "author": {{"login": "bob"}}}}
+                    ]
+                }},
+                "commits": {{"nodes": []}}
+            }}"#
+        ))
+        .unwrap();
+        let request = closure_request_from_pr(pr, "Reviews".into(), Ok(()));
+        assert!(request.changes_requested);
+        assert_eq!(
+            request.approvals,
+            vec![ClosureApproval {
+                commit: c2.to_string(),
+                reviewer: "bob".to_string(),
+            }]
+        );
+
+        let cleared: ClosurePr = serde_json::from_str(&format!(
+            r#"{{
+                "merged": true,
+                "mergeCommit": {{"oid": "{c2}"}},
+                "headRefOid": "{c2}",
+                "body": "",
+                "latestReviews": {{
+                    "totalCount": 2,
+                    "nodes": [
+                        {{"state": "APPROVED", "commit": {{"oid": "{c2}"}}, "author": {{"login": "alice"}}}},
+                        {{"state": "APPROVED", "commit": {{"oid": "{c2}"}}, "author": {{"login": "bob"}}}}
+                    ]
+                }},
+                "commits": {{"nodes": []}}
+            }}"#
+        ))
+        .unwrap();
+        let cleared_request = closure_request_from_pr(cleared, "Reviews".into(), Ok(()));
+        assert!(!cleared_request.changes_requested);
     }
 }

@@ -634,4 +634,58 @@ mod tests {
             Closure::Closed(_)
         ));
     }
+
+    #[test]
+    fn unresolved_changes_requested_keeps_task_open_despite_another_approval() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, base) = crate::git::repo_with_tree(
+            dir.path(),
+            &[(PATH.as_bytes(), OPEN.as_bytes()), (b"file", b"before")],
+        );
+        let c1 = crate::git::add_commit(&repo, &[(b"file", b"first")]);
+        let c2 = crate::git::add_commit(&repo, &[(b"file", b"second")]);
+        assert_ne!(c1, c2);
+        let reviewed = repo.find_commit(c2).unwrap();
+        let parent = repo.find_commit(base).unwrap();
+        let sig = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        let reviewed_tree = reviewed.tree().unwrap();
+        let landing = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "Merge pull request #4 from owner/task/TSK-1834-work",
+                &reviewed_tree,
+                &[&parent, &reviewed],
+            )
+            .unwrap();
+        let record = RecordView::parse(RecordKind::Task, PATH, OPEN).unwrap();
+        let blocked = ClosureChecks {
+            check: "codeflow gates".into(),
+            landing_green: Ok(Some(())),
+            request: Some(ClosureRequest {
+                head: c2.to_string(),
+                body: String::new(),
+                reviews_heading: "Reviews".into(),
+                green: Ok(()),
+                approvals: vec![ClosureApproval {
+                    commit: c2.to_string(),
+                    reviewer: "bob".into(),
+                }],
+                changes_requested: true,
+            }),
+        };
+        assert_eq!(
+            TaskClosures::new(&repo, landing, true).assess(&record, &|_| Ok(blocked.clone())),
+            Closure::Open(
+                "the request has changes requested or its reviews could not be read in full".into()
+            )
+        );
+        let mut cleared = blocked;
+        cleared.request.as_mut().unwrap().changes_requested = false;
+        assert!(matches!(
+            TaskClosures::new(&repo, landing, true).assess(&record, &|_| Ok(cleared.clone())),
+            Closure::Closed(_)
+        ));
+    }
 }
