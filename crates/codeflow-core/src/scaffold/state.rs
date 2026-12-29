@@ -568,7 +568,7 @@ impl UiConfig {
         };
         let table: toml::Table = toml::from_str(&text).map_err(|e| {
             ScaffoldError::invalid(
-                Shown::path(PROJECT_TOML),
+                Shown::fixed(PROJECT_TOML),
                 Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
             )
         })?;
@@ -582,11 +582,11 @@ impl UiConfig {
             .keys()
             .any(|dest| dest.starts_with(".codeflow/ui/"))
         {
-            return Err(ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail));
+            return Err(ScaffoldError::invalid(Shown::fixed(PROJECT_TOML), detail));
         }
         let warning = shown!(
             "{}: {}; the section stays as it is and no part of cf-ui was installed",
-            Shown::path(PROJECT_TOML),
+            Shown::fixed(PROJECT_TOML),
             detail
         );
         Ok((Self::default(), Some(warning)))
