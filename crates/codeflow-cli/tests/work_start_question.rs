@@ -588,8 +588,9 @@ fn a_named_pipe_as_fetch_head_never_blocks() {
     );
 }
 
-/// A record the shared readers open is a named pipe: the answer is still a
-/// document, an error within the time limit.
+/// A named pipe among the records in the working tree: the answer reads the
+/// records of the commit (`records_at`), so the pipe is never opened, and
+/// the document comes within the time limit with the commit's answer.
 #[cfg(unix)]
 #[test]
 fn a_named_pipe_among_the_records_ends_in_a_document_in_time() {
@@ -598,8 +599,10 @@ fn a_named_pipe_among_the_records_ends_in_a_document_in_time() {
     mkfifo(&wt.join("project-management/tasks/TSK-009.md"));
     let out = ask_within(&wt, 40);
     let doc = document(&out);
-    assert!(matches!(out.status.code(), Some(1..=3)), "{doc:#}");
-    assert_eq!(doc["ok"], false, "{doc:#}");
+    assert_eq!(out.status.code(), Some(0), "{doc:#}");
+    assert_eq!(doc["ok"], true, "{doc:#}");
+    assert_eq!(doc["records_at"], doc["target"]["commit"], "{doc:#}");
+    assert!(!doc.to_string().contains("TSK-009"), "{doc:#}");
 }
 
 /// `.codeflow/project.toml` is a named pipe: the version check before the
