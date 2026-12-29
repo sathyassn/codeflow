@@ -302,9 +302,11 @@ With tracking on, `codeflow ci` classifies every pull request as one of:
 
 Related rules:
 
-- A pull request that names no task and no epic is refused whatever it
-  touches. The `Task: none` route is gone, and `git.direct_changes` is
-  accepted and ignored.
+- With tracking on, a pull request that names no task and no epic, on a
+  branch that carries none, draws a warning and is judged as code:
+  docs-only work passes, and product work blocks without a task whose
+  journey criterion covers it. The `Task: none` route is gone, and
+  `git.direct_changes` is accepted and ignored.
 - Where tracking is inactive, the `Task:` line names the harness's tracked
   unit.
 - The range is one diff from the merge-base, and tracking is read at the
