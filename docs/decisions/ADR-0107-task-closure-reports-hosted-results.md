@@ -1,5 +1,6 @@
 ---
 id: ADR-0107
+uid: 6af84766-6c33-4530-b5d5-2004c3f19ddd
 title: Task closure reports hosted results
 date: 2026-12-27
 status: proposed
