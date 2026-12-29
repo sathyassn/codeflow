@@ -1,0 +1,11 @@
+id = "TSK-1863"
+uid = "1a2d5e51-7ef9-4f7d-b279-33ec0bc9dc0e"
+kind = "TSK"
+title = "Provable automatic recovery for interrupted epic claims (4.6.0)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-29T20:01:03Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
