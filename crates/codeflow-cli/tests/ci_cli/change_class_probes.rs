@@ -382,6 +382,9 @@ fn the_workflow_and_the_release_check_read_the_same_range() {
         );
     }
     assert!(read("scripts/release.py").contains("exactly one '## Release impact' section"));
-    assert!(read(".github/pull_request_template.md")
-        .contains("on every PR,\n     docs and planning included: keep this section here"));
+    let template = read(".github/pull_request_template.md");
+    assert!(template.contains("## Release impact"));
+    assert!(template.contains(
+        "Required on a PR into a protected branch or whose range carries a\n     breaking commit; elsewhere optional, and checked whenever present."
+    ));
 }

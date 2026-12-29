@@ -269,94 +269,102 @@ fn release(task_id: &str, remote: bool) -> i32 {
     };
     match release_naming_marks(&root, task_id, remote, &mut name_marks) {
         Ok(outcome) => {
-            println!(
-                "work release: {} -> released {} (target: {})",
-                outcome.task_id, outcome.branch, outcome.target
-            );
-            for bundle in &outcome.recovery_bundles {
-                println!(
-                    "  recovery bundle: {}",
-                    codeflow_core::git::display_path(&bundle.dir)
-                );
-                println!(
-                    "  recovery manifest: {}",
-                    codeflow_core::git::display_path(&bundle.manifest_path)
-                );
-                println!("  recovery sha256: {}", bundle.manifest_sha256);
-                for artifact in &bundle.artifacts {
-                    println!(
-                        "  recovery artifact: {} (sha256: {})",
-                        codeflow_core::git::display_path(&artifact.path),
-                        artifact.sha256
-                    );
-                }
-                for lost in &bundle.lost_marks {
-                    println!(
-                        "  system marks not in the recovery bundle: {}",
-                        crate::cmd::shown(&lost.to_string())
-                    );
-                }
-            }
-            for worktree in &outcome.detached_worktrees {
-                println!(
-                    "  detached worktree: {}",
-                    codeflow_core::git::display_path(worktree)
-                );
-            }
-            for entry in &outcome.left_in_place {
-                println!(
-                    "  left in place, not in the recovery bundle: {}",
-                    crate::cmd::shown(entry)
-                );
-            }
-            if outcome.local_deleted {
-                println!("  deleted local branch {}", outcome.branch);
-            }
-            if outcome.remote_deleted {
-                println!("  deleted remote branch origin/{}", outcome.branch);
-            } else if outcome.remote_remaining {
-                println!(
-                    "  note: remote branch origin/{} still exists; pass --remote to delete it on origin",
-                    outcome.branch
-                );
-            } else if !outcome.claim_ref_deleted {
-                println!(
-                    "  note: kept claim metadata refs/codeflow/claims/{} (origin was not queried; pass --remote if a remote branch still exists)",
-                    outcome.branch
-                );
-            }
+            print_release_outcome(&outcome);
             0
         }
         Err(error) => {
-            eprintln!("work release: error: {}", crate::cmd::shown(&error.message));
-            if let Some(step) = &error.failed_step {
-                eprintln!("  failed step: {}", crate::cmd::shown(step));
-            }
-            if !error.completed_steps.is_empty() {
-                eprintln!(
-                    "  completed steps: {}",
-                    crate::cmd::shown(&error.completed_steps.join(", "))
-                );
-            }
-            for bundle in &error.recovery_bundles {
-                eprintln!(
-                    "  recovery bundle: {}",
-                    codeflow_core::git::display_path(&bundle.dir)
-                );
-                eprintln!(
-                    "  recovery manifest: {}",
-                    codeflow_core::git::display_path(&bundle.manifest_path)
-                );
-                eprintln!("  recovery sha256: {}", bundle.manifest_sha256);
-                for artifact in &bundle.artifacts {
-                    eprintln!(
-                        "  recovery artifact: {} (sha256: {})",
-                        codeflow_core::git::display_path(&artifact.path),
-                        artifact.sha256
-                    );
-                }
-            }
+            print_release_error(&error);
             1
+        }
+    }
+}
+
+fn print_release_outcome(outcome: &codeflow_core::workgraph::work_release::ReleaseOutcome) {
+    println!(
+        "work release: {} -> released {} (target: {})",
+        outcome.task_id, outcome.branch, outcome.target
+    );
+    for bundle in &outcome.recovery_bundles {
+        println!(
+            "  recovery bundle: {}",
+            codeflow_core::git::display_path(&bundle.dir)
+        );
+        println!(
+            "  recovery manifest: {}",
+            codeflow_core::git::display_path(&bundle.manifest_path)
+        );
+        println!("  recovery sha256: {}", bundle.manifest_sha256);
+        for artifact in &bundle.artifacts {
+            println!(
+                "  recovery artifact: {} (sha256: {})",
+                codeflow_core::git::display_path(&artifact.path),
+                artifact.sha256
+            );
+        }
+        for lost in &bundle.lost_marks {
+            println!(
+                "  system marks not in the recovery bundle: {}",
+                crate::cmd::shown(&lost.to_string())
+            );
+        }
+    }
+    for worktree in &outcome.detached_worktrees {
+        println!(
+            "  detached worktree: {}",
+            codeflow_core::git::display_path(worktree)
+        );
+    }
+    for entry in &outcome.left_in_place {
+        println!(
+            "  left in place, not in the recovery bundle: {}",
+            crate::cmd::shown(entry)
+        );
+    }
+    if outcome.local_deleted {
+        println!("  deleted local branch {}", outcome.branch);
+    }
+    if outcome.remote_deleted {
+        println!("  deleted remote branch origin/{}", outcome.branch);
+    } else if outcome.remote_remaining {
+        println!(
+            "  note: remote branch origin/{} still exists; pass --remote to delete it on origin",
+            outcome.branch
+        );
+    } else if !outcome.claim_ref_deleted {
+        println!(
+            "  note: kept claim metadata refs/codeflow/claims/{} (origin was not queried; pass --remote if a remote branch still exists)",
+            outcome.branch
+        );
+    }
+}
+
+fn print_release_error(error: &codeflow_core::workgraph::work_release::ReleaseError) {
+    eprintln!("work release: error: {}", crate::cmd::shown(&error.message));
+    if let Some(step) = &error.failed_step {
+        eprintln!("  failed step: {}", crate::cmd::shown(step));
+    }
+    if !error.completed_steps.is_empty() {
+        eprintln!(
+            "  completed steps: {}",
+            crate::cmd::shown(&error.completed_steps.join(", "))
+        );
+    }
+    for bundle in &error.recovery_bundles {
+        eprintln!(
+            "  recovery bundle: {}",
+            codeflow_core::git::display_path(&bundle.dir)
+        );
+        eprintln!(
+            "  recovery manifest: {}",
+            codeflow_core::git::display_path(&bundle.manifest_path)
+        );
+        eprintln!("  recovery sha256: {}", bundle.manifest_sha256);
+        for artifact in &bundle.artifacts {
+            eprintln!(
+                "  recovery artifact: {} (sha256: {})",
+                codeflow_core::git::display_path(&artifact.path),
+                artifact.sha256
+            );
         }
     }
 }

@@ -6114,11 +6114,18 @@ fn push_set_checks_a_rewrite_for_its_own_commits_and_says_so() {
 /// with `own` commits; then the line moves on the destination by a legacy
 /// non-conventional commit, fetched here. Returns the task branch's old tip.
 fn task_on_moved_line(bare: &Path, local: &Path, own: &[(&str, &str)]) -> String {
-    task_on_line_moved_by(bare, local, own, "Legacy line subject two.")
+    task_on_line_moved_by(bare, local, own, "line2\n", "Legacy line subject two.")
 }
 
-/// [`task_on_moved_line`], with the line moved by a commit with `subject`.
-fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subject: &str) -> String {
+/// [`task_on_moved_line`], with the line moved by a commit with `body` and
+/// `subject`.
+fn task_on_line_moved_by(
+    bare: &Path,
+    local: &Path,
+    own: &[(&str, &str)],
+    body: &str,
+    subject: &str,
+) -> String {
     integration_line(bare, local);
     git(local, &["checkout", "-q", "-b", "task/t", "line"]);
     for (file, message) in own {
@@ -6127,7 +6134,7 @@ fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subjec
     let old = rev(local, "HEAD");
     receive(bare, local, "task/t:task/t");
     git(local, &["checkout", "-q", "line"]);
-    commit_file(local, "line2.txt", "line2\n", subject);
+    commit_file(local, "line2.txt", body, subject);
     receive(bare, local, "line:integration/line");
     git(local, &["fetch", "-q", "dest"]);
     git(local, &["checkout", "-q", "task/t"]);
@@ -6136,12 +6143,12 @@ fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subjec
 
 /// TSK-1077: `stable` holds no policy file, so the shipped defaults judge
 /// through the same authority path as a landed policy. The line bounds the
-/// other checks; the commit checks run from the default branch's tip, as
-/// TSK-212 review round five set for every branch, so the line's legacy
-/// commits are judged too. The working-copy fallback that once checked
-/// only the own commits here is removed. Under the milder defaults a plain
-/// subject only warns, so the commits that must stop the push carry a type
-/// outside `git.commit_types`, which blocks with the shipped defaults.
+/// other checks; the commit and conflict-marker checks run from the default
+/// branch's tip, as TSK-212 review round five set for every branch, so the
+/// line's commits are judged too. The working-copy fallback that once checked
+/// only the own commits here is removed. Under the 4.4.0 defaults an unknown
+/// commit type warns (`git.commit_format (warn)`) while unresolved conflict
+/// markers block (`git.conflict_markers (block)`).
 #[test]
 fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default() {
     // TSK-115: a task branch rebased onto its moved integration line and
@@ -6152,6 +6159,7 @@ fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default
         bare.path(),
         local.path(),
         &[("t.txt", "feat: add t")],
+        "<<<<<<< line2\n",
         "legacy: line subject two",
     );
     git(local.path(), &["rebase", "-q", "dest/integration/line"]);
@@ -6168,14 +6176,29 @@ fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default
     );
     assert_eq!(code, Some(1), "{err}");
     assert!(
-        err.contains("commit type \"legacy\" is not in the policy whitelist"),
+        err.contains("git.conflict_markers (block)")
+            && err.contains("line2.txt:1 adds an unresolved opening conflict marker"),
+        "{err}"
+    );
+    assert!(
+        err.contains("git.commit_format (warn)")
+            && err.contains("commit type \"legacy\" is not in the policy whitelist"),
         "{err}"
     );
 
     // A bad own commit in the rebased branch blocks as well.
-    let bad = commit_file(local.path(), "s.txt", "s\n", "unknown: an own subject");
+    let bad = commit_file(
+        local.path(),
+        "s.txt",
+        "<<<<<<< own\n",
+        "unknown: an own subject",
+    );
     let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &bad, &old);
     assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("s.txt:1 adds an unresolved opening conflict marker"),
+        "{err}"
+    );
     assert!(
         err.contains("commit type \"unknown\" is not in the policy whitelist"),
         "{err}"
