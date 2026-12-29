@@ -749,10 +749,10 @@ catalog! {
     /// Git hooks another hook manager owns, whose stages do not call the
     /// codeflow shims.
     DOCTOR_HOOK_MANAGER = Step::Edit("{path}"),
-        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning, and a commit with a bad subject being refused confirms the calls run";
+        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning, and a commit whose type is not in git.commit_types being refused under git.commit_format confirms the calls run";
     /// Manager hooks that name every shim: reading cannot show they run it.
     DOCTOR_HOOK_WIRING_UNSEEN = Step::Git("git commit"),
-        "confirm the hooks in {path} run the codeflow shims with a real git event: on a scratch branch, `git commit --allow-empty -m \"Bad subject.\"` must be refused under git.commit_format; `codeflow doctor` reads the hook files and cannot verify that they run";
+        "confirm the hooks in {path} run the codeflow shims with a real git event: on a scratch branch, `git commit --allow-empty -m \"unknown: check the hooks\"` must be refused under git.commit_format, since its type is not in git.commit_types; `codeflow doctor` reads the hook files and cannot verify that they run";
     /// Hooks in the common git dir that git stops running once the codeflow
     /// shims are wired: the adopter's choice; codeflow moves nothing.
     DOCTOR_GIT_DIR_HOOKS = Step::Edit("{path}"),

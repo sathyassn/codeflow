@@ -3845,11 +3845,18 @@ fn clears_doctor_hook_manager() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     git(&root, &["switch", "-q", "-c", "feat/x"]);
-    // A real git event: a commit with a bad subject. While the manager's
+    // A real git event: a commit whose type is not in git.commit_types,
+    // which the shipped policy refuses in every project. While the manager's
     // hooks do not call the shims, git lets it through.
     let bad_commit = || {
         command("git", &root)
-            .args(["commit", "-q", "--allow-empty", "-m", "Bad subject."])
+            .args([
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "unknown: check the hooks",
+            ])
             .output()
             .unwrap()
     };
@@ -3903,5 +3910,10 @@ fn clears_doctor_hook_manager() {
     // The same real git event is now refused by the codeflow shim.
     let refused = bad_commit();
     assert!(!refused.status.success(), "{}", text(&refused));
-    assert!(text(&refused).contains("commit"), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("git.commit_format (block)")
+            && text(&refused).contains("not in the policy whitelist"),
+        "{}",
+        text(&refused)
+    );
 }
