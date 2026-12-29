@@ -68,7 +68,7 @@ pub struct RecoveryBundle {
 }
 
 /// A file the reset rewrites or removes, and the marks the system set on it
-/// ([`SYSTEM_SET_ATTRIBUTES`]) that the recovery bundle does not save.
+/// (`SYSTEM_SET_ATTRIBUTES`) that the recovery bundle does not save.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LostMarks {
     pub path: String,

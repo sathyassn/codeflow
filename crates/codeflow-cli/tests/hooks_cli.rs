@@ -6118,12 +6118,7 @@ fn task_on_moved_line(bare: &Path, local: &Path, own: &[(&str, &str)]) -> String
 }
 
 /// [`task_on_moved_line`], with the line moved by a commit with `subject`.
-fn task_on_line_moved_by(
-    bare: &Path,
-    local: &Path,
-    own: &[(&str, &str)],
-    subject: &str,
-) -> String {
+fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subject: &str) -> String {
     integration_line(bare, local);
     git(local, &["checkout", "-q", "-b", "task/t", "line"]);
     for (file, message) in own {

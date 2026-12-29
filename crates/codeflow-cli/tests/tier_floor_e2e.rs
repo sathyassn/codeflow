@@ -478,7 +478,9 @@ fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
     std::fs::write(root.join("newfile.txt"), "hello\n").unwrap();
     assert!(git(&root, &["add", "newfile.txt"]).status.success());
     assert!(
-        codeflow(&root, &["git-hook", "pre-commit"]).status.success(),
+        codeflow(&root, &["git-hook", "pre-commit"])
+            .status
+            .success(),
         "pre-commit hook rejected a clean staged file"
     );
     std::fs::write(root.join("newfile.txt"), "<<<<<<< conflict\n").unwrap();

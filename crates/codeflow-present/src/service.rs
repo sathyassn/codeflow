@@ -2642,7 +2642,10 @@ mod tests {
         .unwrap();
         let second_response = submit_review(State(state), headers, Json(second_request)).await;
         assert_eq!(second_response.status(), StatusCode::CREATED);
-        assert!(json_body(second_response).await.get("draft_version").is_none());
+        assert!(json_body(second_response)
+            .await
+            .get("draft_version")
+            .is_none());
     }
 
     async fn route_json(response: Response<Body>) -> serde_json::Value {
@@ -2814,10 +2817,7 @@ mod tests {
         );
 
         // Expired lease is refused even for the recorded writer id.
-        let draft_path = state
-            .store
-            .session_dir(state.session_id)
-            .join("draft.json");
+        let draft_path = state.store.session_dir(state.session_id).join("draft.json");
         let mut stored = state.store.load_draft(state.session_id).unwrap();
         stored.writer_seen_unix =
             Some(now_unix().saturating_sub(crate::draft::WRITER_LEASE_SECONDS + 5));
@@ -2942,10 +2942,7 @@ mod tests {
         let submitted = submit_review(State(state.clone()), headers.clone(), Json(request)).await;
         assert_eq!(submitted.status(), StatusCode::CREATED);
 
-        let draft_path = state
-            .store
-            .session_dir(state.session_id)
-            .join("draft.json");
+        let draft_path = state.store.session_dir(state.session_id).join("draft.json");
         let bytes_after_submit = std::fs::read(&draft_path).unwrap();
 
         // A late pre-submit goodbye (older version, no send_id) changes nothing.

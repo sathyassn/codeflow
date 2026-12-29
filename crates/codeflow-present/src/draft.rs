@@ -1025,7 +1025,12 @@ mod tests {
                         None,
                     )
                     .unwrap();
-                assert_eq!(saved, DraftSave::Saved { version: version + 1 });
+                assert_eq!(
+                    saved,
+                    DraftSave::Saved {
+                        version: version + 1
+                    }
+                );
             }
         });
 
