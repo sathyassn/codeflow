@@ -38,6 +38,7 @@ pub const RULES: &[&str] = &[
     "minimum",
     "maximum",
     "minLength",
+    "uniqueItems",
     "anyOf",
     "oneOf",
     "not",
@@ -191,6 +192,17 @@ fn rule_errors(
                 fail(format!("{value} is not {rule}"))
             }
         }
+        "uniqueItems" => match (rule.as_bool(), value) {
+            (None, _) => fail("uniqueItems is not true or false".to_string()),
+            (Some(true), Value::Array(items)) => items
+                .iter()
+                .enumerate()
+                .find(|(index, item)| items[..*index].contains(item))
+                .map_or_else(Vec::new, |(index, item)| {
+                    fail(format!("{item} at [{index}] appears earlier in the list"))
+                }),
+            _ => Vec::new(),
+        },
         _ => scalar_errors(root, keyword, rule, value, at),
     }
 }
