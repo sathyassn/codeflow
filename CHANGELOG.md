@@ -321,8 +321,9 @@ records now warn instead of blocking; a review you have not sent is kept.
 <!-- codeflow:release-impact minor -->
 - **`codeflow ci` warns about two things in a pull request that 4.3.1 always
   refused.** With work tracking on, a pull request without a valid `Task:` line,
-  on a branch that carries no task, is judged as code, the strictest class. A
-  change to product paths is still refused without a task whose journey
+  on a branch that carries no task, is judged as code, the strictest class. So
+  is one whose line names a well-formed task or epic number that has no record.
+  A change to product paths is still refused without a task whose journey
   criterion covers it; other changes pass with the warning. A pull request body
   that cites a coordination ledger id (`FU-NNN`, `LN-NNN` or `WS-NNN`) passes
   with a warning too. No setting brings these two refusals back; a reviewer
@@ -367,12 +368,11 @@ records now warn instead of blocking; a review you have not sent is kept.
   on Linux. Release names each file that carries one, with its marks: as a
   warning before the reset, and in its output beside the recovery bundle. It
   cannot tell an SELinux label you gave a file from the system's default, so it
-  names every label and stops for none. Before the reset, release moves every file the reset would rewrite
-  and every new file it saved into a folder beside the recovery bundle. A file
-  you saved again in the meantime keeps its new content there and is named in
-  the output.
-  Anything else untracked, such as an empty folder, stays where it is and is
-  named too.
+  names every label and stops for none. Before the reset, release moves every
+  file the reset would rewrite and every new file it saved into a folder beside
+  the recovery bundle. A file you saved again in the meantime keeps its new
+  content there and is named in the output. Anything else untracked, such as an
+  empty folder, stays where it is and is named too.
 
 <!-- codeflow:release-impact patch -->
 - **A spike branch outside its scope is named even when the tracking
