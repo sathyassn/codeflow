@@ -51,7 +51,8 @@ const answerRequest = async (request, response) => {
       // The submit race needs room for four short notes and a body limit a
       // crop does not fit in, so fitting re-encodes it.
       const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 }
-        : fixture === "unsent" ? { max_text_utf16: 200 } : {};
+        // The unsent cases bring back removed notes, which takes three.
+        : fixture === "unsent" ? { max_notes: 3, max_text_utf16: 200 } : {};
       const html = fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits);
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
