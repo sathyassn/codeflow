@@ -1268,18 +1268,24 @@ fn the_target_pin_judges_every_change_to_the_pin() {
 }
 
 /// The range is judged by the target's policy, not a relaxed one the head
-/// carries.
+/// carries. The shipped default of `git.commit_format` only warns, so the
+/// target sets it to block and the head to off; each edit is asserted to
+/// change the policy text, so a changed default cannot hide the proof.
 #[test]
 fn the_head_cannot_relax_the_policy_that_judges_it() {
     for platform in PLATFORMS {
         let fx = Fixture::new();
-        let target = fx.project("1.2.3");
+        fx.project("1.2.3");
         fx.publish("1.2.3", &Binary::Real);
         let policy_path = fx.repo().join(".codeflow/policy.json");
-        let policy = std::fs::read_to_string(&policy_path).unwrap();
-        let mut value: serde_json::Value = serde_json::from_str(&policy).unwrap();
-        value["git"]["commit_format"] = serde_json::json!("off");
-        std::fs::write(&policy_path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
+        let shipped = std::fs::read_to_string(&policy_path).unwrap();
+        set_commit_format(&fx.repo(), "block");
+        let blocking = std::fs::read_to_string(&policy_path).unwrap();
+        assert_ne!(blocking, shipped, "the target sets commit_format to block");
+        let target = fx.commit("chore: block bad subjects");
+        set_commit_format(&fx.repo(), "off");
+        let relaxed = std::fs::read_to_string(&policy_path).unwrap();
+        assert_ne!(relaxed, blocking, "the head relaxes commit_format");
         let head = fx.commit("Relax every check");
         let out = fx.run(platform, Some(&target), &head);
         assert!(!out.status.success(), "{platform:?}: {}", text(&out));

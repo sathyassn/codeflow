@@ -2586,11 +2586,20 @@ fn judge_a_forged_head(head_pin: &str) {
     repo(&origin, "1.2.3");
     std::fs::create_dir_all(origin.join(".github/workflows")).unwrap();
     std::fs::write(origin.join(".github/workflows/codeflow-policy.yml"), POLICY).unwrap();
-    std::fs::write(
-        origin.join(".codeflow/policy.json"),
-        include_str!("../../../assets/base/policy.json"),
-    )
-    .unwrap();
+    // The shipped default of git.commit_format only warns, so the target's
+    // policy sets it to block: the target's policy and binary must judge
+    // and block the head. Each edit is asserted to change the text, so a
+    // changed shipped default cannot make this proof pass silently.
+    let shipped = include_str!("../../../assets/base/policy.json");
+    let target_policy = shipped.replace(
+        "\"commit_format\": \"warn\"",
+        "\"commit_format\": \"block\"",
+    );
+    assert_ne!(
+        target_policy, shipped,
+        "the target sets commit_format to block"
+    );
+    std::fs::write(origin.join(".codeflow/policy.json"), &target_policy).unwrap();
     git(&origin, &["add", "."]);
     git(&origin, &["commit", "-m", "ci: add the enforcing workflow"]);
 
@@ -2615,8 +2624,9 @@ fn judge_a_forged_head(head_pin: &str) {
         project_toml(head_pin),
     )
     .unwrap();
-    let relaxed = include_str!("../../../assets/base/policy.json")
-        .replace("\"commit_format\": \"block\"", "\"commit_format\": \"off\"");
+    let relaxed =
+        target_policy.replace("\"commit_format\": \"block\"", "\"commit_format\": \"off\"");
+    assert_ne!(relaxed, target_policy, "the head relaxes commit_format");
     std::fs::write(origin.join(".codeflow/policy.json"), relaxed).unwrap();
     git(&origin, &["add", "."]);
     git(&origin, &["commit", "-m", "Make every check pass"]);
