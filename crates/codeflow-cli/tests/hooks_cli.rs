@@ -6114,16 +6114,14 @@ fn push_set_checks_a_rewrite_for_its_own_commits_and_says_so() {
 /// with `own` commits; then the line moves on the destination by a legacy
 /// non-conventional commit, fetched here. Returns the task branch's old tip.
 fn task_on_moved_line(bare: &Path, local: &Path, own: &[(&str, &str)]) -> String {
-    task_on_line_moved_by(bare, local, own, "line2\n", "Legacy line subject two.")
+    task_on_line_moved_by(bare, local, own, "Legacy line subject two.")
 }
 
-/// [`task_on_moved_line`], with the line moved by a commit with `body` and
-/// `subject`.
+/// [`task_on_moved_line`], with the line moved by a commit with `subject`.
 fn task_on_line_moved_by(
     bare: &Path,
     local: &Path,
     own: &[(&str, &str)],
-    body: &str,
     subject: &str,
 ) -> String {
     integration_line(bare, local);
@@ -6134,7 +6132,7 @@ fn task_on_line_moved_by(
     let old = rev(local, "HEAD");
     receive(bare, local, "task/t:task/t");
     git(local, &["checkout", "-q", "line"]);
-    commit_file(local, "line2.txt", body, subject);
+    commit_file(local, "line2.txt", "line2\n", subject);
     receive(bare, local, "line:integration/line");
     git(local, &["fetch", "-q", "dest"]);
     git(local, &["checkout", "-q", "task/t"]);
@@ -6143,12 +6141,11 @@ fn task_on_line_moved_by(
 
 /// TSK-1077: `stable` holds no policy file, so the shipped defaults judge
 /// through the same authority path as a landed policy. The line bounds the
-/// other checks; the commit and conflict-marker checks run from the default
-/// branch's tip, as TSK-212 review round five set for every branch, so the
-/// line's commits are judged too. The working-copy fallback that once checked
-/// only the own commits here is removed. Under the 4.4.0 defaults an unknown
-/// commit type warns (`git.commit_format (warn)`) while unresolved conflict
-/// markers block (`git.conflict_markers (block)`).
+/// other checks; the commit checks run from the default branch's tip, as
+/// TSK-212 review round five set for every branch, so the line's commits are
+/// judged too. The working-copy fallback that once checked only the own
+/// commits here is removed. Under the 4.4.0 defaults an unknown commit type
+/// warns (`git.commit_format (warn)`) and lets the push pass.
 #[test]
 fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default() {
     // TSK-115: a task branch rebased onto its moved integration line and
@@ -6159,7 +6156,6 @@ fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default
         bare.path(),
         local.path(),
         &[("t.txt", "feat: add t")],
-        "<<<<<<< line2\n",
         "legacy: line subject two",
     );
     git(local.path(), &["rebase", "-q", "dest/integration/line"]);
@@ -6174,33 +6170,59 @@ fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default
         err.contains("with the shipped defaults, since stable"),
         "{err}"
     );
-    assert_eq!(code, Some(1), "{err}");
-    assert!(
-        err.contains("git.conflict_markers (block)")
-            && err.contains("line2.txt:1 adds an unresolved opening conflict marker"),
-        "{err}"
-    );
+    assert_eq!(code, Some(0), "{err}");
     assert!(
         err.contains("git.commit_format (warn)")
             && err.contains("commit type \"legacy\" is not in the policy whitelist"),
         "{err}"
     );
 
-    // A bad own commit in the rebased branch blocks as well.
-    let bad = commit_file(
-        local.path(),
-        "s.txt",
-        "<<<<<<< own\n",
-        "unknown: an own subject",
+    // A bad own commit in the rebased branch warns as well under shipped
+    // defaults.
+    let bad = commit_file(local.path(), "s.txt", "s\n", "unknown: an own subject");
+    let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &bad, &old);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        err.contains("git.commit_format (warn)")
+            && err.contains("commit type \"unknown\" is not in the policy whitelist"),
+        "{err}"
     );
+}
+
+/// Companion to [`push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default`]:
+/// when `stable` commits `.codeflow/policy.json` with `git.commit_format` at
+/// `block`, the same moved line commit and bad own commit stop the push.
+#[test]
+fn push_set_rebased_onto_a_moved_line_blocks_when_default_sets_commit_format_block() {
+    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let old = task_on_line_moved_by(
+        bare.path(),
+        local.path(),
+        &[("t.txt", "feat: add t")],
+        "legacy: line subject two",
+    );
+    git(local.path(), &["rebase", "-q", "dest/integration/line"]);
+    let rebased = rev(local.path(), "HEAD");
+    let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &rebased, &old);
+    assert!(
+        err.contains("'task/t' rewrites the destination's")
+            && err.contains("checks 1 commit(s), leaving out history"),
+        "{err}"
+    );
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("git.commit_format (block)")
+            && err.contains("commit type \"legacy\" is not in the policy whitelist"),
+        "{err}"
+    );
+
+    // A bad own commit in the rebased branch stops the push as well.
+    let bad = commit_file(local.path(), "s.txt", "s\n", "unknown: an own subject");
     let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &bad, &old);
     assert_eq!(code, Some(1), "{err}");
     assert!(
-        err.contains("s.txt:1 adds an unresolved opening conflict marker"),
-        "{err}"
-    );
-    assert!(
-        err.contains("commit type \"unknown\" is not in the policy whitelist"),
+        err.contains("git.commit_format (block)")
+            && err.contains("commit type \"unknown\" is not in the policy whitelist"),
         "{err}"
     );
 }

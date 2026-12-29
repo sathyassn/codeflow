@@ -438,7 +438,7 @@ fn update_from_old_minimal_installs_the_newly_in_tier_files() {
 /// real commit on a feature branch, while an unknown commit type warns under
 /// `git.commit_format`.
 #[test]
-fn minimal_floor_blocks_an_unknown_commit_type() {
+fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
@@ -614,8 +614,10 @@ fn push_set_blocks_a_bad_push_at_every_tier() {
         let (ok, err) = push(&root, "feat/bad");
         assert!(!ok, "{tier}: bad push went through");
         assert!(
-            err.contains("git.test_gate_on_push") && err.contains("codeflow ci"),
-            "{tier}: block did not name the push set check:\n{err}"
+            err.contains("git.test_gate_on_push")
+                && err.contains("codeflow ci")
+                && err.contains("git.conflict_markers"),
+            "{tier}: block did not name the push set check and conflict marker rule:\n{err}"
         );
 
         // A failing `quick` target no longer runs on push (TSK-449): the push

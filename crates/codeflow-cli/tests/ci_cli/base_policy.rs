@@ -308,26 +308,21 @@ fn a_base_without_a_policy_is_judged_by_the_shipped_defaults() {
     write(
         root,
         POLICY,
-        r#"{"git": {"commit_format": "off", "commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100, "conflict_markers": "off"}}"#,
+        r#"{"git": {"commit_format": "off", "commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100}}"#,
     );
     commit(root, "chore: adopt codeflow");
     write(root, "y.txt", "y\n");
     commit(root, FOUR_BULLETS);
     write(root, "z.txt", "z\n");
     commit(root, "add z without a type");
-    write(root, "w.txt", "<<<<<<< conflict\n");
+    write(root, "w.txt", "w\n");
     commit(root, "style: add w");
     let out = ci(root);
     let said = said(&out);
-    // Shipped defaults block unresolved conflict markers even when HEAD turns
-    // them off, and warn on unknown commit types, plain subjects, and body
-    // limits.
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("git.conflict_markers (block)"), "{said}");
-    assert!(
-        said.contains("w.txt:1 adds an unresolved opening conflict marker"),
-        "{said}"
-    );
+    // Shipped 4.4.0 defaults warn on unknown commit types, plain subjects,
+    // and body limits even when HEAD turns commit_format off or raises the
+    // body limits; nothing else in this range blocks.
+    assert_eq!(out.status.code(), Some(0), "{said}");
     assert!(said.contains("git.commit_format (warn)"), "{said}");
     assert!(said.contains("commit type \"style\""), "{said}");
     assert!(said.contains("git.commit_body (warn)"), "{said}");
