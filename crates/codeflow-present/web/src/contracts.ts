@@ -179,6 +179,7 @@ export interface ReviewRequest {
 export interface ReviewResponse {
   readonly event_id: string;
   readonly state: "received" | "duplicate";
+  readonly draft_version?: number;
 }
 
 /** Where an answer is on its way to the agent (SPC-014 B8). */

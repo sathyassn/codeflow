@@ -186,6 +186,15 @@ export class DraftSync<T> {
     return this.savedVersion;
   }
 
+  /**
+   * Records a draft version the service moved to in another step (such as
+   * taking a sent draft on `/app/api/reviews`), so the next save starts from
+   * it instead of hitting a stale-version 409 Conflict.
+   */
+  public advanceVersion(version: number): void {
+    if (version > this.savedVersion) this.savedVersion = version;
+  }
+
   public get state(): DraftSaveState {
     return this.current;
   }

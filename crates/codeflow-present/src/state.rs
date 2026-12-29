@@ -315,6 +315,8 @@ pub struct FeedbackEnvelope {
 pub struct FeedbackAppend {
     pub sequence: u64,
     pub created: bool,
+    /// The new draft version when storing the review took its saved draft.
+    pub draft_version: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1728,10 +1730,11 @@ impl SessionStore {
             envelope.created_at_unix = 0;
             if normalized_existing == envelope {
                 // Already sent: a draft still holding it goes now.
-                self.take_sent_draft_unlocked(id, envelope.event_id)?;
+                let draft_version = self.take_sent_draft_unlocked(id, envelope.event_id)?;
                 return Ok(FeedbackAppend {
                     sequence,
                     created: false,
+                    draft_version,
                 });
             }
             return Err(PresentError::CorruptState(format!(
@@ -1763,12 +1766,17 @@ impl SessionStore {
         // The draft that sent this review goes with it, under the same lock.
         // A failure here leaves the draft; its next send answers duplicate
         // and takes it then.
-        if let Err(error) = self.take_sent_draft_unlocked(id, event_id) {
-            eprintln!("present: review stored, but its draft was not cleared: {error}");
-        }
+        let draft_version = match self.take_sent_draft_unlocked(id, event_id) {
+            Ok(version) => version,
+            Err(error) => {
+                eprintln!("present: review stored, but its draft was not cleared: {error}");
+                None
+            }
+        };
         Ok(FeedbackAppend {
             sequence,
             created: true,
+            draft_version,
         })
     }
 
@@ -5297,7 +5305,8 @@ mod tests {
                 .unwrap(),
             FeedbackAppend {
                 sequence: 1,
-                created: true
+                created: true,
+                draft_version: None,
             }
         );
         assert_eq!(store.events(session.id).unwrap().len(), 1);
@@ -5464,7 +5473,8 @@ mod tests {
             store.append_feedback(envelope).unwrap(),
             FeedbackAppend {
                 sequence: 1,
-                created: false
+                created: false,
+                draft_version: None,
             }
         );
         store.mark_delivered(session.id, &[event_id]).unwrap();

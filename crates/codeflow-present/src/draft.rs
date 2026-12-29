@@ -187,20 +187,23 @@ impl SessionStore {
 
     /// The review with event id `event_id` is stored: the draft that was
     /// about to send it goes in the same step, for a caller that holds the
-    /// session lock. A draft with any other send id stays.
-    pub(crate) fn take_sent_draft_unlocked(&self, id: Uuid, event_id: Uuid) -> Result<()> {
+    /// session lock. A draft with any other send id stays. Returns the new
+    /// draft version when the draft was taken, or `None` when it stayed.
+    pub(crate) fn take_sent_draft_unlocked(&self, id: Uuid, event_id: Uuid) -> Result<Option<u64>> {
         let stored = self.read_draft_unlocked(id)?;
         if stored.send_id != Some(event_id) {
-            return Ok(());
+            return Ok(None);
         }
+        let version = stored.version.saturating_add(1);
         let taken = StoredDraft {
-            version: stored.version.saturating_add(1),
+            version,
             saved_at_unix: now_unix()?,
             draft: None,
             send_id: None,
             ..stored
         };
-        write_json_atomic(&self.draft_path(id), &taken)
+        write_json_atomic(&self.draft_path(id), &taken)?;
+        Ok(Some(version))
     }
 
     /// Claims the draft and saves `draft` at once, for tests that play one window.
@@ -765,12 +768,15 @@ mod tests {
         let other = Uuid::new_v4();
         {
             let _lock = store.lock_session(id).unwrap();
-            store.take_sent_draft_unlocked(id, other).unwrap();
+            assert_eq!(store.take_sent_draft_unlocked(id, other).unwrap(), None);
         }
         assert_eq!(store.load_draft(id).unwrap().draft, Some(words));
         {
             let _lock = store.lock_session(id).unwrap();
-            store.take_sent_draft_unlocked(id, send_id).unwrap();
+            assert_eq!(
+                store.take_sent_draft_unlocked(id, send_id).unwrap(),
+                Some(2)
+            );
         }
         let taken = store.load_draft(id).unwrap();
         assert_eq!((taken.version, taken.draft, taken.send_id), (2, None, None));

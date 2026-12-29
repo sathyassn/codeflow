@@ -277,6 +277,10 @@ struct ReviewNote {
 struct ReviewResponse {
     event_id: Uuid,
     state: &'static str,
+    /// When storing the review took its saved draft, the draft's new version,
+    /// so the page's next save starts from it instead of hitting 409 Conflict.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_version: Option<u64>,
 }
 
 /// Run one session-scoped service until close or idle expiry.
@@ -825,6 +829,7 @@ async fn submit_review(
                 } else {
                     "duplicate"
                 },
+                draft_version: outcome.draft_version,
             })
             .unwrap_or_else(|_| b"{}".to_vec());
             response_with_headers(

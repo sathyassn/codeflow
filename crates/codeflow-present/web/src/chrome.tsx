@@ -1688,7 +1688,12 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       setStatus("Submitting review…");
       let duplicate = true;
       try {
-        duplicate = (await postJson<ReviewResponse>("/app/api/reviews", request)).state === "duplicate";
+        const reply = await postJson<ReviewResponse>("/app/api/reviews", request);
+        duplicate = reply.state === "duplicate";
+        // Storing the review took its saved draft and bumped the draft version
+        // on disk; keep DraftSync on that version so the clearing save after
+        // Submit (and any later edit) does not hit 409 Conflict.
+        if (typeof reply.draft_version === "number") syncRef.current?.advanceVersion(reply.draft_version);
       } catch (error) {
         const refused = error instanceof PresentRequestError && error.status >= 400;
         // The service has these words under this number, with other pictures.
