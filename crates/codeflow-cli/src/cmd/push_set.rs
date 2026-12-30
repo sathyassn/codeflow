@@ -243,6 +243,92 @@ fn judging_source(target: &str, tip: &str, defaults: bool) -> String {
     }
 }
 
+/// Whether `policy` has any push-applicable policy rule at `block`, so
+/// blocking commit, conflict-marker, path, or branch rules still run even
+/// when `git.test_gate_on_push` is inactive.
+fn has_blocking_push_policy(policy: &GitPolicy) -> bool {
+    use codeflow_core::hooks::PolicyLevel::Block;
+    policy.commit_format == Block
+        || policy.commit_length_level() == Block
+        || policy.commit_body == Block
+        || (!policy.commit_ticket_keys.is_empty() && policy.commit_ticket_required == Block)
+        || (!policy.commit_required_footers.is_empty() && policy.commit_footer_level() == Block)
+        || policy.ai_attribution == Block
+        || policy.commit_emoji == Block
+        || policy.policy_characters == Block
+        || policy.conflict_markers == Block
+        || policy.path_policy == Block
+        || policy.max_file_bytes.is_some()
+        || policy.branch_naming == Block
+}
+
+/// Select the judging policy and status line for one pushed branch, or record
+/// why `codeflow ci` does not run for it.
+fn select_branch_policy(
+    root: &Path,
+    r: &PushRef,
+    branch: &str,
+    judged: &Judged,
+    destination: &Destination<'_>,
+    report: &mut StageReport,
+) -> Option<(GitPolicy, String, bool)> {
+    let shown_branch = display_text(branch);
+    match judged {
+        Judged::Target {
+            target,
+            tip,
+            policy,
+            defaults,
+        } => {
+            let which = judging_source(target, tip, *defaults);
+            let gate_active = policy.test_gate_on_push.is_active();
+            if !gate_active && !has_blocking_push_policy(policy) {
+                report.status.push(format!(
+                    "`codeflow ci` did not run for '{shown_branch}': {which}, the destination's default branch and the candidate authority, turns the push check off; the hosted job on the pull request's target is the enforcement"
+                ));
+                return None;
+            }
+            let note = if gate_active {
+                format!(
+                    "`codeflow ci` judges '{shown_branch}' with {which}, the destination's default branch: a candidate authority, not a known pull request target; the hosted job on the real target is the enforcement"
+                )
+            } else {
+                format!(
+                    "`codeflow ci` checks blocking policy rules for '{shown_branch}' with {which}, the destination's default branch, although git.test_gate_on_push is {}",
+                    policy.test_gate_on_push
+                )
+            };
+            Some(((**policy).clone(), note, gate_active))
+        }
+        Judged::Invalid { target, tip, why } => {
+            report.violations.push(Violation::always_blocking(
+                "git.policy_authority",
+                format!(
+                    "the policy at {} {}, the destination's default branch, {why}, so '{shown_branch}' is refused",
+                    display_text(target),
+                    short(tip)
+                ),
+                "if a newer codeflow wrote that policy, upgrade this codeflow and push again; if the policy itself is malformed, repair it on the destination's default branch through a reviewed pull request",
+            ));
+            None
+        }
+        Judged::Initialization => {
+            // A release branch is still refused where no default target
+            // exists (see [`release_base`]); nothing else is judged.
+            if matches!(
+                release_base(root, r, branch, destination, report),
+                Scoped::Refused
+            ) {
+                return None;
+            }
+            report.status.push(format!(
+                "initialization: the destination advertises no branches, so '{shown_branch}' creates its first; creating the default branch is not an authority claim, and no `codeflow ci` runs until it exists"
+            ));
+            None
+        }
+    }
+}
+
 /// Run `codeflow ci` over each pushed ref's range. A release branch is
 /// judged from the default target's tip, as its pull request is; another
 /// branch from the boundary of what the destination holds, or noted when
@@ -271,7 +357,6 @@ fn run_ci_ranges(
     }
     for r in pushed {
         let branch = r.remote_branch().unwrap_or_default();
-        let shown_branch = display_text(branch);
         let judged = match judged_by(root, destination, steps) {
             Ok(judged) => judged,
             Err(error) => {
@@ -279,53 +364,10 @@ fn run_ci_ranges(
                 continue;
             }
         };
-        let (policy, judging) = match &judged {
-            Judged::Target {
-                target,
-                tip,
-                policy,
-                defaults,
-            } => {
-                let which = judging_source(target, tip, *defaults);
-                if !policy.test_gate_on_push.is_active() {
-                    report.status.push(format!(
-                        "`codeflow ci` did not run for '{shown_branch}': {which}, the destination's default branch and the candidate authority, turns the push check off; the hosted job on the pull request's target is the enforcement"
-                    ));
-                    continue;
-                }
-                (
-                    (**policy).clone(),
-                    format!(
-                        "`codeflow ci` judges '{shown_branch}' with {which}, the destination's default branch: a candidate authority, not a known pull request target; the hosted job on the real target is the enforcement"
-                    ),
-                )
-            }
-            Judged::Invalid { target, tip, why } => {
-                report.violations.push(Violation::always_blocking(
-                    "git.policy_authority",
-                    format!(
-                        "the policy at {} {}, the destination's default branch, {why}, so '{shown_branch}' is refused",
-                        display_text(target),
-                        short(tip)
-                    ),
-                    "if a newer codeflow wrote that policy, upgrade this codeflow and push again; if the policy itself is malformed, repair it on the destination's default branch through a reviewed pull request",
-                ));
-                continue;
-            }
-            Judged::Initialization => {
-                // A release branch is still refused where no default target
-                // exists (see [`release_base`]); nothing else is judged.
-                if matches!(
-                    release_base(root, r, branch, destination, report),
-                    Scoped::Refused
-                ) {
-                    continue;
-                }
-                report.status.push(format!(
-                    "initialization: the destination advertises no branches, so '{shown_branch}' creates its first; creating the default branch is not an authority claim, and no `codeflow ci` runs until it exists"
-                ));
-                continue;
-            }
+        let Some((policy, judging, gate_active)) =
+            select_branch_policy(root, r, branch, &judged, destination, report)
+        else {
+            continue;
         };
         let policy = &policy;
         let base = ci_base(root, r, branch, destination, report)?;
@@ -339,14 +381,18 @@ fn run_ci_ranges(
             args.extend(["--pushed-ref", &r.remote_ref]);
             // Range boundaries can be unnamed merge bases. Pass destination
             // intent separately so CI does not infer it from coincident refs.
-            let into = ci_target(root, r, branch, &judged, destination, report)?;
-            let into_arg = into.map(|target| format!("--into={target}"));
+            let into_arg = if gate_active {
+                ci_target(root, r, branch, &judged, destination, report)?
+                    .map(|target| format!("--into={target}"))
+            } else {
+                None
+            };
             // The push's target is the branch itself: its current tip's
             // baseline list governs the record check, not the boundary's,
             // which can be another line's tip. A new branch or an empty
             // range (`base == head`, e.g. pure default-branch FF) keeps the
             // base.
-            if base != r.local_sha {
+            if gate_active && base != r.local_sha {
                 if let Some(tip) = existing_tip(root, r)? {
                     args.extend(["--baseline-from", tip]);
                 }
@@ -362,7 +408,7 @@ fn run_ci_ranges(
             // default target (SPC-013 R-120), from the advertisement the
             // hook already holds.
             let mut input = None;
-            if let Some(url) = destination.url {
+            if let Some(url) = destination.url.filter(|_| gate_active) {
                 args.extend(["--destination", url]);
                 if let Ok(listed) = destination.listing(root) {
                     args.push("--advertisement-stdin");

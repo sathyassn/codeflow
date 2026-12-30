@@ -3814,37 +3814,19 @@ fn exec_guard_flags_headless_peer_runs_per_level() {
 
 #[test]
 fn git_guard_blocks_pr_body_attribution() {
-    // AC #13: attribution in a PR body at gh pr create. The milder defaults
-    // warn on it; a project that sets git.ai_attribution to block refuses
-    // it. Without a remote the guard reads the policy committed at HEAD.
+    // AC #13: attribution in a PR body blocked at gh pr create.
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "feat/x");
+
     let cmd = "gh pr create --title 'feat: x' --body 'Generated with Claude Code'";
-    let guard = || {
-        run_with_stdin(
-            codeflow()
-                .args(["hook", "git-guard"])
-                .current_dir(dir.path()),
-            &guard_payload(cmd, dir.path()),
-        )
-    };
-
-    let out = guard();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "the default warns: {stderr}");
-    assert!(
-        stderr.contains("policy rule git.ai_attribution (warn)"),
-        "{stderr}"
+    let out = run_with_stdin(
+        codeflow()
+            .args(["hook", "git-guard"])
+            .current_dir(dir.path()),
+        &guard_payload(cmd, dir.path()),
     );
-
-    write_agent_policy(dir.path(), r#"{"git":{"ai_attribution":"block"}}"#);
-    let out = guard();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "block refuses: {stderr}");
-    assert!(
-        stderr.contains("policy rule git.ai_attribution (block)"),
-        "{stderr}"
-    );
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git.ai_attribution"));
 }
 
 #[test]
@@ -3914,59 +3896,43 @@ fn pre_commit_passes_clean_feature_branch() {
 
 #[test]
 fn commit_msg_blocks_attribution_and_malformed_subject() {
-    // The milder defaults warn on an attribution line and on a subject out
-    // of form; a project that sets each rule to block refuses it. Without a
-    // remote the hook reads the policy committed at HEAD.
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "feat/x");
 
     // Git's own message file: commit-msg refuses any other (TSK-412).
     let msg = dir.path().join(".git/COMMIT_EDITMSG");
-    let run = |text: &str| {
-        std::fs::write(&msg, text).unwrap();
-        let out = run_with_stdin(
-            codeflow()
-                .args(["git-hook", "commit-msg", msg.to_str().unwrap()])
-                .current_dir(dir.path()),
-            "",
-        );
-        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-        (out.status.code(), stderr)
-    };
-    let attribution = "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n";
-    let malformed = "added some stuff\n";
-
-    for (text, rule) in [
-        (attribution, "git.ai_attribution"),
-        (malformed, "git.commit_format"),
-    ] {
-        let (code, stderr) = run(text);
-        assert_eq!(code, Some(0), "{rule} warns by default: {stderr}");
-        assert!(
-            stderr.contains(&format!("policy rule {rule} (warn)")),
-            "{stderr}"
-        );
-    }
-
-    write_agent_policy(
-        dir.path(),
-        r#"{"git":{"ai_attribution":"block","commit_format":"block"}}"#,
+    std::fs::write(
+        &msg,
+        "feat: x\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n",
+    )
+    .unwrap();
+    let out = run_with_stdin(
+        codeflow()
+            .args(["git-hook", "commit-msg", msg.to_str().unwrap()])
+            .current_dir(dir.path()),
+        "",
     );
-    for (text, rule) in [
-        (attribution, "git.ai_attribution"),
-        (malformed, "git.commit_format"),
-    ] {
-        let (code, stderr) = run(text);
-        assert_eq!(code, Some(1), "{rule} at block refuses: {stderr}");
-        assert!(
-            stderr.contains(&format!("policy rule {rule} (block)")),
-            "{stderr}"
-        );
-    }
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git.ai_attribution"));
 
-    let (code, stderr) = run("feat(cli): wire the hook plane\n");
-    assert_eq!(code, Some(0), "{stderr}");
-    assert!(!stderr.contains("policy rule"), "{stderr}");
+    std::fs::write(&msg, "added some stuff\n").unwrap();
+    let out = run_with_stdin(
+        codeflow()
+            .args(["git-hook", "commit-msg", msg.to_str().unwrap()])
+            .current_dir(dir.path()),
+        "",
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("git.commit_format"));
+
+    std::fs::write(&msg, "feat(cli): wire the hook plane\n").unwrap();
+    let out = run_with_stdin(
+        codeflow()
+            .args(["git-hook", "commit-msg", msg.to_str().unwrap()])
+            .current_dir(dir.path()),
+        "",
+    );
+    assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]
@@ -3985,26 +3951,10 @@ fn commit_msg_requires_a_blank_line_after_the_subject() {
         )
     };
 
-    // The blank line is part of git.commit_format: the milder default warns,
-    // and a project that sets it to block refuses. Without a remote the
-    // hook reads the policy committed at HEAD.
-    let out = run("feat(cli): wire the hook plane\n- keep the shim\n");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "the default warns: {stderr}");
-    assert!(
-        stderr.contains("policy rule git.commit_format (warn)"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("must be blank"), "{stderr}");
-
-    write_agent_policy(dir.path(), r#"{"git":{"commit_format":"block"}}"#);
     let out = run("feat(cli): wire the hook plane\n- keep the shim\n");
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("policy rule git.commit_format (block)"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("git.commit_format"), "{stderr}");
     assert!(stderr.contains("must be blank"), "{stderr}");
 
     let out = run("feat(cli): wire the hook plane\n\n- keep the shim\n");
@@ -5992,57 +5942,24 @@ fn receive(bare: &Path, from: &Path, refspec: &str) {
     git(bare, &["fetch", "-q", from.to_str().unwrap(), refspec]);
 }
 
-/// The policy of a stable destination: `stable` is its protected branch.
-const STABLE_POLICY: &str =
-    r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block"}}"#;
-
-/// [`STABLE_POLICY`] with `git.commit_format` at `block`. The milder
-/// defaults only warn on a subject out of form, so a test of which commits
-/// a push checks sets the rule to block where the push reads its policy.
-const FORM_BLOCKING_POLICY: &str = r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block", "commit_format": "block"}}"#;
-
 /// A bare destination whose only branch is `stable`, holding `commits` made
 /// in a scratch clone, and a local repository with it configured as `dest`.
-/// `stable` holds no policy file, so the push reads the shipped defaults;
-/// [`STABLE_POLICY`] stays in the local working copy only.
 fn stable_destination(legacy_subject: &str) -> (tempfile::TempDir, tempfile::TempDir) {
-    destination_on_stable(legacy_subject, false)
-}
-
-/// [`stable_destination`] whose `stable` holds [`FORM_BLOCKING_POLICY`],
-/// committed before the legacy commit: the push reads its policy from the
-/// destination's default branch (`--policy-from`), so a subject out of form
-/// blocks there. The local working copy stays clean.
-fn form_blocking_destination(legacy_subject: &str) -> (tempfile::TempDir, tempfile::TempDir) {
-    destination_on_stable(legacy_subject, true)
-}
-
-fn destination_on_stable(
-    legacy_subject: &str,
-    form_blocks: bool,
-) -> (tempfile::TempDir, tempfile::TempDir) {
     let bare = tempfile::tempdir().unwrap();
     git(bare.path(), &["init", "--bare", "-q", "-b", "stable"]);
     let local = tempfile::tempdir().unwrap();
     init_repo(local.path(), "main");
-    if form_blocks {
-        write_policy(local.path(), FORM_BLOCKING_POLICY);
-        git(local.path(), &["add", ".codeflow/policy.json"]);
-        git(
-            local.path(),
-            &["commit", "-q", "-m", "chore: the destination's policy"],
-        );
-    }
     commit_file(local.path(), "legacy.txt", "legacy\n", legacy_subject);
     let url = bare.path().to_str().unwrap();
     // The destination takes the commits by fetching them: no client hook.
     receive(bare.path(), local.path(), "main:stable");
     git(local.path(), &["remote", "add", "dest", url]);
     git(local.path(), &["fetch", "-q", "dest"]);
-    if !form_blocks {
-        // `stable` is the destination's protected branch.
-        write_policy(local.path(), STABLE_POLICY);
-    }
+    // `stable` is the destination's protected branch.
+    write_policy(
+        local.path(),
+        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block"}}"#,
+    );
     (bare, local)
 }
 
@@ -6051,7 +5968,7 @@ fn push_set_uses_the_destination_base_not_local_main() {
     // R2-2 control 1: the destination's default branch is `stable`; local
     // `main` moves to the bad commit. The destination's own tracking ref is
     // the base, so the bad commit is checked and blocked.
-    let (_bare, local) = form_blocking_destination("chore: legacy base");
+    let (_bare, local) = stable_destination("chore: legacy base");
     git(
         local.path(),
         &["checkout", "-q", "-b", "feat/x", "dest/stable"],
@@ -6088,7 +6005,7 @@ fn push_set_checks_a_rewrite_for_its_own_commits_and_says_so() {
     // A branch the destination holds is rebased onto a destination commit it
     // did not have. The destination advertises that commit now, so only the
     // rebased commit is checked, and the hook says how many.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     git(local.path(), &["checkout", "-q", "-b", "feat/r", "main~1"]);
     let old = commit_file(local.path(), "r.txt", "r\n", "feat: add r");
     receive(bare.path(), local.path(), "feat/r:feat/r");
@@ -6114,11 +6031,6 @@ fn push_set_checks_a_rewrite_for_its_own_commits_and_says_so() {
 /// with `own` commits; then the line moves on the destination by a legacy
 /// non-conventional commit, fetched here. Returns the task branch's old tip.
 fn task_on_moved_line(bare: &Path, local: &Path, own: &[(&str, &str)]) -> String {
-    task_on_line_moved_by(bare, local, own, "Legacy line subject two.")
-}
-
-/// [`task_on_moved_line`], with the line moved by a commit with `subject`.
-fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subject: &str) -> String {
     integration_line(bare, local);
     git(local, &["checkout", "-q", "-b", "task/t", "line"]);
     for (file, message) in own {
@@ -6127,7 +6039,7 @@ fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subjec
     let old = rev(local, "HEAD");
     receive(bare, local, "task/t:task/t");
     git(local, &["checkout", "-q", "line"]);
-    commit_file(local, "line2.txt", "line2\n", subject);
+    commit_file(local, "line2.txt", "line2\n", "Legacy line subject two.");
     receive(bare, local, "line:integration/line");
     git(local, &["fetch", "-q", "dest"]);
     git(local, &["checkout", "-q", "task/t"]);
@@ -6137,22 +6049,16 @@ fn task_on_line_moved_by(bare: &Path, local: &Path, own: &[(&str, &str)], subjec
 /// TSK-1077: `stable` holds no policy file, so the shipped defaults judge
 /// through the same authority path as a landed policy. The line bounds the
 /// other checks; the commit checks run from the default branch's tip, as
-/// TSK-212 review round five set for every branch, so the line's commits are
-/// judged too. The working-copy fallback that once checked only the own
-/// commits here is removed. Under the 4.4.0 defaults an unknown commit type
-/// warns (`git.commit_format (warn)`) and lets the push pass.
+/// TSK-212 review round five set for every branch, so the line's legacy
+/// commits are judged too. The working-copy fallback that once checked
+/// only the own commits here is removed.
 #[test]
 fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default() {
     // TSK-115: a task branch rebased onto its moved integration line and
     // force-pushed. The line's new commit is on the destination through the
     // line's own ref, so the other checks cover only the task's commit.
     let (bare, local) = stable_destination("chore: legacy base");
-    let old = task_on_line_moved_by(
-        bare.path(),
-        local.path(),
-        &[("t.txt", "feat: add t")],
-        "legacy: line subject two",
-    );
+    let old = task_on_moved_line(bare.path(), local.path(), &[("t.txt", "feat: add t")]);
     git(local.path(), &["rebase", "-q", "dest/integration/line"]);
     let rebased = rev(local.path(), "HEAD");
     let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &rebased, &old);
@@ -6165,61 +6071,14 @@ fn push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default
         err.contains("with the shipped defaults, since stable"),
         "{err}"
     );
-    assert_eq!(code, Some(0), "{err}");
-    assert!(
-        err.contains("git.commit_format (warn)")
-            && err.contains("commit type \"legacy\" is not in the policy whitelist"),
-        "{err}"
-    );
-
-    // A bad own commit in the rebased branch warns as well under shipped
-    // defaults.
-    let bad = commit_file(local.path(), "s.txt", "s\n", "unknown: an own subject");
-    let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &bad, &old);
-    assert_eq!(code, Some(0), "{err}");
-    assert!(
-        err.contains("git.commit_format (warn)")
-            && err.contains("commit type \"unknown\" is not in the policy whitelist"),
-        "{err}"
-    );
-}
-
-/// Companion to [`push_set_rebased_onto_a_moved_line_checks_the_line_s_commits_from_the_default`]:
-/// when `stable` commits `.codeflow/policy.json` with `git.commit_format` at
-/// `block`, the same moved line commit and bad own commit stop the push.
-#[test]
-fn push_set_rebased_onto_a_moved_line_blocks_when_default_sets_commit_format_block() {
-    let (bare, local) = form_blocking_destination("chore: legacy base");
-    let old = task_on_line_moved_by(
-        bare.path(),
-        local.path(),
-        &[("t.txt", "feat: add t")],
-        "legacy: line subject two",
-    );
-    git(local.path(), &["rebase", "-q", "dest/integration/line"]);
-    let rebased = rev(local.path(), "HEAD");
-    let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &rebased, &old);
-    assert!(
-        err.contains("'task/t' rewrites the destination's")
-            && err.contains("checks 1 commit(s), leaving out history"),
-        "{err}"
-    );
     assert_eq!(code, Some(1), "{err}");
-    assert!(
-        err.contains("git.commit_format (block)")
-            && err.contains("commit type \"legacy\" is not in the policy whitelist"),
-        "{err}"
-    );
+    assert!(err.contains("Legacy line subject two."), "{err}");
 
-    // A bad own commit in the rebased branch stops the push as well.
-    let bad = commit_file(local.path(), "s.txt", "s\n", "unknown: an own subject");
+    // A bad own commit in the rebased branch blocks as well.
+    let bad = commit_file(local.path(), "s.txt", "s\n", "Not conventional.");
     let (code, err) = push_hook_onto(local.path(), "dest", "task/t", &bad, &old);
     assert_eq!(code, Some(1), "{err}");
-    assert!(
-        err.contains("git.commit_format (block)")
-            && err.contains("commit type \"unknown\" is not in the policy whitelist"),
-        "{err}"
-    );
+    assert!(err.contains("Not conventional."), "{err}");
 }
 
 #[test]
@@ -6229,7 +6088,7 @@ fn push_set_merged_the_line_twice_checks_the_line_s_commits_from_the_default() {
     // line tips border the other checks' range. TSK-1077: the commit checks
     // run from the default branch's tip (see the rebase case above), so the
     // line's legacy commits are judged.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     let old = task_on_moved_line(bare.path(), local.path(), &[("t.txt", "feat: add t")]);
     let merge = |message: &str| {
         git(
@@ -6274,7 +6133,7 @@ fn push_set_blocks_a_rewrite_that_drops_a_commit_and_adds_a_bad_one() {
     // onto the line's new tip. The dropped commit's history does not hide
     // the bad one. TSK-1077: the commit checks run from the default branch's
     // tip (see the rebase case above), so the line's commit is judged too.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     let old = task_on_moved_line(
         bare.path(),
         local.path(),
@@ -6358,7 +6217,7 @@ fn push_set_checks_a_commit_only_a_stale_tracking_ref_holds() {
         ("integration/probe", &["integration/probe"][..]),
         ("feat/x", &["feat/x", "integration/sibling"][..]),
     ] {
-        let (bare, local) = form_blocking_destination("chore: legacy base");
+        let (bare, local) = stable_destination("chore: legacy base");
         let (head, replaced) = stale_destination_history(bare.path(), local.path(), stale);
         let (code, err) = push_hook_onto(local.path(), "dest", branch, &head, &replaced);
         assert_eq!(code, Some(1), "{branch} with stale {stale:?}: {err}");
@@ -6383,7 +6242,7 @@ fn push_set_new_branch_off_a_line_checks_the_line_s_commits_from_the_default() {
     // checks, and TSK-1077 runs the commit checks from the default branch's
     // tip (see the rebase case above), so the line's legacy commit is
     // judged as well as a bad own commit.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     integration_line(bare.path(), local.path());
     git(local.path(), &["checkout", "-q", "-b", "feat/new", "line"]);
     let good = commit_file(local.path(), "n.txt", "n\n", "feat: add new work");
@@ -6403,17 +6262,11 @@ fn push_set_new_branch_off_a_line_checks_the_line_s_commits_from_the_default() {
 fn declared_line(bare: &Path, local: &Path) -> String {
     // The task record makes the project tracked, and a tracked default
     // target carries its policy: the release scope is read there, and an
-    // unreadable one refuses (SPC-013 R-120). [`form_blocking_destination`]
-    // committed that policy to `stable` already.
-    assert!(
-        git_out(
-            local,
-            &["cat-file", "-e", "dest/stable:.codeflow/policy.json"]
-        )
-        .status
-        .success(),
-        "the destination's stable carries its policy"
-    );
+    // unreadable one refuses (SPC-013 R-120).
+    git(local, &["add", ".codeflow/policy.json"]);
+    git(local, &["commit", "-q", "-m", "chore: commit the policy"]);
+    receive(bare, local, "main:stable");
+    git(local, &["fetch", "-q", "dest"]);
     integration_line(bare, local);
     std::fs::create_dir_all(local.join("project-management/epics")).unwrap();
     commit_file(
@@ -6470,7 +6323,7 @@ fn push_set_declared_target_rebase_checks_the_line_s_commits_from_the_default() 
     // targets the line, and the line's commits must pass that policy when
     // the line reaches it anyway. So the line's inherited legacy commits are
     // judged too, and refuse the push.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     let old = declared_task_on_moved_line(bare.path(), local.path(), &[("t.txt", "feat: add t")]);
     git(
         local.path(),
@@ -6508,7 +6361,7 @@ fn push_set_declared_target_rewrite_checks_the_added_bad_commit() {
     // targets the line, and the line's commits must pass that policy when
     // the line reaches it anyway. So the line's inherited legacy commits are
     // judged too, and refuse the push.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     let old = declared_task_on_moved_line(
         bare.path(),
         local.path(),
@@ -6550,7 +6403,7 @@ fn push_set_declared_target_new_branch_checks_the_line_s_commits_from_the_defaul
     // targets the line, and the line's commits must pass that policy when
     // the line reaches it anyway. So the line's inherited legacy commits are
     // judged too, and refuse the push.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     declared_line(bare.path(), local.path());
     git(
         local.path(),
@@ -6581,7 +6434,7 @@ fn push_set_ignores_a_tracking_ref_the_destination_deleted() {
     // A sibling branch held a bad commit, then was deleted on the
     // destination; its tracking ref here still holds it. It no longer
     // bounds a new branch built on it, so the commit is checked.
-    let (bare, local) = form_blocking_destination("chore: legacy base");
+    let (bare, local) = stable_destination("chore: legacy base");
     git(
         local.path(),
         &["checkout", "-q", "-b", "sib", "dest/stable"],
@@ -6633,7 +6486,7 @@ fn push_set_refuses_a_new_branch_when_ls_remote_fails() {
 fn push_set_asks_the_push_location_not_the_fetch_location() {
     // NB-1: `dest` fetches from one repository and pushes to another. Only
     // the fetch repository holds B; the push repository must still check it.
-    let (fetch_repo, local) = form_blocking_destination("chore: legacy base");
+    let (fetch_repo, local) = stable_destination("chore: legacy base");
     let push_repo = tempfile::tempdir().unwrap();
     git(push_repo.path(), &["init", "--bare", "-q", "-b", "stable"]);
     receive(push_repo.path(), local.path(), "main:stable");
@@ -7203,7 +7056,12 @@ const GATE_AT_WARN: &str =
 
 #[test]
 fn a_downgradable_ci_finding_prints_at_the_push_gate_level_warn() {
-    let (_bare, local) = gate_destination(GATE_AT_WARN, false);
+    // A genuinely warn-level rule prints at warn and lets the push go on
+    // when the push gate is warn.
+    let (_bare, local) = gate_destination(
+        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "warn", "commit_format": "warn"}}"#,
+        false,
+    );
     let bad = commit_file(local.path(), "x.txt", "x\n", "Not conventional.");
     let (code, err) = push_hook(local.path(), "dest", &[("feat/x", &bad)]);
     assert_eq!(code, Some(0), "{err}");
@@ -7216,12 +7074,32 @@ fn a_downgradable_ci_finding_prints_at_the_push_gate_level_warn() {
 }
 
 #[test]
+fn an_effective_block_rule_stops_the_push_when_the_push_gate_warns_or_is_off() {
+    // A rule at block by built-in default stays a block at push even when
+    // `git.test_gate_on_push` is `warn` or `off`.
+    for gate in ["warn", "off"] {
+        let policy = format!(
+            r#"{{"git": {{"protected_branches": ["stable"], "test_gate_on_push": "{gate}"}}}}"#
+        );
+        let (_bare, local) = gate_destination(&policy, false);
+        let bad = commit_file(local.path(), "x.txt", "x\n", "Not conventional.");
+        let (code, err) = push_hook(local.path(), "dest", &[("feat/x", &bad)]);
+        assert_eq!(code, Some(1), "gate={gate}: {err}");
+        assert!(
+            err.contains("BLOCKED — policy rule git.commit_format (block)"),
+            "gate={gate}: {err}"
+        );
+        assert!(
+            err.contains("codeflow pre-push: push stopped"),
+            "gate={gate}: {err}"
+        );
+    }
+}
+
+#[test]
 fn a_downgradable_ci_finding_blocks_at_the_push_gate_level_block() {
-    // The milder default of git.commit_format warns, so the policy the push
-    // reads, the destination's `stable`, sets it to block: the push gate at
-    // block keeps that level.
     let (_bare, local) = gate_destination(
-        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block", "commit_format": "block"}}"#,
+        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block"}}"#,
         false,
     );
     let bad = commit_file(local.path(), "x.txt", "x\n", "Not conventional.");
@@ -7470,11 +7348,8 @@ fn a_blocked_guard_call_appends_one_refusal_event_without_the_command() {
 // printed finding or like a rule id. The legitimate rules stay, in one event.
 #[test]
 fn quoted_commit_text_never_becomes_a_refusal_rule() {
-    // The milder default of git.commit_format warns, so the policy the push
-    // reads, the destination's `stable`, sets it to block, and the subjects
-    // that quote a finding are refused.
     let (_bare, local) = gate_destination(
-        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block", "commit_format": "block"}}"#,
+        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "block"}}"#,
         false,
     );
     commit_file(

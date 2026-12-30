@@ -2285,40 +2285,30 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_msg_malformed_subject_warns() {
+    fn test_commit_msg_malformed_subject_blocked() {
         let report = commit_msg(&GitPolicy::default(), "Added stuff\n", false);
         assert_eq!(report.violations[0].rule, "git.commit_format");
-        assert_eq!(report.violations[0].level, PolicyLevel::Warn);
+        assert_eq!(report.violations[0].level, PolicyLevel::Block);
     }
 
     #[test]
-    fn test_commit_msg_attribution_warns_unless_configured_to_block() {
+    fn test_commit_msg_attribution_blocked() {
+        // AC #13: attribution trailer blocked at commit-msg.
         let msg = "feat: x\n\nCo-Authored-By: Claude Fable 5 <noreply@anthropic.com>\n";
-        assert_commit_hygiene_levels(msg, "git.ai_attribution");
+        let report = commit_msg(&GitPolicy::default(), msg, false);
+        assert!(report
+            .violations
+            .iter()
+            .any(|v| v.rule == "git.ai_attribution" && v.level == PolicyLevel::Block));
     }
 
     #[test]
-    fn test_commit_msg_emoji_warns_unless_configured_to_block() {
-        assert_commit_hygiene_levels("feat: ship \u{1F680}\n", "git.commit_emoji");
-    }
-
-    fn assert_commit_hygiene_levels(message: &str, rule: &str) {
-        let levels = |policy: &GitPolicy| {
-            commit_msg(policy, message, false)
-                .violations
-                .into_iter()
-                .find(|v| v.rule == rule)
-                .map(|v| v.level)
-        };
-        assert_eq!(levels(&GitPolicy::default()), Some(PolicyLevel::Warn));
-        assert_eq!(
-            levels(&GitPolicy {
-                ai_attribution: PolicyLevel::Block,
-                commit_emoji: PolicyLevel::Block,
-                ..GitPolicy::default()
-            }),
-            Some(PolicyLevel::Block)
-        );
+    fn test_commit_msg_emoji_blocked() {
+        let report = commit_msg(&GitPolicy::default(), "feat: ship \u{1F680}\n", false);
+        assert!(report
+            .violations
+            .iter()
+            .any(|v| v.rule == "git.commit_emoji" && v.level == PolicyLevel::Block));
     }
 
     #[test]
@@ -2568,11 +2558,11 @@ mod tests {
         assert_eq!(found[0].0, "git.commit_length");
         assert_eq!(found[0].1, PolicyLevel::Warn);
         assert!(found[0].2.contains("description"), "{found:?}");
-        let typed = commit_msg(&GitPolicy::default(), "unknown: add stuff\n", false);
-        assert_eq!(typed.violations[0].level, PolicyLevel::Warn);
+        let typed = commit_msg(&GitPolicy::default(), "Added stuff\n", false);
+        assert_eq!(typed.violations[0].level, PolicyLevel::Block);
 
-        // As in 4.3.1, the length is never stricter than a format level the
-        // project sets.
+        // A project that sets block refuses the length again; the length is
+        // never stricter than the format level.
         for (format, length, expected) in [
             (PolicyLevel::Block, PolicyLevel::Block, PolicyLevel::Block),
             (PolicyLevel::Warn, PolicyLevel::Block, PolicyLevel::Warn),
@@ -2634,7 +2624,7 @@ mod tests {
             }
             assert_eq!(
                 levels(&GitPolicy::default()),
-                levels(&at(PolicyLevel::Warn))
+                levels(&at(PolicyLevel::Block))
             );
             for policy in [&at(PolicyLevel::Off), &at(PolicyLevel::Allow), &bot, &grace] {
                 assert!(levels(policy).is_empty(), "{message}");
@@ -2830,7 +2820,6 @@ mod tests {
         // AI value STILL blocks via ai_attribution (orthogonal checks).
         let policy = GitPolicy {
             commit_footer_tokens: vec!["Co-authored-by".into()],
-            ai_attribution: PolicyLevel::Block,
             ..GitPolicy::default()
         };
         let msg = "feat: x\n\nCo-authored-by: Claude Fable 5 <noreply@anthropic.com>\n";

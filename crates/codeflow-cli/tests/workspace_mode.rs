@@ -314,19 +314,19 @@ fn journey_the_root_checkout_rule_through_the_real_hooks_and_doctor() {
         both(&ok)
     );
 
-    // An agent-marked commit at the root on a feature branch warns by default.
+    // At the root on a feature branch, an agent-marked commit is refused.
     git(&root, &["switch", "--quiet", "-c", "feat/x"]);
     std::fs::write(root.join("b.txt"), "b\n").unwrap();
     git(&root, &["add", "b.txt"]);
-    let warned = git_as(
+    let refused = git_as(
         &root,
         Some("CODEX_THREAD_ID"),
         &["commit", "-m", "feat: add b"],
     );
-    let said = both(&warned);
-    assert!(warned.status.success(), "{said}");
+    let said = both(&refused);
+    assert!(!refused.status.success(), "{said}");
     assert!(
-        said.contains("warning \u{2014} policy rule git.root_checkout_commits (warn)"),
+        said.contains("BLOCKED \u{2014} policy rule git.root_checkout_commits (block)"),
         "{said}"
     );
     assert!(
@@ -342,17 +342,8 @@ fn journey_the_root_checkout_rule_through_the_real_hooks_and_doctor() {
     );
     assert!(said.contains("`git switch main`"), "{said}");
 
-    // Without an agent marker, the hook still warns.
-    let warned = git_as(
-        &root,
-        None,
-        &[
-            "commit",
-            "--allow-empty",
-            "-m",
-            "test: check the root warning",
-        ],
-    );
+    // Unmarked, the same commit proceeds with a warning.
+    let warned = git_as(&root, None, &["commit", "-m", "feat: add b"]);
     let said = both(&warned);
     assert!(warned.status.success(), "{said}");
     assert!(
@@ -813,13 +804,7 @@ fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     assert!(init.status.success(), "{}", both(&init));
     let policy = root.join(".codeflow/policy.json");
     let shipped = std::fs::read_to_string(&policy).unwrap();
-    let strict = shipped.replacen(
-        "\"pr_sections\":",
-        "\"pr_one_task\": \"block\",\n    \"pr_sections\":",
-        1,
-    );
-    assert_ne!(strict, shipped);
-    std::fs::write(&policy, strict).unwrap();
+    assert!(shipped.contains("\"pr_one_task\": \"block\""), "{shipped}");
     git(&root, &["add", "-A"]);
     let adopted = git_as(&root, None, &["commit", "-m", "chore: adopt codeflow"]);
     assert!(adopted.status.success(), "{}", both(&adopted));
@@ -847,9 +832,8 @@ fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     git(&root, &["branch", "integration/other", "HEAD"]);
     let other = ci(&root, "integration/other", Some(body));
     let said = both(&other);
-    // A missing Task: line only warns (lean checks paper, line 70).
-    assert!(other.status.success(), "{said}");
-    assert!(said.contains("work.one_task (warn)"), "{said}");
+    assert!(!other.status.success(), "{said}");
+    assert!(said.contains("work.classification"), "{said}");
     // Without durable tracking there are no epic records to prove a line
     // by, so a body-less pull request is not judged on its line.
     let bodyless = ci_bitbucket(&root, "integration/other", "main");

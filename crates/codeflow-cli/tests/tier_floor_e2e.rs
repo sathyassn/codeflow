@@ -250,10 +250,10 @@ fn init_minimal_installs_the_four_plane_floor_and_not_the_method() {
     // form at warn.
     let policy = read(&root, ".codeflow/policy.json");
     for (rule, level) in [
-        ("commit_format", "warn"),
+        ("commit_format", "block"),
         ("secret_scan", "block"),
-        ("ai_attribution", "warn"),
-        ("commit_emoji", "warn"),
+        ("ai_attribution", "block"),
+        ("commit_emoji", "block"),
         ("branch_naming", "warn"),
         ("commit_body", "warn"),
         ("pr_sections", "warn"),
@@ -433,21 +433,18 @@ fn update_from_old_minimal_installs_the_newly_in_tier_files() {
     );
 }
 
-/// A real enforcement outcome at the floor: after `init --minimal`,
-/// unresolved conflict markers block in both a direct hook invocation and a
-/// real commit on a feature branch, while an unknown commit type warns under
-/// `git.commit_format`.
+/// A real enforcement outcome at the floor: after `init --minimal`, the
+/// commit-msg hook rejects a non-conventional message under the block policy —
+/// both as a direct hook invocation and as a real `git commit` on a feature
+/// branch (the wired hook fires and blocks the commit).
 #[test]
-fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
+fn minimal_floor_blocks_a_non_conventional_commit() {
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
-    // Direct commit-msg hook invocation: unknown type warns under 4.4.0
-    // defaults; valid conventional message passes cleanly. The message is in
-    // git's own file, so commit-msg secret-scan file classification does not
-    // refuse an unknown path.
+    // Direct hook invocation: bad message -> non-zero, good message -> zero.
     let bad = root.join(".git/COMMIT_EDITMSG");
-    std::fs::write(&bad, "unknown: add a feature\n").unwrap();
+    std::fs::write(&bad, "this is not a conventional subject\n").unwrap();
     let bad_out = codeflow(&root, &["git-hook", "commit-msg", bad.to_str().unwrap()]);
     let bad_msg = format!(
         "{}{}",
@@ -455,12 +452,12 @@ fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
         String::from_utf8_lossy(&bad_out.stderr)
     );
     assert!(
-        bad_out.status.success(),
-        "commit-msg hook blocked at default warn level: {bad_msg}"
+        !bad_out.status.success(),
+        "commit-msg hook accepted a non-conventional message: {bad_msg}"
     );
     assert!(
-        bad_msg.contains("git.commit_format (warn)"),
-        "commit-msg warning did not name git.commit_format (warn):\n{bad_msg}"
+        bad_msg.contains("commit_format"),
+        "commit-msg block did not name the commit_format rule:\n{bad_msg}"
     );
     let good = root.join(".git/COMMIT_EDITMSG");
     std::fs::write(&good, "feat: add a real feature\n").unwrap();
@@ -471,41 +468,17 @@ fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
         "commit-msg hook rejected a valid conventional message"
     );
 
-    // Direct pre-commit hook invocation and end-to-end commit on a feature
-    // branch: clean staged file passes; conflict marker blocks (proving the
-    // plane is actually armed, not just present).
+    // End-to-end: a real bad commit on a non-protected feature branch is blocked
+    // by the wired hook (proving the plane is actually armed, not just present).
     assert!(git(&root, &["checkout", "-b", "feat/enforcement"])
         .status
         .success());
     std::fs::write(root.join("newfile.txt"), "hello\n").unwrap();
     assert!(git(&root, &["add", "newfile.txt"]).status.success());
-    assert!(
-        codeflow(&root, &["git-hook", "pre-commit"])
-            .status
-            .success(),
-        "pre-commit hook rejected a clean staged file"
-    );
-    std::fs::write(root.join("newfile.txt"), "<<<<<<< conflict\n").unwrap();
-    assert!(git(&root, &["add", "newfile.txt"]).status.success());
-    let hook_block = codeflow(&root, &["git-hook", "pre-commit"]);
-    let hook_msg = format!(
-        "{}{}",
-        String::from_utf8_lossy(&hook_block.stdout),
-        String::from_utf8_lossy(&hook_block.stderr)
-    );
-    assert!(
-        !hook_block.status.success(),
-        "pre-commit hook accepted a staged conflict marker: {hook_msg}"
-    );
-    assert!(
-        hook_msg.contains("git.conflict_markers"),
-        "pre-commit block did not name git.conflict_markers:\n{hook_msg}"
-    );
-
-    let commit = git(&root, &["commit", "-m", "chore: add a file"]);
+    let commit = git(&root, &["commit", "-m", "not conventional at all"]);
     assert!(
         !commit.status.success(),
-        "a conflict marker commit was accepted by the wired pre-commit hook"
+        "a non-conventional commit was accepted by the wired commit-msg hook"
     );
     let combined = format!(
         "{}{}",
@@ -513,8 +486,8 @@ fn minimal_floor_blocks_conflict_markers_and_warns_on_unknown_commit_type() {
         String::from_utf8_lossy(&commit.stderr)
     );
     assert!(
-        combined.contains("BLOCKED") && combined.contains("git.conflict_markers"),
-        "commit rejection did not report a git.conflict_markers BLOCK:\n{combined}"
+        combined.contains("BLOCKED"),
+        "commit rejection did not report a BLOCK:\n{combined}"
     );
 }
 
@@ -603,25 +576,15 @@ fn push_set_blocks_a_bad_push_at_every_tier() {
         assert!(ok, "{tier}: clean push blocked:\n{err}");
         assert!(err.contains("push set finished in"), "{tier}: {err}");
 
-        // A commit that skipped pre-commit is caught by `codeflow ci` on the
-        // pushed range. `git.conflict_markers` blocks at every tier by
-        // default in 4.4.0.
-        let bad = ["--no-verify", "-m", "chore: add a conflict marker"];
-        commit_on_branch(
-            &root,
-            "feat/base",
-            "feat/bad",
-            "a.txt",
-            "<<<<<<< conflict\n",
-            &bad,
-        );
+        // A commit that skipped commit-msg is caught by `codeflow ci` on the
+        // pushed range.
+        let bad = ["--no-verify", "-m", "Not conventional."];
+        commit_on_branch(&root, "feat/base", "feat/bad", "a.txt", "a\n", &bad);
         let (ok, err) = push(&root, "feat/bad");
         assert!(!ok, "{tier}: bad push went through");
         assert!(
-            err.contains("git.test_gate_on_push")
-                && err.contains("codeflow ci")
-                && err.contains("git.conflict_markers"),
-            "{tier}: block did not name the push set check and conflict marker rule:\n{err}"
+            err.contains("git.test_gate_on_push") && err.contains("codeflow ci"),
+            "{tier}: block did not name the push set check:\n{err}"
         );
 
         // A failing `quick` target no longer runs on push (TSK-449): the push

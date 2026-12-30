@@ -876,6 +876,7 @@ fn run_checks(args: &CiArgs) -> i32 {
     // Track what actually executed — the summary must not claim more.
     let mut ran: Vec<&str> = Vec::new();
     let mut skipped: Vec<&str> = Vec::new();
+    let policy_only = args.run_level.is_some_and(|level| !level.is_active());
 
     let fail_on_timeout = |tagged: &mut Vec<TaggedViolation>,
                            ran: &[&str],
@@ -990,41 +991,43 @@ fn run_checks(args: &CiArgs) -> i32 {
     // target already carries is not this change's. The step exists only where
     // the project turned the check on and the range resolved; the commit row
     // has already reported a range that did not.
-    if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
+    if !policy_only {
+        if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
+            let step = StepGuard::start(
+                "changelog",
+                step_timeout,
+                arm_watchdog,
+                Duration::ZERO,
+                args.blocking_rules_out.as_deref(),
+            );
+            changelog::dispatch(
+                &root,
+                git.changelog_standard,
+                base,
+                &head,
+                changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
+                &mut tagged,
+                &mut ran,
+            );
+            if let Err(violation) = step.finish(None) {
+                return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+            }
+        }
+
+        // What this change does to the workflows is base..head; the wider
+        // commit range `--commits-from` selects (pre-push) also holds commits
+        // the target already carries, whose workflow edits are not this one's.
         let step = StepGuard::start(
-            "changelog",
+            "workflow-change",
             step_timeout,
             arm_watchdog,
             Duration::ZERO,
             args.blocking_rules_out.as_deref(),
         );
-        changelog::dispatch(
-            &root,
-            git.changelog_standard,
-            base,
-            &head,
-            changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
-            &mut tagged,
-            &mut ran,
-        );
+        workflow_change::dispatch(&root, base_sha.as_deref(), &head, &mut tagged, &mut ran);
         if let Err(violation) = step.finish(None) {
             return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
         }
-    }
-
-    // What this change does to the workflows is base..head; the wider
-    // commit range `--commits-from` selects (pre-push) also holds commits
-    // the target already carries, whose workflow edits are not this one's.
-    let step = StepGuard::start(
-        "workflow-change",
-        step_timeout,
-        arm_watchdog,
-        Duration::ZERO,
-        args.blocking_rules_out.as_deref(),
-    );
-    workflow_change::dispatch(&root, base_sha.as_deref(), &head, &mut tagged, &mut ran);
-    if let Err(violation) = step.finish(None) {
-        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
     }
 
     let step = StepGuard::start(
@@ -1104,6 +1107,30 @@ fn run_checks(args: &CiArgs) -> i32 {
                 return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
             }
         }
+    }
+
+    if policy_only {
+        let step = StepGuard::start(
+            "branch-naming",
+            step_timeout,
+            arm_watchdog,
+            Duration::ZERO,
+            args.blocking_rules_out.as_deref(),
+        );
+        if let Err(violation) =
+            run_branch_naming_step(git, &branch, step, &mut tagged, &mut ran, &mut skipped)
+        {
+            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+        }
+        settle_watched_paths(&mut tagged, pr_body.as_deref());
+        if let Some(running) = args.run_level {
+            run_under(running, &judging.raw, &mut tagged);
+        }
+        if let Some(out) = &args.blocking_rules_out {
+            write_blocking_rules(out, &tagged);
+        }
+        flush_stdout();
+        return report(&tagged, &ran, &skipped);
     }
 
     let step = StepGuard::start(
@@ -1246,25 +1273,9 @@ fn run_checks(args: &CiArgs) -> i32 {
         Duration::ZERO,
         args.blocking_rules_out.as_deref(),
     );
-    if branch.is_empty() {
-        let finding = codeflow_core::remedy::Finding::new(
-            "no branch name resolved; branch-naming check skipped",
-            codeflow_core::remedy::CI_BRANCH_UNRESOLVED.remedy(),
-        );
-        println!("{}", finding.line("codeflow ci", "note"));
-        skipped.push("branch-naming");
-    } else {
-        println!(
-            "codeflow ci: branch '{}'",
-            codeflow_core::git::display_text(&branch)
-        );
-        if let Some(v) = evaluate_branch(git, &branch) {
-            tagged.push(v);
-        }
-        ran.push("branch-naming");
-    }
-    flush_stdout();
-    if let Err(violation) = step.finish(None) {
+    if let Err(violation) =
+        run_branch_naming_step(git, &branch, step, &mut tagged, &mut ran, &mut skipped)
+    {
         return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
     }
 
@@ -1511,15 +1522,50 @@ fn settle_watched_paths(tagged: &mut Vec<TaggedViolation>, body: Option<&str>) {
     }
 }
 
+/// Run the branch-naming step, shared between full CI and policy-only push runs.
+fn run_branch_naming_step(
+    git: &GitPolicy,
+    branch: &str,
+    step: StepGuard,
+    tagged: &mut Vec<TaggedViolation>,
+    ran: &mut Vec<&str>,
+    skipped: &mut Vec<&str>,
+) -> Result<(), Violation> {
+    if branch.is_empty() {
+        let finding = codeflow_core::remedy::Finding::new(
+            "no branch name resolved; branch-naming check skipped",
+            codeflow_core::remedy::CI_BRANCH_UNRESOLVED.remedy(),
+        );
+        println!("{}", finding.line("codeflow ci", "note"));
+        skipped.push("branch-naming");
+    } else {
+        println!(
+            "codeflow ci: branch '{}'",
+            codeflow_core::git::display_text(branch)
+        );
+        if let Some(v) = evaluate_branch(git, branch) {
+            tagged.push(v);
+        }
+        ran.push("branch-naming");
+    }
+    flush_stdout();
+    step.finish(None)
+}
+
 /// Lower each finding to its effective level under the running plane's
-/// rule, and say so on the finding (R-80).
+/// rule, and say so on the finding (R-80). When the running plane is
+/// inactive (`off` or `allow`), only findings that keep an active level
+/// remain.
 fn run_under(
     running: PolicyLevel,
     raw: &Result<Option<serde_json::Value>, String>,
-    tagged: &mut [TaggedViolation],
+    tagged: &mut Vec<TaggedViolation>,
 ) {
-    for t in tagged {
+    tagged.retain_mut(|t| {
         let level = t.violation.level_under(running, raw);
+        if !level.is_active() {
+            return false;
+        }
         if level != t.violation.level {
             // Only the footer's own rule lowers a finding below both levels.
             let why = if level == running {
@@ -1533,7 +1579,8 @@ fn run_under(
             );
             t.violation.level = level;
         }
-    }
+        true
+    });
 }
 
 fn parse_level(text: &str) -> Result<PolicyLevel, String> {
@@ -3010,11 +3057,10 @@ fn evaluate_pr_body(git: &GitPolicy, body: &str) -> Vec<Violation> {
     }
     out.extend(standards::pr_body_policy_character(git, body));
     if codeflow_core::validate::docs::ledger_citation(body).is_some() {
-        out.push(Violation::new(
+        out.push(Violation::always_blocking(
             "coord.ledger_citation",
-            PolicyLevel::Warn,
             "PR body cites a coordination ledger id (an FU, LN or WS id)".to_string(),
-            codeflow_core::remedy::COORD_LEDGER_CITATION.remedy(),
+            &codeflow_core::remedy::COORD_LEDGER_CITATION.remedy(),
         ));
     }
     out
@@ -4774,35 +4820,30 @@ mod tests {
     }
 
     #[test]
-    fn malformed_subject_warns() {
+    fn malformed_subject_blocks() {
         let commits = vec![commit("aaaa1111", "Added some stuff")];
         let v = evaluate_commits(&git(), &commits);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].violation.rule, "git.commit_format");
-        assert_eq!(v[0].violation.level, PolicyLevel::Warn);
+        assert_eq!(v[0].violation.level, PolicyLevel::Block);
         assert_eq!(v[0].sha.as_deref(), Some("aaaa1111"));
     }
 
     #[test]
-    fn ai_attribution_trailer_warns_unless_configured_to_block() {
+    fn ai_attribution_trailer_blocks() {
         let msg = "feat: add thing\n\nCo-Authored-By: Claude Fable 5 <noreply@anthropic.com>";
-        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
-            let g = GitPolicy {
-                ai_attribution: level,
-                ..git()
-            };
-            let v = evaluate_commits(&g, &[commit("cccc3333", msg)]);
-            assert!(v.iter().any(|t| {
-                t.violation.rule == "git.ai_attribution" && t.violation.level == level
-            }));
-        }
+        let v = evaluate_commits(&git(), &[commit("cccc3333", msg)]);
+        assert!(v.iter().any(|t| t.violation.rule == "git.ai_attribution"));
+        assert!(any_blocking(
+            &v.iter().map(|t| t.violation.clone()).collect::<Vec<_>>()
+        ));
     }
 
     #[test]
-    fn emoji_in_subject_warns() {
+    fn emoji_in_subject_blocks() {
         let v = evaluate_commits(&git(), &[commit("dddd4444", "feat: ship it \u{1F680}")]);
         assert!(v.iter().any(|t| {
-            t.violation.rule == "git.commit_emoji" && t.violation.level == PolicyLevel::Warn
+            t.violation.rule == "git.commit_emoji" && t.violation.level == PolicyLevel::Block
         }));
     }
 
@@ -4990,7 +5031,7 @@ mod tests {
     // -- PR body ----------------------------------------------------------
 
     #[test]
-    fn pr_body_attribution_and_emoji_warn_by_default() {
+    fn pr_body_attribution_and_emoji_block() {
         let v = evaluate_pr_body(
             &git(),
             "Summary\n\nGenerated with [Claude Code](x) \u{2728}",
@@ -4998,7 +5039,7 @@ mod tests {
         for rule in ["git.ai_attribution", "git.commit_emoji"] {
             assert!(v
                 .iter()
-                .any(|x| x.rule == rule && x.level == PolicyLevel::Warn));
+                .any(|x| x.rule == rule && x.level == PolicyLevel::Block));
         }
     }
 
@@ -5008,14 +5049,14 @@ mod tests {
     }
 
     /// TSK-422 AC-8: a pull request body that cites a coordination ledger
-    /// id warns; CI reads the body text.
+    /// id is refused; CI reads only the body text, never the ledger.
     #[test]
-    fn pr_body_citing_a_ledger_id_warns() {
+    fn pr_body_citing_a_ledger_id_blocks() {
         for planted in ["FU-001", "LN-002", "WS-003"] {
             let found = evaluate_pr_body(&git(), &format!("Closes the ask in {planted}."));
             assert!(
                 found.iter().any(|v| v.rule == "coord.ledger_citation"
-                    && v.level == PolicyLevel::Warn
+                    && v.level == PolicyLevel::Block
                     && !v.message.contains(planted)),
                 "{planted}: {found:?}"
             );
