@@ -398,10 +398,14 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   composerOpenRef.current = composerOpen;
   pendingPinRef.current = pendingPin;
   editingIdRef.current = editingId;
-  // The float is placed near the pointer, then kept inside the viewport by
-  // its measured width, so ESC is never cut off (QA defect 7). In read-only
-  // compact layout the composer also stays above the bottom sheet so Edit here
-  // remains clickable; outside read-only its placement stays unchanged.
+  settingsOpenRef.current = settingsOpen;
+  const railVisible = commentMode && panelOpen;
+  // The float is placed near the pointer, then kept inside the viewport and
+  // left of an open desktop notes rail (re-checked when the panel opens or
+  // the window resizes), so ESC is never cut off (QA defect 7). In read-only
+  // compact layout the composer also stays above the bottom sheet so Edit
+  // here remains clickable; outside read-only it does not move above the
+  // compact sheet or lower its z-index.
   useLayoutEffect(() => {
     const place = (): void => {
       const float = composerOpen ? composerRef.current : floatRef.current;
@@ -447,8 +451,6 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [pendingPin, composerOpen, discardPrompt, railVisible, sheetExpanded, readOnly]);
-  settingsOpenRef.current = settingsOpen;
-  const railVisible = commentMode && panelOpen;
   // The restore notice is read in the panel: it clears itself a few seconds
   // after the panel first shows it.
   useEffect(() => {
