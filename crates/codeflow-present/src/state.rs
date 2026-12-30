@@ -68,8 +68,11 @@ enum ClearOutcome {
 // A test seam: called once automatic retention has tried a session's lock,
 // whether or not it got it, so a test can free a lock held at that moment.
 #[cfg(test)]
+type RetentionHook = Box<dyn FnMut(Uuid)>;
+
+#[cfg(test)]
 thread_local! {
-    static RETENTION_LOOKED: std::cell::RefCell<Option<Box<dyn FnMut(Uuid)>>> =
+    static RETENTION_LOOKED: std::cell::RefCell<Option<RetentionHook>> =
         const { std::cell::RefCell::new(None) };
 }
 
