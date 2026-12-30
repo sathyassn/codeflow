@@ -400,9 +400,9 @@ defaults to blocking in new projects while existing projects keep theirs.
   it. A squashed landing that names the task but holds other content is
   refused, naming the first file that differs, where `git.work_records` is
   `"block"`. A later commit that changes only planning records no longer
-  counts against it, as long as another task's or epic's record changes
-  only its status and Closeout, and only a record the branch added itself
-  is removed.
+  counts against it, as long as each other task's or epic's record keeps
+  its acceptance criteria the same or is added whole, and only a record
+  the branch added itself is removed.
 
 <!-- codeflow:release-impact patch -->
 - **`codeflow integrate` and `codeflow init --workspace` no longer write over
@@ -468,9 +468,9 @@ defaults to blocking in new projects while existing projects keep theirs.
   draft and keeps the words it had not saved in a block "Not saved from this
   window" with a Copy button. When the saved draft names the review being
   sent, the service stores the review and then takes it out of the draft,
-  two writes under one lock. If taking it out fails, the draft stays, and
-  the next send of that review is answered as already stored and takes it
-  out then.
+  two writes under one lock. If taking it out fails, the stored review
+  stays. Sending the same review again does not store it twice, and tries
+  once more to take out what is left of it in the draft.
   The raw service bundle limit is 1,150,000 bytes to accommodate draft recovery.
 
 <!-- codeflow:release-impact patch -->
@@ -492,8 +492,9 @@ defaults to blocking in new projects while existing projects keep theirs.
   an answer the agent has not fetched, or a draft you have not sent.** When
   the limits under `[retention]` in `.codeflow/present/config.toml` are
   passed all the same, CodeFlow keeps these reviews, and names each one it
-  keeps and why when the size or count limit is passed. `codeflow present
-  clear` still removes what you select.
+  keeps and why when the size or count limit is passed. A review that
+  another operation holds at that moment is kept too, but not named.
+  `codeflow present clear` still removes what you select.
 
 <!-- codeflow:release-impact patch -->
 - **Every draft note you removed can be brought back until you send the
