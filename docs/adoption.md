@@ -467,11 +467,16 @@ In an existing project:
 | Somebody saves the policy file while the command runs | The command changes nothing and asks you to run it again. It looks a last time directly before it replaces the file, so only an edit saved in the instant after that look is lost |
 | When the change counts | It is a policy change, so it lands as your project lands those. `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch |
 
-Secrets, protected branches and the test gate still refuse. Commit type,
-AI attribution and emoji refuse by default (`block`) unless lowered; from
-4.4.0, `block` rules stop pushes under `git.test_gate_on_push` `warn` or
-`off` (set a rule to `warn` to keep it warning). For a footer your project
-requires
+Secrets, protected branches and the test gate still refuse. The commit type,
+AI attribution and emoji refuse by default (`block`), wherever their keys are
+not lowered.
+
+| `git.test_gate_on_push` from 4.4.0 | What happens |
+|---|---|
+| `warn` | Rules at `block` by default stop the push too; setting a rule to `warn` on the destination's default branch lowers it everywhere (commit hook, `codeflow ci` and hosted check), not only at push. |
+| `off` or `allow` | At `off` or `allow`, `codeflow ci` over the pushed range still runs and its rules at `block` refuse; the release preflight does not run then. |
+
+For a footer your project requires
 (`git.commit_required_footers`), this table applies:
 
 | A required footer from 4.3.0 | What happens when it is missing |

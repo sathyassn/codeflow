@@ -995,16 +995,19 @@ pub const SCHEMA: [KeySpec; 91] = [
         purpose: "Run the push set before a push (pre-push hook).",
         notes: "The push set runs `codeflow ci` over each pushed range, which \
                 includes the conflict-marker check, and the release preflight \
-                where the project adopted it. From 4.4.0, policy rules at \
-                block stop the push even when this key is warn or off, so to \
-                let a rule only warn at push, set that rule itself to warn. \
-                It runs no `codeflow validate --docs` (`codeflow ci` checks \
-                the work graph) and no test-config target, so a push never \
-                waits for a heavy run; cite `codeflow test --mode quick` when \
-                the pull request is made ready. Tag and other non-branch \
-                pushes are outside the push set. Local-config tampering is \
-                outside the hook threat model; hosted CI checks the pushed \
-                commit.",
+                where the project adopted it. From 4.4.0, rules at `block` by \
+                default stop the push at `warn` too; setting a rule to `warn` \
+                on the destination's default branch lowers it everywhere \
+                (commit hook, `codeflow ci` and hosted check), not only at \
+                push. At `off` or `allow`, `codeflow ci` over the pushed range \
+                still runs and its rules at `block` refuse; the release \
+                preflight does not run then. It runs no `codeflow validate \
+                --docs` (`codeflow ci` checks the work graph) and no \
+                test-config target, so a push never waits for a heavy run; \
+                cite `codeflow test --mode quick` when the pull request is \
+                made ready. Tag and other non-branch pushes are outside the \
+                push set. Local-config tampering is outside the hook threat \
+                model; hosted CI checks the pushed commit.",
     },
     KeySpec {
         path: "git.security_review",

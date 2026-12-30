@@ -315,23 +315,29 @@ defaults to blocking in new projects while existing projects keep theirs.
   unavailable, list the tests in the handover and wait for them to pass.
 
 <!-- codeflow:release-impact minor -->
-- **`git.pr_one_task` defaults to `"block"` for new projects, and rules at
-  `"block"` now stop `pre-push` even when `git.test_gate_on_push` is `"warn"`
-  or `"off"`.** New projects receive `"pr_one_task": "block"` in
+- **`git.pr_one_task` defaults to `"block"` for new projects, and `block`
+  rules now stop `pre-push` under `git.test_gate_on_push` at `"warn"`, `"off"`
+  or `"allow"`.** New projects receive `"pr_one_task": "block"` in
   `.codeflow/policy.json`, while existing projects that omit the key keep
   `"warn"` as in 4.3.1; `"block"` refuses in hooks, CLI and hosted checks.
-  In 4.3.1, when `git.test_gate_on_push` was `"warn"` or `"off"`, a finding
-  on a `"block"` rule was only printed (or skipped at `"off"`) and the push
-  went through; from 4.4.0, any rule whose effective policy level is `"block"`
-  stops the push also when `git.test_gate_on_push` is `"warn"` or `"off"`.
-  Projects that set `git.test_gate_on_push` to `"warn"` or `"off"` while
-  leaving a rule at `"block"` will notice this change; whoever wants the
-  old behaviour for a rule sets that rule itself to `"warn"` (or `"off"`).
-  The four commit and hygiene defaults (`git.root_checkout_commits`,
-  `git.commit_format`, `git.ai_attribution` and `git.commit_emoji`),
-  unreadable pull request bodies, unclassified pull requests, ledger
-  citations, `validate --docs` and lifecycle checks keep 4.3.1's refusal
-  behaviour.
+  In 4.3.1, at `git.test_gate_on_push = "warn"`, a rule the project had
+  explicitly set to `"block"` already stopped the push, while a rule standing
+  at `"block"` by the built-in default was lowered to `"warn"` and printed; at
+  `"off"` or `"allow"`, neither `codeflow ci` nor the release preflight ran.
+  From 4.4.0, rules standing at `"block"` by the built-in default stop the
+  push at `"warn"` too; at `"off"` or `"allow"`, `codeflow ci` over the pushed
+  range still runs and its rules at `"block"` refuse, while the release
+  preflight does not run then. Projects that set `git.test_gate_on_push` to
+  `"warn"`, `"off"` or `"allow"` while relying on default `"block"` rules (or
+  `"block"` rules skipped at `"off"` or `"allow"`) will notice this change.
+  Whoever wants such a finding only printed at push sets that rule itself to
+  `"warn"`; that lowers the rule everywhere (commit hook, `codeflow ci` and
+  hosted check), not only at push, and it counts in the policy that judges,
+  the one on the destination's default branch. The four commit and hygiene
+  defaults (`git.root_checkout_commits`, `git.commit_format`,
+  `git.ai_attribution` and `git.commit_emoji`), unreadable pull request
+  bodies, unclassified pull requests, ledger citations, `validate --docs` and
+  lifecycle checks keep 4.3.1's refusal behaviour.
 
 <!-- codeflow:release-impact minor -->
 - **Acceptance criteria can be marked `(must)`.** Taking an acceptance

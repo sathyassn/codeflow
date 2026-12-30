@@ -262,11 +262,13 @@ the withdrawal of selection credit in
 The `pre-push` hook runs the push set: `codeflow ci` over the pushed range,
 and the release preflight where the project adopted it. It runs no test-config
 target and no `codeflow validate --docs`, so a push is a backup; cite
-`codeflow test --mode quick` when the pull request is made ready. It blocks
-under the `git.test_gate_on_push` policy key, which this repository sets to
-`block`; from 4.4.0, any check whose effective policy level is `block` stops
-the push even when `git.test_gate_on_push` is `warn` or `off`, so to let a
-rule only warn at push, set that rule itself to `warn`.
+`codeflow test --mode quick` when the pull request is made ready. It is
+controlled by `git.test_gate_on_push`, which this repository sets to `block`:
+
+| `git.test_gate_on_push` from 4.4.0 | What happens |
+|---|---|
+| `warn` | Rules at `block` by default stop the push too; setting a rule to `warn` on the destination's default branch lowers it everywhere (commit hook, `codeflow ci` and hosted check), not only at push. |
+| `off` or `allow` | At `off` or `allow`, `codeflow ci` over the pushed range still runs and its rules at `block` refuse; the release preflight does not run then. |
 
 - The range is bound to what is pushed.
 - An existing protected or `integration/` branch starts at its advertised tip.
