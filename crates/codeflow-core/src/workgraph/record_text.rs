@@ -1742,7 +1742,7 @@ pub fn is_full_sha(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-pub(super) fn is_short_or_full_sha(value: &str) -> bool {
+fn is_short_or_full_sha(value: &str) -> bool {
     (7..=64).contains(&value.len())
         && value
             .bytes()
@@ -1783,7 +1783,15 @@ pub fn check_block(
                 ));
             }
             Some((_, result)) => match result.outcome.as_str() {
-                "verified" | "waived" => {}
+                "verified" => {}
+                "waived" => {
+                    if !is_short_or_full_sha(&result.evidence) {
+                        problems.push(format!(
+                            "{} is waived without the planning amendment commit",
+                            criterion.id
+                        ));
+                    }
+                }
                 "failed" => problems.push(format!("{} failed: {}", criterion.id, result.evidence)),
                 other => problems.push(format!(
                     "{} has outcome `{other}`; use verified, waived or failed{}",
@@ -1799,39 +1807,24 @@ pub fn check_block(
             },
         }
     }
-    for (id, result) in &block.criteria {
-        match known.iter().find(|criterion| criterion.id == *id) {
-            None => problems.push(format!(
+    for (id, _) in &block.criteria {
+        if !known.iter().any(|criterion| criterion.id == *id) {
+            problems.push(format!(
                 "acceptance block lists {id}, which the record does not have"
-            )),
-            Some(criterion)
-                if criterion.is_marked_must()
-                    && result.outcome == "waived"
-                    && !is_short_or_full_sha(&result.evidence) =>
-            {
-                problems.push(format!(
-                    "{id} is marked `(must)` and cannot be waived without the planning amendment commit"
-                ));
-            }
-            Some(_) => {}
+            ));
         }
     }
     // A journey criterion that is also after-release is deferred because it
     // is observable only after release (R-62): the journey has not run.
-    if criteria.iter().any(|criterion| {
-        criterion.is_journey() && !criterion.is_after_release() && criterion.is_marked_must()
-    }) && outcome_word(&block.journey) != "verified"
+    if criteria
+        .iter()
+        .any(|criterion| criterion.is_journey() && !criterion.is_after_release())
+        && outcome_word(&block.journey) != "verified"
     {
         problems.push(
-            "the record has a journey criterion marked `(must)`; `journey` must be `verified | <path exercised>`"
+            "the record has a journey criterion; `journey` must be `verified | <path exercised>`"
                 .to_string(),
         );
-    }
-    if criteria.iter().any(Criterion::is_journey)
-        && outcome_word(&block.journey) == "not shown"
-        && !has_journey_follow_up(&block.journey)
-    {
-        problems.push("`journey` must read `not shown | <reason>; follow-up TSK-NNN`".into());
     }
     let follow_ups = follow_ups_value(&block.follow_ups);
     let valid_follow_ups = follow_ups.strip_prefix("none:").map_or_else(
@@ -1854,45 +1847,6 @@ pub fn check_block(
         ));
     }
     problems
-}
-
-fn has_journey_follow_up(value: &str) -> bool {
-    value
-        .split_once('|')
-        .and_then(|(_, detail)| detail.rsplit_once(';'))
-        .is_some_and(|(reason, follow_up)| {
-            !reason.trim().is_empty()
-                && follow_up
-                    .trim()
-                    .strip_prefix("follow-up ")
-                    .is_some_and(|id| crate::workgraph::is_valid_task_format_id(id.trim()))
-        })
-}
-
-/// Evidence gaps to show when a record otherwise qualifies for completion.
-pub(super) fn acceptance_warnings(block: &AcceptanceBlock, criteria: &[Criterion]) -> Vec<String> {
-    let mut warnings = Vec::new();
-    for (id, result) in &block.criteria {
-        if result.outcome == "waived" {
-            let detail = if is_short_or_full_sha(&result.evidence) {
-                "waived by planning amendment"
-            } else {
-                "waived without a planning amendment commit"
-            };
-            warnings.push(format!("{id} {detail}: {}", result.evidence));
-        }
-    }
-    if outcome_word(&block.journey) != "verified" {
-        for criterion in criteria.iter().filter(|criterion| {
-            criterion.is_journey() && !criterion.is_after_release() && !criterion.is_marked_must()
-        }) {
-            warnings.push(format!(
-                "{} journey was not verified: {}",
-                criterion.id, block.journey
-            ));
-        }
-    }
-    warnings
 }
 
 /// The non-empty value of `name` in a `deferred` result's evidence, which
@@ -2507,12 +2461,16 @@ their sources, or the `init_e2e` case that renders them (journey).";
         ));
         candidate.follow_ups = "later".into();
         let problems = check_acceptance(&candidate, &criteria).join("\n");
-        for needle in ["not approved", "full commit sha", "AC-9", "follow_ups"] {
+        for needle in [
+            "not approved",
+            "full commit sha",
+            "journey",
+            "waived without",
+            "AC-9",
+            "follow_ups",
+        ] {
             assert!(problems.contains(needle), "{needle}: {problems}");
         }
-        let warnings = acceptance_warnings(&candidate, &criteria).join("\n");
-        assert!(warnings.contains("AC-2 waived without a planning amendment commit"));
-        assert!(warnings.contains("AC-2 journey was not verified"));
     }
 
     /// 4.3.1 took a waiver by a planning amendment for every criterion and
@@ -2533,21 +2491,10 @@ their sources, or the `init_e2e` case that renders them (journey).";
         };
         assert_eq!(close("waived | 0123abc"), Vec::<String>::new());
         let refused = close("waived | the service was retired").join("\n");
-        assert!(refused.contains("AC-1 is marked `(must)`"), "{refused}");
-    }
-
-    #[test]
-    fn an_unshown_journey_needs_a_reason_and_follow_up_id() {
-        for value in [
-            "not shown | needs a live account",
-            "not shown | ; follow-up TSK-002",
-            "not shown | needs a live account; follow-up later",
-        ] {
-            assert!(!has_journey_follow_up(value), "{value}");
-        }
-        assert!(has_journey_follow_up(
-            "not shown | needs a live account; follow-up TSK-002"
-        ));
+        assert!(
+            refused.contains("AC-1 is waived without the planning amendment commit"),
+            "{refused}"
+        );
     }
 
     #[test]
