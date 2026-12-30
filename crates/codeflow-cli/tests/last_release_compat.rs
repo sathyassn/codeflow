@@ -43,7 +43,7 @@ const HARNESS_PREFIXES: [&str; 4] = ["CLAUDE", "CODEX", "GROK", "CODEFLOW"];
 /// Whether `name` is an inherited harness variable to strip from a child
 /// process; matches only [`HARNESS_PREFIXES`] and never any Git variable.
 fn is_harness_var(name: &str) -> bool {
-    !name.as_bytes().starts_with(&[b'G', b'I', b'T', b'_'])
+    !matches!(name.as_bytes(), [b'G', b'I', b'T', b'_', ..])
         && HARNESS_PREFIXES.iter().any(|own| name.starts_with(own))
 }
 
