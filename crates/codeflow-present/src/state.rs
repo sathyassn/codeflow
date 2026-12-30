@@ -60,7 +60,30 @@ struct DeleteTransactionMarker {
 enum ClearOutcome {
     Removed,
     Retained(&'static str),
+    /// Automatic retention keeps it: it holds unfetched work or an unsent
+    /// draft, read under the lock the deletion holds.
+    Protected(&'static str),
 }
+
+// A test seam: called once automatic retention has tried a session's lock,
+// whether or not it got it, so a test can free a lock held at that moment.
+#[cfg(test)]
+thread_local! {
+    static RETENTION_LOOKED: std::cell::RefCell<Option<Box<dyn FnMut(Uuid)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn retention_looked(id: Uuid) {
+    RETENTION_LOOKED.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(id);
+        }
+    });
+}
+
+#[cfg(not(test))]
+fn retention_looked(_id: Uuid) {}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1632,17 +1655,18 @@ impl SessionStore {
             {
                 continue;
             }
-            if let Some(reason) = self.unfetched_work(session.id)? {
-                kept.push((session.id, reason));
-                continue;
-            }
-            if matches!(
-                self.clear_one(&session, Duration::ZERO, false, true)?,
-                ClearOutcome::Removed
-            ) {
-                closed_count = closed_count.saturating_sub(1);
-                total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
-                removed.push(session.id);
+            // The protected content is read under the same session lock the
+            // deletion holds, so no other operation can come between. A
+            // session whose lock is busy stays for this pass, unnamed.
+            match self.clear_one_with(&session, Duration::ZERO, false, true, true)? {
+                ClearOutcome::Removed => {
+                    closed_count = closed_count.saturating_sub(1);
+                    total_bytes =
+                        directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
+                    removed.push(session.id);
+                }
+                ClearOutcome::Protected(reason) => kept.push((session.id, reason)),
+                ClearOutcome::Retained(_) => {}
             }
         }
         total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
@@ -1666,12 +1690,8 @@ impl SessionStore {
 
     /// Why automatic retention keeps a closed session (A4): it holds a draft
     /// the reviewer has not sent, or a review or answer the agent has not
-    /// fetched. `None` when neither holds; a session whose lock another
-    /// operation holds is kept by `clear_one` anyway, so it is not read here.
-    fn unfetched_work(&self, id: Uuid) -> Result<Option<&'static str>> {
-        let Some(_lock) = self.lock_session_nonblocking_raw(id)? else {
-            return Ok(None);
-        };
+    /// fetched. `None` when neither holds. The caller holds the session lock.
+    fn unfetched_work_locked(&self, id: Uuid) -> Result<Option<&'static str>> {
         if self.holds_unsent_draft_unlocked(id)? {
             return Ok(Some("it holds a draft that was not sent"));
         }
@@ -1991,10 +2011,12 @@ impl SessionStore {
             let session = self.load(id)?;
             return match self.clear_one(&session, older_than, dry_run, true)? {
                 ClearOutcome::Removed => Ok(vec![id]),
-                ClearOutcome::Retained(reason) => Err(PresentError::PartialCleanup {
-                    removed: Vec::new(),
-                    failures: vec![format!("{id}: {reason}")],
-                }),
+                ClearOutcome::Retained(reason) | ClearOutcome::Protected(reason) => {
+                    Err(PresentError::PartialCleanup {
+                        removed: Vec::new(),
+                        failures: vec![format!("{id}: {reason}")],
+                    })
+                }
             };
         }
         Self::cleanup_staged_creates_unlocked(&sessions)?;
@@ -2016,7 +2038,7 @@ impl SessionStore {
                 .and_then(|session| self.clear_one(&session, older_than, dry_run, false))
             {
                 Ok(ClearOutcome::Removed) => removed.push(id),
-                Ok(ClearOutcome::Retained(_)) => {}
+                Ok(ClearOutcome::Retained(_) | ClearOutcome::Protected(_)) => {}
                 Err(error) => failures.push(format!("{id}: {error}")),
             }
         }
@@ -2036,11 +2058,34 @@ impl SessionStore {
         dry_run: bool,
         explicitly_selected: bool,
     ) -> Result<ClearOutcome> {
-        let Some(lock) = self.lock_session_nonblocking_raw(session.id)? else {
+        self.clear_one_with(session, older_than, dry_run, explicitly_selected, false)
+    }
+
+    /// [`clear_one`](Self::clear_one); with `retention`, a session that
+    /// holds unfetched work or an unsent draft is `Protected`, judged under
+    /// the session lock this deletion holds.
+    fn clear_one_with(
+        &self,
+        session: &SessionRecord,
+        older_than: Duration,
+        dry_run: bool,
+        explicitly_selected: bool,
+        retention: bool,
+    ) -> Result<ClearOutcome> {
+        let lock = self.lock_session_nonblocking_raw(session.id)?;
+        if retention {
+            retention_looked(session.id);
+        }
+        let Some(lock) = lock else {
             return Ok(ClearOutcome::Retained(
                 "session state is currently locked by another operation",
             ));
         };
+        if retention {
+            if let Some(reason) = self.unfetched_work_locked(session.id)? {
+                return Ok(ClearOutcome::Protected(reason));
+            }
+        }
         let mut session = self.load(session.id)?;
         let Some(closed_at) = session.closed_at_unix else {
             return Ok(ClearOutcome::Retained("session is still active"));
@@ -6052,6 +6097,68 @@ mod tests {
             store.load(session.id).unwrap().status,
             SessionStatus::Closed
         );
+    }
+
+    /// A4: another operation holds the session lock when retention looks,
+    /// and lets it go right after. Before the repair the look found nothing
+    /// to keep and the deletion, which took the freed lock, removed the
+    /// unsent draft. Now the look and the deletion are one step under one
+    /// lock, so a busy session waits for the next pass.
+    #[test]
+    fn retention_keeps_a_draft_whose_lock_frees_after_the_look() {
+        let (_temp, mut store) = store();
+        store.retention.max_closed_sessions = usize::MAX;
+        let drafted = store.create(parsed()).unwrap();
+        store
+            .save_draft_claimed(
+                drafted.id,
+                0,
+                Some(serde_json::json!({"instruction": "Not sent."})),
+            )
+            .unwrap();
+        store.close(drafted.id).unwrap();
+        store.retention.max_closed_sessions = 0;
+        let held = std::rc::Rc::new(std::cell::RefCell::new(
+            store.lock_session_nonblocking_raw(drafted.id).unwrap(),
+        ));
+        assert!(held.borrow().is_some(), "the test could not take the lock");
+        let release = std::rc::Rc::clone(&held);
+        RETENTION_LOOKED.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |_| {
+                release.borrow_mut().take();
+            }));
+        });
+        let removed = store.enforce_retention();
+        RETENTION_LOOKED.with(|hook| hook.borrow_mut().take());
+
+        assert_eq!(
+            removed.unwrap(),
+            Vec::<Uuid>::new(),
+            "retention deleted the draft"
+        );
+        assert_eq!(
+            store.load_draft(drafted.id).unwrap().draft,
+            Some(serde_json::json!({"instruction": "Not sent."}))
+        );
+        // The next pass, with the lock free, keeps it as protected work.
+        assert_eq!(store.enforce_retention().unwrap(), Vec::<Uuid>::new());
+        assert_eq!(
+            store.load(drafted.id).unwrap().status,
+            SessionStatus::Closed
+        );
+    }
+
+    /// A closed review with nothing to protect still goes when retention
+    /// owns its lock.
+    #[test]
+    fn retention_still_removes_a_review_with_nothing_to_protect() {
+        let (_temp, mut store) = store();
+        store.retention.max_closed_sessions = usize::MAX;
+        let plain = store.create(parsed()).unwrap();
+        store.close(plain.id).unwrap();
+        store.retention.max_closed_sessions = 0;
+        assert_eq!(store.enforce_retention().unwrap(), vec![plain.id]);
+        assert!(store.load(plain.id).is_err(), "the review is still there");
     }
 
     #[cfg(unix)]
