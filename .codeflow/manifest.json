@@ -2927,7 +2927,7 @@
     ".codeflow/policy.json": {
       "src": "policy.json",
       "ownership": "user-owned",
-      "sha256": "bbd754431b84ca74eacb471b454a5cf4ca91dde8ef99124395a1c48d3e90c69f",
+      "sha256": "e4be1d73bb9912befa7d8777884dcfa82641422962814851b552b687a3ce228c",
       "exec": false
     },
     ".codeflow/rules/git-rules.md": {
