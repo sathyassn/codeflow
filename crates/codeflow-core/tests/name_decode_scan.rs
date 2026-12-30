@@ -7375,14 +7375,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
-    // The journey's reason must not be only white space, and the follow-up must still be a valid task id once padding is dropped.
-    (
-        "crates/codeflow-core/src/workgraph/record_text.rs",
-        "has_journey_follow_up",
-        "trim",
-        3,
-        "grammar:acceptance-journey",
-    ),
     // A row of the reviews table read as a Markdown table cell: padding dropped, the commit must still match as a whole hex token and the verdict as approve or approved.
     (
         "crates/codeflow-core/src/workgraph/record_text.rs",

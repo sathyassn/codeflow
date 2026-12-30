@@ -103,7 +103,6 @@ const ROWS: &[(&str, Proof)] = &[
     ("DOCS_ADRS_UNCHECKED", Runs),
     ("FEEDBACK_INDEX_STALE", Runs),
     ("DOCS_CAPABILITIES_UNCHECKED", Runs),
-    ("DOCS_PRESENTATION", Runs),
     ("WORK_START_RECONCILE", Runs),
     ("WORK_TARGET_TIP", Runs),
     ("WORK_TARGET_UNVERIFIED", Runs),
@@ -126,7 +125,6 @@ const ROWS: &[(&str, Proof)] = &[
     ("LANDING_MARKER", Excluded(HumanAuthority)),
     ("EPIC_ACCEPTANCE_BINDING", Runs),
     ("ACCEPTANCE_BOUND", Excluded(HumanAuthority)),
-    ("ACCEPTANCE_EVIDENCE_GAP", Excluded(HumanAuthority)),
     ("PLANNING_AMENDMENT", Excluded(HumanAuthority)),
     ("LINE_ADOPTION_OUTSIDE_RANGE", Excluded(HumanAuthority)),
     ("UNVERIFIED_LINE_FROZEN", Excluded(HumanAuthority)),
@@ -1747,37 +1745,6 @@ fn clears_record_own_date() {
                 1,
             );
             write(&root, TASK, &planned);
-        },
-    );
-}
-
-/// TSK-1833: a record's form warns under `validate --docs`, and the
-/// warning goes once the printed path is edited back into shape.
-#[test]
-fn clears_docs_presentation() {
-    let dir = planned();
-    let root = project(&dir);
-    let shaped = read(&root, TASK);
-    let marked: String = shaped
-        .lines()
-        .map(|line| {
-            if line.starts_with("title:") {
-                "title: '{PLACEHOLDER}'"
-            } else {
-                line
-            }
-        })
-        .flat_map(|line| [line, "\n"])
-        .collect();
-    assert_ne!(marked, shaped, "the record has a title line");
-    write(&root, TASK, &marked);
-    prove(
-        "DOCS_PRESENTATION",
-        "unfilled template sentinel",
-        || validate(&root),
-        |printed| {
-            assert!(printed.contains(&format!("edit {TASK}")), "{printed}");
-            write(&root, TASK, &shaped);
         },
     );
 }
@@ -3797,13 +3764,13 @@ fn printed_hook_confirmation(printed: &str, row: &str) -> (String, String, Strin
 struct HookConfirmation {
     pre_commit_refused: bool,
     pre_commit_output: String,
-    commit_msg_warned: bool,
+    commit_msg_refused: bool,
     commit_msg_output: String,
 }
 
 impl HookConfirmation {
     fn confirmed(&self) -> bool {
-        self.pre_commit_refused && self.commit_msg_warned
+        self.pre_commit_refused && self.commit_msg_refused
     }
 }
 
@@ -3841,13 +3808,14 @@ fn probe_both_hooks(
     if msg_event.status.success() {
         git(root, &["reset", "-q", "--soft", "HEAD~1"]);
     }
-    let commit_msg_warned = commit_msg_output.contains("git.commit_format (warn)")
+    let commit_msg_refused = !msg_event.status.success()
+        && commit_msg_output.contains("git.commit_format (block)")
         && commit_msg_output.contains("commit type \"unknown\"");
 
     HookConfirmation {
         pre_commit_refused,
         pre_commit_output,
-        commit_msg_warned,
+        commit_msg_refused,
         commit_msg_output,
     }
 }
@@ -3961,7 +3929,7 @@ fn confirms_doctor_hook_wiring_unseen() {
                 result.pre_commit_output
             );
             assert!(
-                result.commit_msg_warned,
+                result.commit_msg_refused,
                 "{label}: {}",
                 result.commit_msg_output
             );
@@ -3997,8 +3965,8 @@ fn assert_pre_live_msg_dead(result: &HookConfirmation, label: &str) {
         result.pre_commit_output
     );
     assert!(
-        !result.commit_msg_warned && !result.commit_msg_output.contains("git.commit_format"),
-        "{label}: dead commit-msg must not warn: {}",
+        !result.commit_msg_refused && !result.commit_msg_output.contains("git.commit_format"),
+        "{label}: dead commit-msg must not refuse: {}",
         result.commit_msg_output
     );
     assert!(
@@ -4058,7 +4026,7 @@ fn hook_wiring_confirmation_requires_both_pre_commit_and_commit_msg() {
         both_live.pre_commit_output
     );
     assert!(
-        both_live.commit_msg_warned,
+        both_live.commit_msg_refused,
         "{}",
         both_live.commit_msg_output
     );
@@ -4086,7 +4054,7 @@ fn clears_doctor_hook_manager() {
         before.pre_commit_output
     );
     assert!(
-        !before.commit_msg_warned && !before.commit_msg_output.contains("git.commit_format"),
+        !before.commit_msg_refused && !before.commit_msg_output.contains("git.commit_format"),
         "no shim runs yet: {}",
         before.commit_msg_output
     );
@@ -4134,7 +4102,7 @@ fn clears_doctor_hook_manager() {
                     skipped.pre_commit_output
                 );
                 assert!(
-                    !skipped.commit_msg_warned
+                    !skipped.commit_msg_refused
                         && !skipped.commit_msg_output.contains("git.commit_format"),
                     "git skips a hook that is not executable: {}",
                     skipped.commit_msg_output
@@ -4153,6 +4121,6 @@ fn clears_doctor_hook_manager() {
         after.pre_commit_refused && pre_out.contains("unresolved opening conflict marker"),
         "{pre_out}"
     );
-    assert!(after.commit_msg_warned, "{}", after.commit_msg_output);
+    assert!(after.commit_msg_refused, "{}", after.commit_msg_output);
     assert!(after.confirmed(), "both hooks must confirm once wired");
 }

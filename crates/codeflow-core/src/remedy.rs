@@ -320,9 +320,6 @@ catalog! {
     /// An open record with no filled Outcome section (TSK-435).
     RECORD_OUTCOME = Step::Edit("{path}"),
         "in {path}, add one line under `## Outcome`, between the Description (or Summary) and the Deliverables: after this merges, <who> can <do what>";
-    /// A document's presentation needs attention.
-    DOCS_PRESENTATION = Step::Edit("{path}"),
-        "edit {path} to address the warning";
     /// An epic created after adoption that names no deliverables (TSK-435).
     EPIC_DELIVERABLES = Step::Edit("{path}"),
         "in {path}, list each output and its home under `## Deliverables` as `- <output>: <path>`; a home not known yet is marked provisional with what decides it";
@@ -422,9 +419,6 @@ catalog! {
     /// A completion bound to its reviewed commit: evidence, not a refusal.
     ACCEPTANCE_BOUND = Step::Codeflow("codeflow ci"),
         "nothing to change: the completion is bound to its reviewed commit, which `codeflow ci` proves for binding only; a human reviewer confirms that the review the block names covers that commit";
-    /// Evidence an outside reviewer must consider before accepting a closeout.
-    ACCEPTANCE_EVIDENCE_GAP = Step::Codeflow("codeflow ci"),
-        "a human reviewer checks the reason in Closeout and confirms that the omitted evidence is acceptable; `codeflow ci` still refuses a waiver of a criterion marked `(must)`, and a journey criterion marked `(must)` needs `journey: verified`";
     /// What a planning amendment changes, per epic (ADR-0078): evidence,
     /// not a refusal.
     PLANNING_AMENDMENT = Step::Codeflow("codeflow ci"),
@@ -752,10 +746,10 @@ catalog! {
     /// Git hooks another hook manager owns, whose stages do not call the
     /// codeflow shims.
     DOCTOR_HOOK_MANAGER = Step::Edit("{path}"),
-        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning; confirm both hooks run on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must show the `git.commit_format` warning (or a refusal where the project sets `git.commit_format` to `block`), proving the commit-msg hook runs; delete the scratch branch afterwards";
+        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning; confirm both hooks run on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must be refused under `git.commit_format` (or show a warning where the project lowers `git.commit_format` to `warn`), proving the commit-msg hook runs; delete the scratch branch afterwards";
     /// Manager hooks that name every shim: reading cannot show they run it.
     DOCTOR_HOOK_WIRING_UNSEEN = Step::Git("git commit"),
-        "confirm the hooks in {path} run the codeflow shims with real git events on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must show the `git.commit_format` warning (or a refusal where the project sets `git.commit_format` to `block`), proving the commit-msg hook runs; delete the scratch branch afterwards; `codeflow doctor` reads the hook files and cannot verify that they run";
+        "confirm the hooks in {path} run the codeflow shims with real git events on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must be refused under `git.commit_format` (or show a warning where the project lowers `git.commit_format` to `warn`), proving the commit-msg hook runs; delete the scratch branch afterwards; `codeflow doctor` reads the hook files and cannot verify that they run";
     /// Hooks in the common git dir that git stops running once the codeflow
     /// shims are wired: the adopter's choice; codeflow moves nothing.
     DOCTOR_GIT_DIR_HOOKS = Step::Edit("{path}"),
