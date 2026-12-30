@@ -91,7 +91,11 @@ assurance.
       `codeflow test --mode essential --only <target>`),
       `codeflow test --mode quick` once before ready (a push runs
       no test) and `codeflow validate --docs`, each cited with revision and
-      command. The full test runs nightly, not for each batch. Run a
+      command. Before a landing on an integration line, targeted tests and
+      `codeflow test --mode quick` are enough; before a merge to `main`, the
+      full test runs on exactly the version merged (locally or by manual CI
+      start, since shipped `codeflow-ci.yml` runs `essential` on pull
+      requests), and the long suites run at night. Run a
       property, mutation or fitness check only where verification-selection
       earns it. A passing test is the proof and needs no paper beside it; a
       fault of form alone (spelling, wording, order, layout or a count in a

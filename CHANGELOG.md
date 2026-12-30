@@ -173,7 +173,16 @@ keep their settings.
 - **`codeflow orient` names the oldest open task of a line instead of its age in days.** The note about a task record without a creation date is gone.
 
 <!-- codeflow:release-impact minor -->
-- **No full test is owed for each landing batch.** The shipped rules, skills, rows and guides say that the combined candidate is checked before its line moves, by `codeflow integrate` or by the hosted checks of its pull request, and that the members' own checks do not replace that check. Evidence counts only for the exact version it ran on; the nightly full run, a pull request's checks and a release's test are kept apart.
+- **Integration-line landings use targeted and quick tests, while every merge
+  to `main` owes the full test on the exact version merged.** The shipped
+  rules, skills, rows and guides separate three runs: before a merge to `main`,
+  run the full test locally or by manual start on exactly the version merged
+  and name its result in the pull request (the shipped GitHub workflow
+  `codeflow-ci.yml` runs `essential` on pull requests and `full` nightly or on
+  manual dispatch); before a landing on an integration line, targeted tests and
+  `codeflow test --mode quick` with the candidate's own checks (`codeflow
+  integrate` or hosted line checks) are enough; and the long suites run at
+  night. Evidence counts only for the exact version it ran on.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow work next` now lists ready tasks with the most waiting open work

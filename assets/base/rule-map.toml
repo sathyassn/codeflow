@@ -352,7 +352,7 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. The full test runs nightly, not per batch."
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. Full test before every merge to main; long suites nightly."
 see = [
   { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },
@@ -363,7 +363,7 @@ key = "build"
 group = "delivery"
 tiers = ["minimal"]
 when = "build"
-action = "Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full test runs nightly, not per batch."
+action = "Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. Full test before every merge to main; long suites nightly."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Write only what earns its keep" }]
 
 [[moment]]

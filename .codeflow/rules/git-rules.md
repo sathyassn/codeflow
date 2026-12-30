@@ -144,9 +144,12 @@ The candidate, the combined version itself, is checked before the line
 moves: `codeflow integrate` runs every target on it, and a pull request
 into the line runs the project's hosted pull-request checks on it (in the
 shipped CI the short tests, the secret scan, the security review and the
-policy checks). Each member's own tests and review do not replace that check. No
-full test is owed for each candidate beyond what those checks run
-(`workflow-discipline.md` "Tests and time"). The
+policy checks). Before a landing on an integration line, targeted tests and
+`codeflow test --mode quick` with those candidate checks are enough; before a
+merge to `main`, the full test is always run (locally or by manual CI start)
+on exactly the version merged, and the long suites run at night
+(`workflow-discipline.md` "Tests and time"). Each member's own tests and
+review do not replace the candidate check. The
 project's adopted gate policy sets the rest. Reopen whole-unit
 review after hand-resolving a product hunk. Advance the line to the
 candidate's tree. Reviewed work that becomes ready later joins the next candidate.
@@ -196,8 +199,10 @@ names its work on one `Task:` line. Under durable tracking (work records in
 breakdown PR and the PR to `main`, the epic, `Task: EPC-NNN`; a planning
 amendment names every epic it changes, `Task: EPC-001, EPC-002`. Elsewhere
 it names the harness's tracked unit, any non-empty name. A repeated or
-mismatched `Task:` line is noted, and the checks judge the PR by the task its
-branch carries, else by the first one named (`git.pr_one_task`). Under
+mismatched `Task:` line is refused when `git.pr_one_task` is `block` (the
+default for new projects) and noted when `warn` (when omitted in an existing
+project), judging the PR by the task its branch carries, else by the first one
+named (`git.pr_one_task`). Under
 durable tracking a PR that names no task or epic, on a branch that carries
 none, is refused; there is no unrecorded form.
 

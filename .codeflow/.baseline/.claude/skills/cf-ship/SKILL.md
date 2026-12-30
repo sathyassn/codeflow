@@ -90,8 +90,12 @@ description: Land finished work (docs and capability updates, then a PR through 
    covers (`main`, `master`, `.codeflow/policy.json` globs) without fast
    forward or with `codeflow integrate <branch> --into <target>`, once the candidate's own checks are
    green on its exact head (`codeflow integrate` runs every target; a pull
-   request runs its required checks); no full test is owed for each batch
-   beyond them. A protected
+   request runs its required checks; before a landing on an integration line,
+   targeted tests and `codeflow test --mode quick` with those candidate checks
+   are enough). Before a merge to `main`, the full test runs on exactly the
+   version merged (locally or by manual CI start, since shipped
+   `codeflow-ci.yml` runs `essential` on pull requests), and the long suites
+   run at night. A protected
    target, including a protected `integration/` glob, is reported ready (on local evidence only as `pr-evidence.md`
    allows) and **merged by a human**, through the PR or
    `codeflow integrate`. An agent never merges into a protected target: no

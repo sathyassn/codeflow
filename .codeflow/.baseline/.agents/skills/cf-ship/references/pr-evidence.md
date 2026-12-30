@@ -19,8 +19,10 @@ Every PR names its work on one `Task:` line. With durable tracking (judged
 from tracking state, not tier): `TSK-NNN` for a task, `EPC-NNN` for the
 breakdown PR and the PR to main, and every epic it changes for a planning
 amendment, `Task: EPC-001, EPC-002`. Without it, a non-empty unit name.
-A repeated or mismatched line is noted, and the checks judge the PR by the
-task its branch carries, else by the first one named (`git.pr_one_task`).
+A repeated or mismatched line is refused when `git.pr_one_task` is `block`
+(the default for new projects) and noted when `warn` (when omitted in an
+existing project), judging the PR by the task its branch carries, else by the
+first one named (`git.pr_one_task`).
 With durable tracking, a PR that names no task or epic on a branch that
 carries none is refused. A missing section and a Summary of another shape are
 noted too, unless the project sets those keys to `block`.

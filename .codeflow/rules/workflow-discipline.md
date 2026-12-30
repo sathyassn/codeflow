@@ -243,9 +243,12 @@ mutation testing, or project-owned architecture fitness checks only from the
 orchestrator's evidence triggers; `none selected` is valid and is written
 nowhere per task, and normal scenario coverage remains mandatory. Builders
 run targeted tests as they go and `codeflow test --mode quick` once before
-ready, and cite them with the revision and the command; no full test is owed for each landing candidate, and "Tests and time" below
-keeps the nightly run, a merge's checks and a release's test apart. Gates, full ones included, run in parallel as host capacity
-allows. Adopted push and CI
+ready, and cite them with the revision and the command. Before a merge to
+`main`, run the full test on the exact version merged; before a landing on an
+integration line, targeted tests and `codeflow test --mode quick` (with the
+candidate's own checks) are enough, and the long suites run at night ("Tests
+and time" below keeps these runs apart). Gates, full ones included, run in
+parallel as host capacity allows. Adopted push and CI
 gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.
 
@@ -259,18 +262,23 @@ If a build cannot run, name the tests as owed in the handover and wait for them 
 A test must give the same answer on a fast and on a slow machine, and nobody
 should wait for a long test after every merge. These rules follow:
 
-- **Long tests run at night.** At the hosting service, a pull request and a
-  merge run the short tests, and the full test runs once a night. Look at the
-  nightly result, and treat a failure like any other failed test. A project
-  that wants the full test before a merge or a release still runs it there.
+- **Long tests run at night, and every merge to `main` owes the full test.**
+  At GitHub, the shipped `codeflow-ci.yml` runs the `essential` short tests on
+  pull requests (including pull requests into `main`) and pushes, and runs the
+  full test on the nightly schedule and manual runs. Before a merge to `main`,
+  run the full test locally or by manual start on exactly the version merged
+  and name its result in the pull request. Before a landing on an integration
+  line, targeted tests and `codeflow test --mode quick` (with the candidate's
+  own checks) are enough. Look at the nightly result, and treat a failure like
+  any other failed test.
 - **Evidence belongs to the exact version.** Keep three runs apart: the
-  nightly full run, the checks a pull request needs green on its exact head
-  before it merges, and the test a release needs on its exact commit.
+  nightly full run, the checks a merge needs green on its exact head (full
+  before a merge to `main`; targeted, quick and candidate checks for an
+  integration line), and the test a release needs on its exact commit.
   Evidence counts only for the version it ran on, so a changed version needs
   new evidence. A pull request that changes only records runs the short
-  checks. No full test is owed for each landing batch; `codeflow integrate`
-  still runs every target on its candidate, and the shipped CI runs the full
-  test whenever no short test would run.
+  checks. `codeflow integrate` still runs every target on its candidate, and
+  the shipped CI runs the full test whenever no short test would run.
 - **A time limit is at least twice the longest measured time.** This holds for
   one test and for a whole hosted job. The limit is there to stop a test that
   hangs, and a slow machine must not reach it. `codeflow test` warns when a

@@ -99,8 +99,12 @@ The builder and reviewer steps repeat for each task, and the primary lands each 
   dependency order and inspects each landing merge.
   - It checks the candidate, the combined version itself: `codeflow integrate`
     runs every target on it, and a pull request into the line runs its hosted
-    checks. The members' own checks do not replace that, and no full test is
-    owed for a batch beyond it.
+    checks. The members' own checks do not replace that; targeted tests and
+    `codeflow test --mode quick` with those candidate checks are enough before
+    landing on an integration line, while every merge to `main` owes the full
+    test on exactly the version merged (locally or by manual CI start, since
+    shipped `codeflow-ci.yml` runs `essential` on pull requests) and the long
+    suites run at night.
   - A clean merge does not reopen unit review; a
     hand-resolved product hunk returns its task to a whole-unit review at its
     new head.
@@ -187,7 +191,7 @@ or CI runs.**
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
 | Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
 | Landing | Each completion is bound to its reviewed commit. A merge from the first-parent line of the target tip the run is judged against (CI's base, never a local branch), whose recorded result equals the conflict-free automatic merge of its parents, keeps the binding, so the builder can take a moved target without a new review; any other later change unbinds it. Predecessors are complete at the merge base | `codeflow ci`, `codeflow task status complete` |
-| Batch landing | The candidate, the combined version itself, is checked before the line moves: `codeflow integrate` runs every target on it, and a pull request into the line runs its hosted checks. The members' targeted tests, quick gates and reviews do not replace that check, and no full test is owed for a batch beyond it. A red gate is diagnosed before any member is dropped | The primary |
+| Batch landing | The candidate, the combined version itself, is checked before the line moves: `codeflow integrate` runs every target on it, and a pull request into the line runs its hosted checks. The members' targeted tests, quick gates and reviews do not replace that check; targeted tests and `codeflow test --mode quick` with those candidate checks are enough for an integration line, while every merge to `main` owes the full test on the exact version merged. A red gate is diagnosed before any member is dropped | The primary |
 | Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test. The run counts only for that exact tip; a changed tip needs a new run. It is the full run every pull request into `main` owes. The nightly full run and the test a release owes are separate ([releasing](releasing.md)), and a pull request that holds records only runs the short checks | `codeflow epic status`, `codeflow ci` |
 | Release impact | Required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere optional and checked when present | `codeflow ci` |
 

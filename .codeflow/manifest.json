@@ -101,7 +101,7 @@
     ".agents/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "502dfef848e66e094c3b80317b15551f396b69ac9188b7c1a28230077b93a258",
+      "sha256": "72fa60ee33788776d3904c3c13e04b6e80355ba3d47dfdb39217dca2797e7572",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/SKILL.md": {
@@ -623,7 +623,7 @@
     ".agents/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "7e359e440ed382332f460dc542fcb436537abb9d30b634b8d95c9985f716bdee",
+      "sha256": "520fc2918f22678c85f9029f128a0f7c9bfddab9e5766f7c0a13ac4a00061225",
       "exec": false
     },
     ".agents/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
@@ -695,7 +695,7 @@
     ".agents/skills/cf-method/SKILL.md": {
       "src": "claude/skills/cf-method/SKILL.md",
       "ownership": "managed",
-      "sha256": "6b82e7f47514ffa7d36fba77eb113777875a8cb19ca094ffb7b9a30b1a1a048e",
+      "sha256": "4f09c58ca843b99e90b1f01cfdcb2e581284f065c472becd335714ca5fdfa930",
       "exec": false
     },
     ".agents/skills/cf-method/references/autonomy.md": {
@@ -1397,7 +1397,7 @@
     ".agents/skills/cf-ship/SKILL.md": {
       "src": "agents/skills/cf-ship/SKILL.md",
       "ownership": "managed",
-      "sha256": "d062cb54a91962721a4ec5e008b66c627c3120cfce1ad6439abfecbfd9dabfa0",
+      "sha256": "7239dee995ff380a712a473924b799e725b5cf5d27760e87e49ca54c7ba2ce0d",
       "exec": false
     },
     ".agents/skills/cf-ship/references/pr-checks.md": {
@@ -1409,7 +1409,7 @@
     ".agents/skills/cf-ship/references/pr-evidence.md": {
       "src": "agents/skills/cf-ship/references/pr-evidence.md",
       "ownership": "managed",
-      "sha256": "3182a51382b94564ef0000483d950c556bae6122488b816816d0f56eb9f5c181",
+      "sha256": "e8459e8b636db48a25b914851b4497c88480b629f54e9a1440c1595351298f10",
       "exec": false
     },
     ".agents/skills/cf-ship/references/release-integration.md": {
@@ -1547,7 +1547,7 @@
     ".claude/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "502dfef848e66e094c3b80317b15551f396b69ac9188b7c1a28230077b93a258",
+      "sha256": "72fa60ee33788776d3904c3c13e04b6e80355ba3d47dfdb39217dca2797e7572",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/SKILL.md": {
@@ -2069,7 +2069,7 @@
     ".claude/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "7e359e440ed382332f460dc542fcb436537abb9d30b634b8d95c9985f716bdee",
+      "sha256": "520fc2918f22678c85f9029f128a0f7c9bfddab9e5766f7c0a13ac4a00061225",
       "exec": false
     },
     ".claude/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
@@ -2141,7 +2141,7 @@
     ".claude/skills/cf-method/SKILL.md": {
       "src": "claude/skills/cf-method/SKILL.md",
       "ownership": "managed",
-      "sha256": "6b82e7f47514ffa7d36fba77eb113777875a8cb19ca094ffb7b9a30b1a1a048e",
+      "sha256": "4f09c58ca843b99e90b1f01cfdcb2e581284f065c472becd335714ca5fdfa930",
       "exec": false
     },
     ".claude/skills/cf-method/references/autonomy.md": {
@@ -2843,7 +2843,7 @@
     ".claude/skills/cf-ship/SKILL.md": {
       "src": "agents/skills/cf-ship/SKILL.md",
       "ownership": "managed",
-      "sha256": "d062cb54a91962721a4ec5e008b66c627c3120cfce1ad6439abfecbfd9dabfa0",
+      "sha256": "7239dee995ff380a712a473924b799e725b5cf5d27760e87e49ca54c7ba2ce0d",
       "exec": false
     },
     ".claude/skills/cf-ship/references/pr-checks.md": {
@@ -2855,7 +2855,7 @@
     ".claude/skills/cf-ship/references/pr-evidence.md": {
       "src": "agents/skills/cf-ship/references/pr-evidence.md",
       "ownership": "managed",
-      "sha256": "3182a51382b94564ef0000483d950c556bae6122488b816816d0f56eb9f5c181",
+      "sha256": "e8459e8b636db48a25b914851b4497c88480b629f54e9a1440c1595351298f10",
       "exec": false
     },
     ".claude/skills/cf-ship/references/release-integration.md": {
@@ -2933,19 +2933,19 @@
     ".codeflow/rules/git-rules.md": {
       "src": "rules/git-rules.md",
       "ownership": "managed",
-      "sha256": "c52d329d7b0fc9718fd41694e25f4fa0ddbe2d11396772636ac9f38b1dc343a3",
+      "sha256": "1d7b80cb80369e3e10f9a5b88c7101a3523ea736f5003e89d4a1a74dd48a5729",
       "exec": false
     },
     ".codeflow/rules/workflow-discipline.md": {
       "src": "rules/workflow-discipline.md",
       "ownership": "managed",
-      "sha256": "e1f25b7a4b15639cd12b99ec9097b7e95b7deea9da350d766d31a9baa7985b62",
+      "sha256": "424de6aa50a588419901e99e86b2a3c1c28729c54b121c8f0175ab469e994540",
       "exec": false
     },
     ".codeflow/rules/worktrees.md": {
       "src": "rules/worktrees.md",
       "ownership": "managed",
-      "sha256": "13d39cc61b2fe75b6e94ccc9399e302882375d2b83718489f346031e55290532",
+      "sha256": "84ac2fa8f89c2d810304b38277da77e5ec4a9fd10a88934b85265da2eb9e1990",
       "exec": false
     },
     ".codeflow/rules/writing.md": {
@@ -3053,7 +3053,7 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "6db7624186097d5c574a1690553faa83105d75eb483cda212f23475166217504",
+      "sha256": "539791a265dcf6dcf46b5e38d97940768f656be92089ef25ff449c5522b6f785",
       "exec": false
     },
     "CLAUDE.md": {

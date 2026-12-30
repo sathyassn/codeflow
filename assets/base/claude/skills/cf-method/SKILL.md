@@ -195,8 +195,12 @@ waive the clarity, safety, review or protected-branch conditions.
    candidate, and that look is not a unit review), and checks the candidate, the combined version itself:
    in **Local** mode `codeflow integrate` runs every target on it, and in
    **PR** mode the pull request into the line runs the project's hosted
-   checks on it. Each member's own tests and review do not replace that check,
-   and no full test is owed for each candidate beyond it.
+   checks on it. Each member's own tests and review do not replace that check.
+   Before a landing on an integration line, targeted tests and
+   `codeflow test --mode quick` with those candidate checks are enough; before
+   a merge to `main`, the full test runs on exactly the version merged (locally
+   or by manual CI start, since shipped `codeflow-ci.yml` runs `essential` on
+   pull requests), and the long suites run at night.
    It lands through one of two
    sanctioned modes: **Local**, `codeflow integrate <candidate> --into
    integration/<…>` on a candidate cut from the current line tip (one per line at a time; the command still runs the non-selective full
