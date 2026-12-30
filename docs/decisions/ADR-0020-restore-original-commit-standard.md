@@ -299,5 +299,7 @@ is given the body.
   taken out of a task without a reason in the pull request body all stay
   refused.
 - `crates/codeflow-cli/tests/last_release_compat.rs` runs projects with the
-  settings of the last release through both the new binary and 4.3.1 and
-  holds this rule in both directions.
+  settings of the last release through the new binary on every run. It runs
+  them through the 4.3.1 program only in a test enabled on its own
+  (`CODEFLOW_LAST_RELEASE_BIN` and `--include-ignored`). Together they hold
+  this rule in both directions.

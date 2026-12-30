@@ -218,10 +218,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   the list also reads the exit.
 
 <!-- codeflow:release-impact minor -->
-- **The old `priority` field of task and epic records no longer sets work
-  order.** Use an epic's `place` or the `first` mark instead. The field stays
-  optional on records, and `codeflow validate` still checks its value when
-  present, as in 4.3.1.
+- **The old `priority` field of task and epic records does not set work
+  order.** As in 4.3.1, `codeflow work next` does not read it; use an epic's
+  `place` or the `first` mark instead. The field stays optional on records,
+  and `codeflow validate` still checks its value when present, as in 4.3.1.
 
 <!-- codeflow:release-impact minor -->
 - **Command results now start with a sign and a word.** `codeflow ci`,
@@ -353,10 +353,12 @@ defaults to blocking in new projects while existing projects keep theirs.
   `"block"` rules skipped at `"off"` or `"allow"`) will notice this change.
   Whoever wants such a finding only printed at push sets that rule itself to
   `"warn"` and keeps `git.test_gate_on_push` at `"warn"` or `"block"`. At
-  `"off"` or `"allow"`, a finding at `"warn"` is not printed at all. Setting
-  a rule to `"warn"` lowers it everywhere (commit hook, `codeflow ci` and
-  hosted check), not only at push. The range check is judged by the policy
-  on the destination's default branch. Whether the release preflight runs
+  `"off"` or `"allow"`, a finding at `"warn"` of a rule the policy can set
+  is not printed at all; a warning without such a key is still printed.
+  Setting a rule to `"warn"` lowers it everywhere (commit hook, `codeflow
+  ci` and hosted check), not only at push. The range check runs where the
+  pushed range can be resolved, and is judged by the policy on the
+  destination's default branch. Whether the release preflight runs
   is read from the policy the hook starts with. The four commit and hygiene
   defaults (`git.root_checkout_commits`, `git.commit_format`,
   `git.ai_attribution` and `git.commit_emoji`), unreadable pull request
@@ -397,8 +399,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   made on the landed commit itself. Later changes by other work do not undo
   it. A squashed landing that names the task but holds other content is
   refused, naming the first file that differs, where `git.work_records` is
-  `"block"`. A change only to other planning records after the review no
-  longer counts against it.
+  `"block"`. A later commit that changes only planning records no longer
+  counts against it, as long as another task's or epic's record changes
+  only its status and Closeout, and only a record the branch added itself
+  is removed.
 
 <!-- codeflow:release-impact patch -->
 - **`codeflow integrate` and `codeflow init --workspace` no longer write over
@@ -463,8 +467,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   keeps what it shows and waits for **Edit here**, which loads the saved
   draft and keeps the words it had not saved in a block "Not saved from this
   window" with a Copy button. When the saved draft names the review being
-  sent, the stored review is taken out of the draft in the same step, and
-  sending the same review again is answered as already stored.
+  sent, the service stores the review and then takes it out of the draft,
+  two writes under one lock. If taking it out fails, the draft stays, and
+  the next send of that review is answered as already stored and takes it
+  out then.
   The raw service bundle limit is 1,150,000 bytes to accommodate draft recovery.
 
 <!-- codeflow:release-impact patch -->
@@ -513,9 +519,11 @@ defaults to blocking in new projects while existing projects keep theirs.
   sessions' programs by name.** They are `pkill`, `killall`, and a `kill`
   whose process numbers come from `pgrep`, `pidof`, `xargs` or a variable. The
   command runs and the warning names a safer form: `kill <pid>` with the number
-  of a process you started written literally. That form, `kill -0`, which only
-  checks whether a process exists, and `pkill -P <pid>` for the children of one
-  process give no warning. To refuse these commands, set
+  of a process you started written literally. That form gives no warning,
+  and neither does `kill -0`, which only checks whether a process exists,
+  with literal numbers or with stored ones such as `$pid` after `--`. Nor
+  does `pkill -P <pid>` for the children of one process, with the number
+  written literally, without `-v`, and not for `0` or `1`. To refuse these commands, set
   `security.process_kill` to `"block"` under `"security"` in
   `.codeflow/policy.json`, once every `codeflow` you run and pin is 4.4.0 or
   later: an older one refuses a policy file that names the key. The rule looks
