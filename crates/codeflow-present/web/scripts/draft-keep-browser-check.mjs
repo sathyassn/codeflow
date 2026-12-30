@@ -934,7 +934,10 @@ try {
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     if (!await second.getByTestId("composer-save").isDisabled()) throw new Error("Save note is not disabled in a read-only editor");
     if (!await second.getByTestId("composer-cancel").isDisabled()) throw new Error("Cancel is not disabled in a read-only editor");
-    await second.getByTestId("composer-text").click();
+    await second.getByTestId("composer-text").focus();
+    if (!(await second.evaluate(() => document.activeElement?.getAttribute("data-testid") === "composer-text"))) {
+      throw new Error("read-only composer-text did not take focus");
+    }
     await second.keyboard.press("Control+Enter");
     await second.keyboard.press("Meta+Enter");
     await second.keyboard.press("Escape");
