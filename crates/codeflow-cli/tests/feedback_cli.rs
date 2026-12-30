@@ -378,7 +378,7 @@ fn feedback_status_moves_only_by_the_transition_table() {
 /// AC-4, AC-6: `validate --docs` fails on a broken item and warns, never
 /// fails, on a written index that went stale; an absent index says nothing.
 #[test]
-fn validate_docs_warns_on_empty_verbatim_and_a_stale_index() {
+fn validate_docs_fails_a_broken_item_and_warns_on_a_stale_index() {
     let (_dir, root, _bare) = project("full");
     new_item(&root, "process", "First");
     quote(&root, "FB-001", "first words");
@@ -406,6 +406,7 @@ fn validate_docs_warns_on_empty_verbatim_and_a_stale_index() {
         "{stale}"
     );
 
+    // An empty Verbatim and an empty title both fail.
     new_item(&root, "process", "Unquoted");
     let path = item_path(&root, "FB-003");
     let record = std::fs::read_to_string(&path).unwrap();
@@ -414,14 +415,14 @@ fn validate_docs_warns_on_empty_verbatim_and_a_stale_index() {
         record.replace("title: \"Unquoted\"\n", "title: \"\"\n"),
     )
     .unwrap();
-    let empty = ok(&codeflow(&root, &["validate", "--docs"]), "validate --docs");
+    let broken = refused(&codeflow(&root, &["validate", "--docs"]), "validate --docs");
     for message in ["the Verbatim section is empty", "title is empty"] {
         assert!(
-            empty.lines().any(|line| {
-                line.contains("warning: project-management/feedback/FB-003.md")
+            broken.lines().any(|line| {
+                line.contains("error: project-management/feedback/FB-003.md")
                     && line.contains(message)
             }),
-            "{empty}"
+            "{broken}"
         );
     }
 }

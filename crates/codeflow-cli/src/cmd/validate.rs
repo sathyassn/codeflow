@@ -9,9 +9,8 @@ use codeflow_core::remedy::Finding;
 use codeflow_core::validate::docs::lint_docs;
 use codeflow_core::validate::portal::{validate_portal_with, LookupInputs};
 use codeflow_core::validate::{
-    docs_lifecycle_findings, validate_doc_record, validate_docs_workgraph,
-    validate_epic_with_cache, validate_spec, validate_task_with_cache, ValidateOptions,
-    ValidationCache,
+    validate_epic_with_cache, validate_spec, validate_task_with_cache, validate_workgraph,
+    ValidateOptions, ValidationCache,
 };
 
 #[derive(Args)]
@@ -131,7 +130,7 @@ fn run_portal_validation(root: &Path, portal: &Path) -> bool {
 }
 
 fn run_workgraph_validation(root: &Path, warnings: &mut Vec<Finding>) -> bool {
-    let report = validate_docs_workgraph(root);
+    let report = validate_workgraph(root);
     for note in &report.notes {
         println!("{}", note.line("validate --docs", "note"));
     }
@@ -179,11 +178,7 @@ fn run_transition_validation(
             for notice in &verdict.notices {
                 eprintln!("{}", notice.line("validate --since", "notice"));
             }
-            let (errors, warnings) = if docs_warnings.is_some() {
-                docs_lifecycle_findings(verdict)
-            } else {
-                (verdict.errors, verdict.warnings)
-            };
+            let (errors, warnings) = (verdict.errors, verdict.warnings);
             if let Some(docs_warnings) = docs_warnings {
                 docs_warnings.extend(warnings);
             } else {
@@ -343,9 +338,7 @@ fn validate_records(
 
     for file in files {
         let name = file.file_name().unwrap_or_default().as_encoded_bytes();
-        let result = if docs_warnings.is_some() {
-            validate_doc_record(&file, &opts, &mut cache)
-        } else if name.starts_with(b"TSK-") {
+        let result = if name.starts_with(b"TSK-") {
             validate_task_with_cache(&file, &opts, &mut cache)
         } else if name.starts_with(b"EPC-") {
             validate_epic_with_cache(&file, &opts, &mut cache)

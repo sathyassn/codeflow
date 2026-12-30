@@ -29,9 +29,9 @@ use crate::git::GitName;
 use crate::remedy::{self, Finding};
 
 use super::record_text::{
-    acceptance_blocks, acceptance_warnings, check_acceptance, check_block, deferred_follow_up,
-    historical_acceptance, outcome_word, parse_blocker, parse_cancellation, parse_criteria,
-    reopen_reasons, AcceptanceBlock, CriteriaList, Criterion, FencedAcceptance,
+    acceptance_blocks, check_acceptance, check_block, deferred_follow_up, historical_acceptance,
+    outcome_word, parse_blocker, parse_cancellation, parse_criteria, reopen_reasons,
+    AcceptanceBlock, CriteriaList, Criterion, FencedAcceptance,
 };
 use super::work_start::{record_kind_for_tree_path, RecordKind};
 use super::{is_legacy_task_format_id, is_valid_epic_format_id, is_valid_spec_format_id};
@@ -1508,7 +1508,7 @@ pub(crate) fn state_problems(
                 .map(LifecycleProblem::State),
         );
         if is_new && record.criteria.uses_checkboxes() {
-            problems.push(LifecycleProblem::Shape(
+            problems.push(LifecycleProblem::State(
                 "new records list criteria as `- AC-n <criterion>` without a checkbox".into(),
             ));
         }
@@ -1546,13 +1546,13 @@ fn task_state_problems(
     let mut problems = Vec::new();
     match task.status.as_str() {
         "blocked" => match parse_blocker(&task.body) {
-            None => problems.push(LifecycleProblem::Shape(
+            None => problems.push(LifecycleProblem::State(
                 "a blocked task needs a `## Blocker` with reason, owner and revisit".into(),
             )),
             Some(blocker) => {
                 let missing = blocker.missing();
                 if !missing.is_empty() {
-                    problems.push(LifecycleProblem::Shape(format!(
+                    problems.push(LifecycleProblem::State(format!(
                         "the Blocker is missing {}",
                         missing.join(", ")
                     )));
@@ -1589,7 +1589,7 @@ fn cancellation_problems(record: &RecordView) -> Vec<LifecycleProblem> {
     if missing.is_empty() {
         Vec::new()
     } else {
-        vec![LifecycleProblem::Shape(format!(
+        vec![LifecycleProblem::State(format!(
             "a cancelled record needs Closeout lines `- cancelled: <reason>` and `- scope: <where the scope went>` (missing {})",
             missing.join(", ")
         ))]
@@ -2459,20 +2459,6 @@ pub fn judge_change(
         });
     }
     verdict.apply(mode, &after.path, state);
-    if after.status == "complete" {
-        if let Some(block) = super::acceptance::active_block(after) {
-            verdict.warnings.extend(
-                acceptance_warnings(&block, &after.criteria.items)
-                    .into_iter()
-                    .map(|message| {
-                        Finding::new(
-                            format!("{}: {message}", after.path),
-                            remedy::ACCEPTANCE_EVIDENCE_GAP.remedy(),
-                        )
-                    }),
-            );
-        }
-    }
     verdict.apply_state(
         Mode::Strict,
         &after.path,

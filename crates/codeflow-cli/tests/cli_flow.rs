@@ -304,7 +304,7 @@ fn validate_docs_clean_graph_exits_zero() {
 }
 
 #[test]
-fn validate_docs_groups_presentation_warnings_and_counts_them() {
+fn validate_docs_blocks_on_presentation_and_counts_warnings() {
     let dir = clean_docs_repo();
     let epic = "project-management/epics/EPC-001.md";
     write(
@@ -322,28 +322,32 @@ fn validate_docs_groups_presentation_warnings_and_counts_them() {
     for args in [vec!["validate", "--docs"], vec!["validate", epic, "--docs"]] {
         let output = codeflow(dir.path(), &args);
         let err = stderr(&output);
-        assert_eq!(output.status.code(), Some(0), "{err}");
-        let findings: Vec<_> = err
-            .lines()
-            .filter(|line| line.starts_with("validate --docs: warning: "))
-            .collect();
-        assert!(
-            findings.first().is_some_and(|line| line.contains(adr)),
-            "{err}"
-        );
-        assert!(
-            findings[1..].iter().all(|line| line.contains(epic)),
-            "{err}"
-        );
+        assert_eq!(output.status.code(), Some(1), "{err}");
         for message in [
             "unfilled template sentinel",
             "missing required section",
-            "no filled `## Outcome`",
+            "FU-001",
         ] {
-            assert!(findings.iter().any(|line| line.contains(message)), "{err}");
+            assert!(
+                err.lines()
+                    .any(|line| line.contains("error:") && line.contains(message)),
+                "{message}: {err}"
+            );
         }
-        let summary = format!("! Warning  validate --docs: {} warning(s)", findings.len());
-        assert_eq!(err.lines().last(), Some(summary.as_str()), "{err}");
+        let warnings: Vec<_> = err
+            .lines()
+            .filter(|line| line.starts_with("validate --docs: warning: "))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{err}");
+        assert!(
+            warnings[0].contains(epic) && warnings[0].contains("no filled `## Outcome`"),
+            "{err}"
+        );
+        assert_eq!(
+            err.lines().last(),
+            Some("! Warning  validate --docs: 1 warning(s)"),
+            "{err}"
+        );
     }
     let plain = codeflow(dir.path(), &["validate", epic]);
     assert_eq!(plain.status.code(), Some(1));
@@ -389,8 +393,12 @@ fn validate_docs_reports_warnings_alongside_a_blocking_status() {
         "{err}"
     );
     assert!(
+        err.contains("error: project-management/epics/EPC-001.md: body: missing required section"),
+        "{err}"
+    );
+    assert!(
         err.contains(
-            "warning: project-management/epics/EPC-001.md: body: missing required section"
+            "warning: project-management/epics/EPC-001.md: outcome: open record has no filled `## Outcome`"
         ),
         "{err}"
     );
@@ -434,7 +442,7 @@ fn validate_docs_blocks_on_invalid_policy_and_unreadable_inventory() {
 }
 
 #[test]
-fn validate_docs_keeps_lifecycle_shape_advisory_with_or_without_since() {
+fn validate_docs_blocks_on_lifecycle_shape_with_or_without_since() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path());
     let blocked = "project-management/tasks/TSK-001.md";
@@ -457,7 +465,7 @@ fn validate_docs_keeps_lifecycle_shape_advisory_with_or_without_since() {
     ] {
         let output = codeflow(dir.path(), &args);
         let err = stderr(&output);
-        assert_eq!(output.status.code(), Some(0), "{err}");
+        assert_eq!(output.status.code(), Some(1), "{err}");
         for message in [
             "needs a `## Blocker`",
             "needs Closeout lines",
@@ -469,11 +477,10 @@ fn validate_docs_keeps_lifecycle_shape_advisory_with_or_without_since() {
         ] {
             assert!(
                 err.lines()
-                    .any(|line| line.contains("warning:") && line.contains(message)),
+                    .any(|line| line.contains("error:") && line.contains(message)),
                 "{message}: {err}"
             );
         }
-        assert_eq!(err.matches("needs a `## Blocker`").count(), 1, "{err}");
     }
 
     let strict = codeflow(dir.path(), &["validate", "--since", "HEAD"]);
