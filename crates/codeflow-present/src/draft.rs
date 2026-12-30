@@ -409,6 +409,25 @@ impl SessionStore {
         Ok(true)
     }
 
+    /// Like [`Self::reopen_for_draft`], first waiting at most `wait` for any
+    /// closing service (for example after owner exit) to release its
+    /// `.service.lock` lease while the session is still marked closed. If the
+    /// closing service does not exit in time, returns
+    /// [`PresentError::ServiceUnavailable`] without reopening the session.
+    pub fn reopen_for_draft_after_exit(&self, id: Uuid, wait: std::time::Duration) -> Result<bool> {
+        let session = self.load(id)?;
+        if session.status != SessionStatus::Closed || !self.holds_unsent_draft(id)? {
+            return Ok(false);
+        }
+        if !self.wait_for_service_exit(id, wait)? {
+            return Err(PresentError::ServiceUnavailable(format!(
+                "session {id} is closed, but its previous service did not exit within {} s",
+                wait.as_secs()
+            )));
+        }
+        self.reopen_for_draft(id)
+    }
+
     /// Whether the session holds a saved draft, for the idle rule: a
     /// session with one is not closed for idleness.
     pub fn holds_unsent_draft(&self, id: Uuid) -> Result<bool> {
@@ -549,6 +568,63 @@ mod tests {
         assert_eq!(
             store.load_draft(id).unwrap().draft,
             Some(serde_json::json!({"instruction": "Not sent."}))
+        );
+    }
+
+    /// Point 12: when a service closes a session (for example after owner
+    /// exit) and is still releasing `.service.lock`, `reopen_for_draft_after_exit`
+    /// waits for the lease to clear before reopening so `present show` can start
+    /// a fresh service without colliding with the exiting one.
+    #[test]
+    fn reopen_for_draft_after_exit_waits_for_closing_service_lease() {
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Keep me."})))
+            .unwrap();
+        let lease = store.acquire_service_lease(id).unwrap();
+        store.close(id).unwrap();
+
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            drop(lease);
+        });
+        assert!(store
+            .reopen_for_draft_after_exit(id, std::time::Duration::from_secs(5))
+            .unwrap());
+        releaser.join().unwrap();
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
+        let next_lease = store.acquire_service_lease(id).unwrap();
+        drop(next_lease);
+    }
+
+    /// Point 12: if the previous service never releases `.service.lock` before
+    /// the deadline, `reopen_for_draft_after_exit` refuses without flipping the
+    /// closed session back to active or writing a `session_reopened` event.
+    #[test]
+    fn reopen_for_draft_after_exit_refuses_without_reopening_when_service_stays_running() {
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Keep me."})))
+            .unwrap();
+        let _lease = store.acquire_service_lease(id).unwrap();
+        store.close(id).unwrap();
+
+        let err = store
+            .reopen_for_draft_after_exit(id, std::time::Duration::from_millis(120))
+            .unwrap_err();
+        assert!(
+            matches!(err, PresentError::ServiceUnavailable(_)),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Closed);
+        let lines = store
+            .feedback_lines(id, &crate::delivery::EventFilter::default())
+            .unwrap();
+        assert!(
+            !lines
+                .iter()
+                .any(|line| line.kind == crate::delivery::EventKind::SessionReopened),
+            "a refused reopen must not append session_reopened"
         );
     }
 

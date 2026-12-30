@@ -544,6 +544,8 @@ try {
     const id = open(document);
     const page = await reviewPage();
     let abortedOnce = false;
+    let retryClaimSeen;
+    const retryClaim = new Promise((resolvePromise) => { retryClaimSeen = resolvePromise; });
     await page.route("**/app/api/draft/claim", async (route) => {
       if (!abortedOnce) {
         abortedOnce = true;
@@ -552,18 +554,26 @@ try {
         return;
       }
       await route.continue();
+      retryClaimSeen?.();
+      retryClaimSeen = null;
     });
     await page.reload();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     await openNotes(page);
-    await until(
-      async () => (await page.getByTestId("other-window").count()) === 0
-        && !(await page.getByTestId("tool-whole-doc").isDisabled()),
-      15_000,
-      "the page to reclaim its own writer",
+    // Wait for the real retry claim (LOAD_RETRY_MS = 5 s) and for chrome.tsx
+    // to set serviceReady = true before saving, instead of polling UI flags
+    // that are already unlocked during loadFailed.
+    await retryClaim;
+    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 15_000 });
+    if (await page.getByTestId("other-window").count()) throw new Error("the page turned read-only after reclaiming its own writer");
+    if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the page is not editable after reclaiming its own writer");
+    const savedResponse = page.waitForResponse(
+      (response) => response.url().includes("/app/api/draft/save") && response.status() === 200,
+      { timeout: 15_000 },
     );
     await saveNote(page, "Written after aborted claim.");
-    await waitSaved(page);
+    await savedResponse;
+    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
     const kept = await serviceDraft(id);
     if (!kept?.notes?.some((note) => note.body === "Written after aborted claim.")) {
       throw new Error(`the note did not reach the draft: ${JSON.stringify(kept)}`);
