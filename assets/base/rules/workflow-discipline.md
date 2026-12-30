@@ -262,7 +262,7 @@ If a build cannot run, name the tests as owed in the handover and wait for them 
 A test must give the same answer on a fast and on a slow machine, and nobody
 should wait for a long test after every merge. These rules follow:
 
-- **Long tests run at night, and every merge to `main` owes the full test.**
+- **Long tests run at night.** Every merge to `main` owes the full test.
   At GitHub, the shipped `codeflow-ci.yml` runs the `essential` short tests on
   pull requests (including pull requests into `main`) and pushes, and runs the
   full test on the nightly schedule and manual runs. Before a merge to `main`,

@@ -715,21 +715,31 @@ fn a_sibling_closeout_warns_when_own_task_stays_open_and_blocks_when_own_task_co
     );
     complete(root, "TSK-002", OWN_JOURNEY, &closeout);
     let open_own = ci(root, BRANCH, "TSK-001");
-    assert_passes(
+    assert_blocks(
         &open_own,
-        "a sibling closeout while the own task stays open warns even at pr_one_task block",
+        "modifying another existing task still triggers work.criteria_frozen while work.one_task stays at warn",
+        &[
+            "work.criteria_frozen",
+            "warning — lifecycle invariant work.one_task (warn)",
+            "also completes TSK-002",
+        ],
     );
     assert!(
-        open_own.1.contains("also completes TSK-002"),
-        "expected sibling closeout warning: {}",
+        !open_own
+            .1
+            .contains("BLOCKED — lifecycle invariant work.one_task"),
+        "a sibling closeout while the own task stays open leaves work.one_task at warn: {}",
         open_own.1
     );
 
     complete(root, "TSK-001", OWN_JOURNEY, &closeout);
     assert_blocks(
         &ci(root, BRANCH, "TSK-001"),
-        "completing both the own task and a sibling blocks at work_records block",
-        &["also completes TSK-002"],
+        "completing both the own task and a sibling blocks on work.one_task at work_records block",
+        &[
+            "BLOCKED — lifecycle invariant work.one_task (block)",
+            "also completes TSK-002",
+        ],
     );
 }
 

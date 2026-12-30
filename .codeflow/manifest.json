@@ -2939,7 +2939,7 @@
     ".codeflow/rules/workflow-discipline.md": {
       "src": "rules/workflow-discipline.md",
       "ownership": "managed",
-      "sha256": "e0945186c045e2df03487eaa5949958f080108ce56c036af84f0ed2f9ef6b49f",
+      "sha256": "3f475ec469c9c15cfa1a2900225fd462618328c596f2202eae5460dc52ca970a",
       "exec": false
     },
     ".codeflow/rules/worktrees.md": {

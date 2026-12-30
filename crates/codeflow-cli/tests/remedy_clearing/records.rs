@@ -535,8 +535,8 @@ fn clears_record_shape() {
     let dir = planned();
     let root = project(&dir);
     let shaped = read(&root, TASK);
-    let with_place = shaped.replacen("status: todo\n", "status: todo\nplace: 2\n", 1);
-    assert_ne!(with_place, shaped, "the task has a status line");
+    let with_place = shaped.replacen("\nwork_type:", "\nplace: 2\nwork_type:", 1);
+    assert_ne!(with_place, shaped, "the task has a work_type line");
     write(&root, TASK, &with_place);
     prove(
         "RECORD_SHAPE",

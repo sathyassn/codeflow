@@ -497,18 +497,11 @@ fn policy(root: &Path, pr_one_task: Option<&str>) {
     );
 }
 
-fn pr_one_task_lines(report: &Report) -> usize {
-    report
-        .notes
-        .iter()
-        .filter(|note| note.as_str().contains("pr_one_task"))
-        .count()
-}
-
 /// `git.pr_one_task` keeps its 4.3.1 standing notes on update: a project
 /// with `"pr_one_task": "block"` keeps blocking and sees the `--lighter-rules`
-/// note (never an "only warns since 4.4.0" notice), while an existing project
-/// omitting `pr_one_task` keeps `warn` and sees the opt-in `"pr_one_task": "block"` line.
+/// note (never an "only warns since 4.4.0" notice), `"pr_one_task": "warn"`
+/// omits `git.pr_one_task` from both the refusing and unset rule lists, and
+/// omitting `pr_one_task` keeps `warn` and shows the opt-in `"pr_one_task": "block"` line.
 #[test]
 fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
     let (_assets, source) = assets("one\n", "two\n");
@@ -530,7 +523,11 @@ fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
             .join("\n");
         assert!(!all.contains("only warns since 4.4.0"), "{level:?}: {all}");
         if expected_snippet.is_empty() {
-            assert_eq!(pr_one_task_lines(&report), 0, "{level:?}: {report:?}");
+            assert!(!all.contains("git.pr_one_task"), "{level:?}: {all}");
+            assert!(
+                !all.contains("\"pr_one_task\": \"block\""),
+                "{level:?}: {all}"
+            );
         } else {
             assert!(all.contains(expected_snippet), "{level:?}: {all}");
         }
