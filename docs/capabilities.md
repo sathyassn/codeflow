@@ -497,7 +497,7 @@ name: work-board-export
 area: engine
 status: building
 verified_by: ["codeflow-core tests/board_export.rs", "cargo test board::"]
-epics: [EPC-064]
+epics: []
 adrs: [ADR-0108]
 ```
 
