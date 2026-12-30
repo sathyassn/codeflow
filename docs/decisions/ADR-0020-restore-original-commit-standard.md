@@ -270,12 +270,21 @@ This ships with 4.3.0.
 What this costs: a project that wants the relief has to ask for it, so some
 projects keep refusals they do not need until somebody reads the note.
 
-## Note (2026-12-29): a minor release keeps 4.3.1's discipline and refuses nothing new
+## Note (2026-12-29): a minor release keeps 4.3.1's discipline
 
 4.4.0 keeps `git.root_checkout_commits`, `git.commit_format`,
 `git.ai_attribution` and `git.commit_emoji` at `block` by default, as in
 4.3.1. New projects receive `git.pr_one_task` at `block`, while existing
-projects that omit the key keep `warn`; explicit `block` refuses everywhere.
+projects that omit the key keep `warn`. That rule judges a pull request
+body, so an explicit `block` refuses only where `codeflow ci` classifies a
+pull request: in the hosted check of a pull request, or when `codeflow ci`
+is given the body.
+
+- At a push, 4.4.0 refuses more than 4.3.1: rules at `block` stop the push
+  also when `git.test_gate_on_push` is `warn`, `off` or `allow`, and so does
+  a range check that gives no verdict. A missing required footer keeps its
+  own level at a push, as in 4.3.1, so there it can warn or not show at all
+  while CI refuses it.
 
 - The commit type and the breaking-change marks follow `git.commit_format`,
   as in 4.3.1. At `warn` an unknown type is noted and the commit goes on.
