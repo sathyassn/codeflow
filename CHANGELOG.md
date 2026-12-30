@@ -340,11 +340,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   From 4.4.0, rules standing at `"block"` by the built-in default stop the
   push at `"warn"` too; at `"off"` or `"allow"`, `codeflow ci` over the pushed
   range still runs and its rules at `"block"` refuse, while the release
-  preflight does not run then. When the range check does not finish (it
-  cannot start, a signal ends it, or it fails with an exit code other than
-  1 or 2), the push is judged at the level of `git.test_gate_on_push`
-  itself: at `"warn"` it goes on with a warning, as in 4.3.1, and at `"off"` or
-  `"allow"` with a note. A missing required footer
+  preflight does not run then. A range check that gives no verdict (it
+  cannot start, a signal ends it, or it fails with another exit code) stops
+  the push too, at every level of `git.test_gate_on_push`; in 4.3.1 it
+  only warned at `"warn"`. A missing required footer
   (`git.commit_required_footers`) keeps its own level at a push, as in
   4.3.1. Unless `git.commit_body` is set to `"block"`, the footer finding is
   lowered to the level of `git.commit_body`, where set, and to that of

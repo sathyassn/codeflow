@@ -801,36 +801,53 @@ fn run_check_with(
             if let Some(rules) = &rules_out {
                 report.refused_by.extend(rules.read());
             }
-            // A check run at the push gate's level (R-80) that still fails
-            // holds a finding that keeps its block: it stops the push.
-            let kept_block = run_level.is_some() && matches!(out.status.code(), Some(1 | 2));
+            // A range check run at the push gate's level (R-80) that fails
+            // either holds a finding that keeps its block, or gave no
+            // verdict at all: both stop the push.
             let mut failed = violation(
                 policy,
                 format!("push set check failed: `{shown}` (output above)"),
                 check_remedy(&rerun),
             );
-            if kept_block && policy.test_gate_on_push != codeflow_core::hooks::PolicyLevel::Block {
-                failed.level = codeflow_core::hooks::PolicyLevel::Block;
-                let reason = if out.status.code() == Some(2) {
-                    "the CI context could not be verified"
-                } else {
-                    "a finding there keeps its block level"
+            if run_level.is_some() {
+                let reason = match out.status.code() {
+                    Some(1) => "a finding there keeps its block level".to_string(),
+                    Some(2) => "the CI context could not be verified".to_string(),
+                    Some(code) => {
+                        format!("the check ended with exit code {code} and gave no verdict")
+                    }
+                    None => "a signal ended the check before it gave a verdict".to_string(),
                 };
-                let _ = write!(
-                    failed.message,
-                    "; {reason}, so the push stops although \
-                     git.test_gate_on_push is {}",
-                    policy.test_gate_on_push
-                );
+                stop_the_push(&mut failed, policy, &reason);
             }
             report.violations.push(failed);
         }
-        Err(error) => report.violations.push(violation(
-            policy,
-            format!("push set check could not run: `{shown}`: {error}"),
-            codeflow_core::remedy::PUSH_SET_BY_HAND.remedy(),
-        )),
+        Err(error) => {
+            let mut failed = violation(
+                policy,
+                format!("push set check could not run: `{shown}`: {error}"),
+                codeflow_core::remedy::PUSH_SET_BY_HAND.remedy(),
+            );
+            if run_level.is_some() {
+                stop_the_push(&mut failed, policy, "the check could not start");
+            }
+            report.violations.push(failed);
+        }
     }
+}
+
+/// Raise a failed range check to `block` under a lighter push gate, and
+/// say why the push stops although the gate is lighter.
+fn stop_the_push(failed: &mut Violation, policy: &GitPolicy, reason: &str) {
+    if policy.test_gate_on_push == codeflow_core::hooks::PolicyLevel::Block {
+        return;
+    }
+    failed.level = codeflow_core::hooks::PolicyLevel::Block;
+    let _ = write!(
+        failed.message,
+        "; {reason}, so the push stops although git.test_gate_on_push is {}",
+        policy.test_gate_on_push
+    );
 }
 
 fn is_ci_progress_bytes(raw: &[u8]) -> bool {
