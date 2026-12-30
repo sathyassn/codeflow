@@ -1649,11 +1649,7 @@
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\n## Changes\n- one\n\n## Testing\n- test\n"
      ],
-     "milder": {
-      "refused": "no `Task:` line",
-      "by": "TSK-1832"
-     },
-     "warns": "applying the code checks"
+     "refused": "no `Task:` line"
     }
    ]
   },
@@ -1705,11 +1701,7 @@
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\nCloses FU-001.\n"
      ],
-     "milder": {
-      "refused": "coord.ledger_citation",
-      "by": "TSK-1832"
-     },
-     "warns": "coord.ledger_citation (warn)"
+     "refused": "coord.ledger_citation"
     }
    ]
   },
@@ -1764,11 +1756,7 @@
       "--pr-body",
       "Task: TSK-002\n## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
      ],
-     "milder": {
-      "refused": "the body has 2 `Task:` lines",
-      "by": "TSK-1832"
-     },
-     "warns": "the body has 2 `Task:` lines"
+     "refused": "the body has 2 `Task:` lines"
     }
    ]
   },
@@ -1827,6 +1815,550 @@
       "--into",
       "integration/line"
      ]
+    }
+   ]
+  },
+  {
+   "name": "an agent commit at the root checkout off the root branch stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "codeflow": [
+      "hook",
+      "git-guard",
+      "--contract",
+      "3"
+     ],
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"git commit -m \\\"feat: x\\\"\"}, \"cwd\": \"{root}\"}",
+     "refused": "git.root_checkout_commits"
+    }
+   ]
+  },
+  {
+   "name": "a malformed commit subject stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": ".git/COMMIT_EDITMSG",
+     "text": "Not conventional\n"
+    },
+    {
+     "codeflow": [
+      "git-hook",
+      "commit-msg",
+      ".git/COMMIT_EDITMSG"
+     ],
+     "refused": "git.commit_format"
+    }
+   ]
+  },
+  {
+   "name": "AI attribution in a commit message stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": ".git/COMMIT_EDITMSG",
+     "text": "feat: add work\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+    },
+    {
+     "codeflow": [
+      "git-hook",
+      "commit-msg",
+      ".git/COMMIT_EDITMSG"
+     ],
+     "refused": "git.ai_attribution"
+    }
+   ]
+  },
+  {
+   "name": "emoji in a commit subject stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": ".git/COMMIT_EDITMSG",
+     "text": "feat: \ud83d\ude80 add work\n"
+    },
+    {
+     "codeflow": [
+      "git-hook",
+      "commit-msg",
+      ".git/COMMIT_EDITMSG"
+     ],
+     "refused": "git.commit_emoji"
+    }
+   ]
+  },
+  {
+   "name": "an unreadable pull request body stays refused even when hygiene scans warn",
+   "policy": {
+    "ai_attribution": "warn",
+    "commit_emoji": "warn",
+    "policy_characters": "warn"
+   },
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "codeflow": [
+      "hook",
+      "git-guard",
+      "--contract",
+      "3"
+     ],
+     "stdin": "{\"tool_name\": \"Bash\", \"tool_input\": {\"command\": \"gh pr create --title \\\"t\\\" --body-file {root}/missing-body.md\"}, \"cwd\": \"{root}\"}",
+     "refused": "git.pr_body"
+    }
+   ]
+  },
+  {
+   "name": "a Task line naming another task than its branch stays refused at pr_one_task block",
+   "policy": {
+    "pr_one_task": "block"
+   },
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-002\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "refused": "names another task than branch"
+    }
+   ]
+  },
+  {
+   "name": "an additional task record in a task pull request stays refused at pr_one_task block",
+   "policy": {
+    "pr_one_task": "block"
+   },
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "write": "project-management/tasks/TSK-003.md",
+     "text": "---\nid: TSK-003\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"extra task\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-003: extra\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 When run, the system shall work.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: add code and extra task"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "refused": "a task PR may add only its own standalone task record"
+    }
+   ]
+  },
+  {
+   "name": "a blocking commit rule stops pre-push even when test_gate_on_push warns",
+   "policy": {
+    "test_gate_on_push": "warn"
+   },
+   "steps": [
+    {
+     "git": [
+      "init",
+      "--bare",
+      "-q",
+      "{home}/origin.git"
+     ]
+    },
+    {
+     "git": [
+      "remote",
+      "add",
+      "origin",
+      "{home}/origin.git"
+     ]
+    },
+    {
+     "git": [
+      "push",
+      "-q",
+      "origin",
+      "main"
+     ]
+    },
+    {
+     "git": [
+      "fetch",
+      "-q",
+      "origin"
+     ]
+    },
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": "notes.txt",
+     "text": "x\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "Not conventional"
+     ]
+    },
+    {
+     "save": "head",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "codeflow": [
+      "git-hook",
+      "pre-push",
+      "origin",
+      "{home}/origin.git"
+     ],
+     "stdin": "refs/heads/feat/x {head} refs/heads/feat/x 0000000000000000000000000000000000000000\n",
+     "refused": "a finding there keeps its block level"
+    }
+   ]
+  },
+  {
+   "name": "a task record missing a required section stays refused by validate --docs",
+   "steps": [
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "missing required section"
+    }
+   ]
+  },
+  {
+   "name": "a post-adoption task record without an Outcome stays refused by validate --docs",
+   "steps": [
+    {
+     "write": ".codeflow/project.toml",
+     "text": "schema_version = 1\ntier = \"full\"\noutcome_present_uids = []\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "adopted the `## Outcome` section"
+    }
+   ]
+  },
+  {
+   "name": "a task record citing a coordination ledger id stays refused by validate --docs",
+   "steps": [
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork about FU-001.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "cites the coordination ledger id FU-001"
+    }
+   ]
+  },
+  {
+   "name": "a feedback record with an empty Verbatim section stays refused by validate --docs",
+   "steps": [
+    {
+     "write": "project-management/feedback/FB-001.md",
+     "text": "---\nid: FB-001\nuid: 11111111-2222-4333-8444-555555555555\ntitle: \"a note\"\ntopic: \"process\"\nalso: []\nsource: chat\nstatus: received\nplaced_in: []\nsupersedes: null\nsuperseded_by: null\nconfirmed_by: null\nexternal_refs: []\ncreated: 2026-10-04\n---\n\n# FB-001: a note\n\n## Verbatim\n\n## Reading\n\nUnderstood.\n\n## Placement\n\nPending.\n\n## Closure\n\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "the Verbatim section is empty"
+    }
+   ]
+  },
+  {
+   "name": "a task record with an invalid priority value stays refused by validate --docs",
+   "steps": [
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\npriority: urgent\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "invalid value \"urgent\""
+    }
+   ]
+  },
+  {
+   "name": "a blocked task without a Blocker section stays refused by validate --docs",
+   "steps": [
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: blocked\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "codeflow": [
+      "validate",
+      "--docs"
+     ],
+     "refused": "needs a `## Blocker`"
+    }
+   ]
+  },
+  {
+   "name": "waiving an ordinary criterion without a planning amendment commit stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "save": "reviewed",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: complete\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\n```yaml\nacceptance:\n  reviewed: {reviewed}\n  review: https://example.test/pr/1#review\n  criteria:\n    AC-1: verified | unit tests\n    AC-2: waived | no time\n  journey: verified | tests/journey.rs\n  not_verified: none\n  follow_ups: none: nothing deferred\n  verdict: approved\n```\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "docs(records): close TSK-001"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\n## Reviews\n\n| Reviewer | Scope | Verdict |\n|---|---|---|\n| outside read | {reviewed} | approved |\n"
+     ],
+     "refused": "AC-2 is waived without the planning amendment commit"
+    }
+   ]
+  },
+  {
+   "name": "completing a task with an ordinary unverified journey criterion stays refused",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "save": "reviewed",
+     "git": [
+      "rev-parse",
+      "HEAD"
+     ]
+    },
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: complete\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\n```yaml\nacceptance:\n  reviewed: {reviewed}\n  review: https://example.test/pr/1#review\n  criteria:\n    AC-1: verified | unit tests\n    AC-2: verified | unit tests\n  journey: not shown | no time; follow-up TSK-002\n  not_verified: none\n  follow_ups: none: nothing deferred\n  verdict: approved\n```\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "docs(records): close TSK-001"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\n## Reviews\n\n| Reviewer | Scope | Verdict |\n|---|---|---|\n| outside read | {reviewed} | approved |\n"
+     ],
+     "refused": "the record has a journey criterion"
     }
    ]
   }
