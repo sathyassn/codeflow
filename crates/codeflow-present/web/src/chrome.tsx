@@ -641,12 +641,18 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     documentRoot.addEventListener(FORM_DRAFT_EVENT, onFormDraft);
     return () => documentRoot.removeEventListener(FORM_DRAFT_EVENT, onFormDraft);
   }, [documentRoot]);
+  // A restored editor opens Comment mode (expanded in compact layout), on both
+  // first load and a later retry that applies the saved draft.
+  function openForEditor(saved: Draft | null): void {
+    if (saved?.editor) armComment(true);
+  }
   // The whole saved draft goes into the page, in place of what it shows:
   // after Edit here, or a late load while the page held nothing.
   function applyDraft(saved: Draft | null): void {
     if (closedRef.current) return;
     skipSaveRef.current = true;
     notesRef.current = saved?.notes ?? [];
+    notesCountRef.current = notesRef.current.length;
     setNotes(saved?.notes ?? []);
     setNotSaved(saved?.notSaved ?? "");
     const nextVerdict = (saved?.revision === config.revision && saved.verdict) || "";
@@ -657,13 +663,16 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     setInstruction(saved?.instruction ?? "");
     setRemoved(saved?.removed ?? []);
     setAttempt(saved?.attempt ?? null);
-    setComposerOpen(Boolean(saved?.editor));
+    const hasEditor = Boolean(saved?.editor);
+    composerOpenRef.current = hasEditor;
+    setComposerOpen(hasEditor);
     setComposerBody(saved?.editor?.body ?? "");
     setEditingId(saved?.editor?.editingId ?? null);
     setPendingPin(saved?.editor?.pin ?? null);
     const savedForms = saved?.forms ?? {};
     restoreFormDrafts(savedForms);
     setForms(savedForms);
+    openForEditor(saved);
   }
   // Edit here: this window takes the writing and loads the saved draft.
   // What it showed and had not saved goes into the block "Not saved from
@@ -810,7 +819,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   }, []);
   useEffect(() => {
     // A restored editor belongs to Comment mode, as it did before the reload.
-    if (draft?.editor) armComment(true);
+    openForEditor(draft);
     // A restored draft is named in the notes panel, never over the editor,
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
@@ -1413,6 +1422,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       setStatus("Still sending. Add the note when it is done.");
       return;
     }
+    if (syncRef.current?.readOnly) return;
     if (heldByEditor()) return;
     if (notesCountRef.current >= config.review_limits.max_notes) {
       setStatus(noteLimitMessage(config.review_limits.max_notes));
@@ -1449,12 +1459,12 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   pinCaptureRef.current = pinCapture;
 
   function openComposerFromFloat(): void {
-    if (!pendingPin) return;
+    if (!pendingPin || submittingRef.current || syncRef.current?.readOnly) return;
     setComposerOpen(true);
   }
 
   async function saveComposer(): Promise<void> {
-    if (submittingRef.current) return;
+    if (submittingRef.current || syncRef.current?.readOnly) return;
     const pin = editingId ? null : pendingPin;
     // A second press while the picture is made would save the note twice.
     if (pin && savesRef.current.has(pin)) return;
@@ -1593,6 +1603,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   }
 
   function requestCancelComposer(): void {
+    if (submittingRef.current || syncRef.current?.readOnly) return;
     // Ask only when typed words would be lost.
     if (editorHasUnsavedText()) setDiscardPrompt("Discard this unsaved note?");
     else closeComposer();
@@ -1607,6 +1618,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   }
 
   function removeNote(id: string): void {
+    if (submittingRef.current || syncRef.current?.readOnly) return;
     const index = notesRef.current.findIndex(note => note.client_id === id);
     if (index < 0) return;
     const note = notesRef.current[index]!;
@@ -1619,7 +1631,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   }
 
   function openNoteEditor(note: PendingFeedback, at?: { x: number; y: number }): void {
-    if (submittingRef.current || heldByEditor()) return;
+    if (submittingRef.current || syncRef.current?.readOnly || heldByEditor()) return;
     editAtRef.current = at ?? null;
     setDiscardPrompt(null);
     setEditingId(note.client_id);
@@ -1636,7 +1648,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       ? selected : null;
   };
   const addNoteFromSelection = (): void => {
-    if (busy) return;
+    if (locked) return;
     if (!commentMode) armComment(true);
     const selected = toolbarSelectionRef.current ?? captureSelection(documentRoot);
     toolbarSelectionRef.current = null;
@@ -1969,8 +1981,10 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         }
         if (pendingPinRef.current) {
           event.preventDefault();
-          closeComposer();
-          pendingPinRef.current = null;
+          if (!submittingRef.current && !syncRef.current?.readOnly) {
+            closeComposer();
+            pendingPinRef.current = null;
+          }
           return;
         }
         if (captureModeRef.current) {
@@ -2385,7 +2399,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
           {discardPrompt ? <div class="cf-discard" role="alert" data-testid="discard-prompt">
             <p>{discardPrompt}</p>
             <button type="button" onClick={() => { setDiscardPrompt(null); composerTextRef.current?.focus(); }}>Keep writing</button>
-            <button type="button" data-testid="discard-note" onClick={closeComposer}>Discard note</button>
+            <button type="button" data-testid="discard-note" disabled={locked} onClick={closeComposer}>Discard note</button>
           </div> : null}
           <div class="row">
             <button type="button" class="pri" data-testid="composer-save" disabled={locked || !composerBody.trim()} onClick={saveComposer}>
@@ -2402,7 +2416,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
                 Remove note
               </button>
             ) : null}
-            <button type="button" data-testid="composer-cancel" onClick={requestCancelComposer}>
+            <button type="button" data-testid="composer-cancel" disabled={locked} onClick={requestCancelComposer}>
               Cancel
             </button>
           </div>

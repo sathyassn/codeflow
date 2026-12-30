@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-FYXG5YBC.js.br",
-      "name": "service/app-FYXG5YBC.js.br",
+      "bom-ref": "service/app-GO2AA7QL.js.br",
+      "name": "service/app-GO2AA7QL.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "cc24ebc05d7623ebb6fdb4ad47939bfc6516db50d97ea4ac395cbfbbb725a9a3"
+          "content": "8e44efa938a78a6b5bf312b2a39db6020f6f036fd826a4b7aaba6bc042e9cffc"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-FYXG5YBC.js.gz",
-      "name": "service/app-FYXG5YBC.js.gz",
+      "bom-ref": "service/app-GO2AA7QL.js.gz",
+      "name": "service/app-GO2AA7QL.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "9156290ea6728711a2e66c53bc3b9fe7aeba5d8d4d8f13be6391a58888fb45c1"
+          "content": "7181894feb8c5463dd85c92facc06fab69c393698f43094161505c4d0b046651"
         }
       ]
     },

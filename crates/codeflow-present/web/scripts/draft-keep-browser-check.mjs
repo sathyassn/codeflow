@@ -879,6 +879,67 @@ try {
     await second.close();
   });
 
+  // Delayed retry load: when the first load fails and a retry brings back an
+  // open editor in a read-only window, Comment mode and the expanded notes
+  // panel open so Edit here is reachable without expanding by hand.
+  await runCase("a delayed first load restores an open editor with the notes panel expanded", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await openNotes(first);
+    await first.getByTestId("tool-whole-doc").click();
+    await first.getByTestId("composer-text").fill("Editor from delayed load.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    let refused = 0;
+    await second.route("**/app/api/draft/load", async (route) => {
+      if (refused++ === 0) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
+      else await route.continue();
+    });
+    await second.evaluate(() => sessionStorage.clear());
+    await second.reload({ timeout: EVENT_TIMEOUT_MS });
+    await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
+    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 20_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    if ((await second.getByTestId("composer-text").inputValue()) !== "Editor from delayed load.") {
+      throw new Error("delayed load did not restore the open editor text");
+    }
+    if (!await second.getByTestId("edit-here").isVisible()) {
+      throw new Error("Edit here is not visible after delayed open-editor load");
+    }
+    await second.unroute("**/app/api/draft/load");
+    await second.close();
+  });
+
+  // Keyboard shortcuts in a read-only editor must not bypass disabled controls.
+  await runCase("Ctrl or Meta plus Enter does not save a read-only editor", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await openNotes(first);
+    await first.getByTestId("tool-whole-doc").click();
+    await first.getByTestId("composer-text").fill("Read-only shortcut check.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    if (!await second.getByTestId("composer-save").isDisabled()) throw new Error("Save note is not disabled in a read-only editor");
+    if (!await second.getByTestId("composer-cancel").isDisabled()) throw new Error("Cancel is not disabled in a read-only editor");
+    await second.getByTestId("composer-text").click();
+    await second.keyboard.press("Control+Enter");
+    await second.keyboard.press("Meta+Enter");
+    await second.keyboard.press("Escape");
+    await delay(400);
+    if (!await second.getByTestId("composer").isVisible()) throw new Error("shortcut closed the read-only editor");
+    if ((await second.getByTestId("composer-text").inputValue()) !== "Read-only shortcut check.") {
+      throw new Error("shortcut changed the read-only editor text");
+    }
+    if (await second.getByTestId("note-row").count()) throw new Error("shortcut saved a note from a read-only editor");
+    const kept = await serviceDraft(id);
+    if (kept?.notes?.length) throw new Error(`shortcut mutated service draft notes: ${JSON.stringify(kept.notes)}`);
+    await second.close();
+  });
+
   // Full-content reconciliation (2): an open editor matching saved.editor must
   // reconcile cleanly without false divergence when the other writer leaves.
   await runCase("read-only recovery reconciles an open editor that matches saved.editor", async () => {

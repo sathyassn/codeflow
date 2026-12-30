@@ -504,6 +504,8 @@ fn policy(root: &Path, pr_one_task: Option<&str>) {
 /// omitting `pr_one_task` keeps `warn` and shows the opt-in `"pr_one_task": "block"` line.
 #[test]
 fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
+    const STANDING_431_SENTENCE: &str =
+        "Add commit_length and pr_one_task only when every binary you run and pin is 4.3.0 or later";
     let (_assets, source) = assets("one\n", "two\n");
     let dir = tempfile::tempdir().unwrap();
     for (level, expected_snippet) in [
@@ -523,9 +525,9 @@ fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
             .join("\n");
         assert!(!all.contains("only warns since 4.4.0"), "{level:?}: {all}");
         if expected_snippet.is_empty() {
-            assert!(!all.contains("git.pr_one_task"), "{level:?}: {all}");
+            let without_standing = all.replace(STANDING_431_SENTENCE, "");
             assert!(
-                !all.contains("\"pr_one_task\": \"block\""),
+                !without_standing.contains("pr_one_task"),
                 "{level:?}: {all}"
             );
         } else {
