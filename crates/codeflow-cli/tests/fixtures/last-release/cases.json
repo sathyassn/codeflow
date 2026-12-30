@@ -2040,7 +2040,7 @@
       "--pr-body",
       "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n"
      ],
-     "refused": "a task PR may add only its own standalone task record"
+     "refused": "BLOCKED — lifecycle invariant work.classification (block)\n  a task PR may add only its own standalone task record"
     }
    ]
   },
