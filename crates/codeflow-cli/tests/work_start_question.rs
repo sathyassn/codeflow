@@ -816,12 +816,54 @@ fn loud_git(marks: &Path) -> tempfile::TempDir {
 fn the_read_only_form_starts_no_git_for_a_landing_look() {
     let fx = Fixture::new();
     let root = fx.root();
-    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    // Claim TSK-001 so its recorded base remains valid once main advances
+    // via the cherry-pick, and use distinct commit timestamps so the
+    // cherry-pick deterministically produces a different commit OID.
+    let claimed = cli(&root, &["work", "claim", "TSK-001"]);
+    assert!(
+        claimed.status.success(),
+        "work claim failed: {}",
+        String::from_utf8_lossy(&claimed.stderr)
+    );
+    let branch = git(
+        &root,
+        &[
+            "branch",
+            "--list",
+            "task/TSK-001-*",
+            "--format=%(refname:short)",
+        ],
+    );
+    assert!(
+        !branch.is_empty() && !branch.contains('\n'),
+        "claimed branch: {branch:?}"
+    );
+    let wt = fx.parent.path().join("wt");
+    git(
+        &root,
+        &["worktree", "add", "-q", wt.to_str().unwrap(), &branch],
+    );
     write(&wt, "notes.txt", "work\n");
     git(&wt, &["add", "."]);
-    git(&wt, &["commit", "-qm", "feat: work"]);
+    git_env(
+        &wt,
+        &["commit", "-qm", "feat: work"],
+        &[
+            ("GIT_AUTHOR_DATE", "2026-12-27T00:00:00+0000"),
+            ("GIT_COMMITTER_DATE", "2026-12-27T00:00:00+0000"),
+        ],
+    );
     let picked = git(&wt, &["rev-parse", "HEAD"]);
-    git(&root, &["cherry-pick", &picked]);
+    git_env(
+        &root,
+        &["cherry-pick", &picked],
+        &[("GIT_COMMITTER_DATE", "2026-12-27T00:00:01+0000")],
+    );
+    assert_ne!(
+        git(&root, &["rev-parse", "main"]),
+        picked,
+        "cherry-pick creates a distinct commit on main"
+    );
     git(&root, &["branch", "task/TSK-001-other", &picked]);
     let marks = tempfile::tempdir().unwrap();
     let tools = loud_git(marks.path());
@@ -848,7 +890,7 @@ fn the_read_only_form_starts_no_git_for_a_landing_look() {
         .iter()
         .map(|b| b.as_str().unwrap().to_string())
         .collect();
-    assert!(!others.iter().any(|b| b == "task/TSK-001-work"), "{doc:#}");
+    assert!(!others.iter().any(|b| b == branch.as_str()), "{doc:#}");
     assert!(others.iter().any(|b| b == "task/TSK-001-other"), "{doc:#}");
     yes(&doc, "place");
 }
