@@ -399,35 +399,54 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   pendingPinRef.current = pendingPin;
   editingIdRef.current = editingId;
   // The float is placed near the pointer, then kept inside the viewport by
-  // its measured width, so ESC is never cut off (QA defect 7).
+  // its measured width, so ESC is never cut off (QA defect 7). In read-only
+  // compact layout the composer also stays above the bottom sheet so Edit here
+  // remains clickable; outside read-only its placement stays unchanged.
   useLayoutEffect(() => {
-    const float = composerOpen ? composerRef.current : floatRef.current;
-    if (!float) return;
-    // Beside a desktop notes rail the editor and chip stay left of it, so
-    // they never cover the notes or the verdict.
-    const dock = dockRef.current;
-    const right = dock && dock.dataset.open === "true" && !sheetLayout() ? dock.getBoundingClientRect().left : window.innerWidth;
-    const target = pendingPin?.targetRect ?? (editAtRef.current ? new DOMRect(editAtRef.current.x, editAtRef.current.y, 0, 0) : null);
-    if (target) {
-      const width = float.offsetWidth;
-      const height = float.offsetHeight;
-      const clampTop = (top: number) => Math.min(Math.max(runtime.lengths.px8, top), window.innerHeight - height - runtime.lengths.px8);
-      let left = Math.min(Math.max(runtime.lengths.px8, target.left), right - width - runtime.lengths.px8);
-      let top = target.bottom + runtime.lengths.px12;
-      if (top + height > window.innerHeight - runtime.lengths.px64) top = target.top - height - runtime.lengths.px12;
-      if (top < runtime.lengths.px8 && target.right + width + runtime.lengths.px8 <= right - runtime.lengths.px8) {
-        left = target.right + runtime.lengths.px8;
-        top = clampTop(target.top);
-      } else if (top < runtime.lengths.px8 && target.left - width - runtime.lengths.px8 >= runtime.lengths.px8) {
-        left = target.left - width - runtime.lengths.px8;
-        top = clampTop(target.top);
-      } else if (top < runtime.lengths.px8) top = clampTop(target.bottom + runtime.lengths.px8);
-      float.style.left = `${left}px`;
-      float.style.top = `${top}px`;
-    }
-    const overflow = float.getBoundingClientRect().right - (right - runtime.lengths.px8);
-    if (overflow > 0) float.style.left = `${Math.max(runtime.lengths.px8, float.offsetLeft - overflow)}px`;
-  }, [pendingPin, composerOpen, discardPrompt]);
+    const place = (): void => {
+      const float = composerOpen ? composerRef.current : floatRef.current;
+      if (!float) return;
+      // Beside a desktop notes rail the editor and chip stay left of it, so
+      // they never cover the notes or the verdict.
+      const dock = dockRef.current;
+      const dockOpen = Boolean(dock && dock.dataset.open === "true");
+      const compact = sheetLayout();
+      const right = dockOpen && !compact ? dock!.getBoundingClientRect().left : window.innerWidth;
+      const target = pendingPin?.targetRect ?? (editAtRef.current ? new DOMRect(editAtRef.current.x, editAtRef.current.y, 0, 0) : null);
+      if (target) {
+        const width = float.offsetWidth;
+        const height = float.offsetHeight;
+        const clampTop = (top: number) => Math.min(Math.max(runtime.lengths.px8, top), window.innerHeight - height - runtime.lengths.px8);
+        let left = Math.min(Math.max(runtime.lengths.px8, target.left), right - width - runtime.lengths.px8);
+        let top = target.bottom + runtime.lengths.px12;
+        if (top + height > window.innerHeight - runtime.lengths.px64) top = target.top - height - runtime.lengths.px12;
+        if (top < runtime.lengths.px8 && target.right + width + runtime.lengths.px8 <= right - runtime.lengths.px8) {
+          left = target.right + runtime.lengths.px8;
+          top = clampTop(target.top);
+        } else if (top < runtime.lengths.px8 && target.left - width - runtime.lengths.px8 >= runtime.lengths.px8) {
+          left = target.left - width - runtime.lengths.px8;
+          top = clampTop(target.top);
+        } else if (top < runtime.lengths.px8) top = clampTop(target.bottom + runtime.lengths.px8);
+        float.style.left = `${left}px`;
+        float.style.top = `${top}px`;
+      }
+      const overflow = float.getBoundingClientRect().right - (right - runtime.lengths.px8);
+      if (overflow > 0) float.style.left = `${Math.max(runtime.lengths.px8, float.offsetLeft - overflow)}px`;
+      if (composerOpen && readOnly && compact && dockOpen) {
+        const dockTop = dock!.getBoundingClientRect().top;
+        const maxBottom = dockTop - runtime.lengths.px8;
+        if (float.getBoundingClientRect().bottom > maxBottom) {
+          float.style.top = `${Math.max(runtime.lengths.px8, maxBottom - float.offsetHeight)}px`;
+        }
+        float.style.zIndex = float.getBoundingClientRect().bottom > dockTop ? "50" : "";
+      } else {
+        float.style.zIndex = "";
+      }
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [pendingPin, composerOpen, discardPrompt, railVisible, sheetExpanded, readOnly]);
   settingsOpenRef.current = settingsOpen;
   const railVisible = commentMode && panelOpen;
   // The restore notice is read in the panel: it clears itself a few seconds

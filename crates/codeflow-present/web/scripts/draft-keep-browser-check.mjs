@@ -880,8 +880,8 @@ try {
   });
 
   // Delayed retry load: when the first load fails and a retry brings back an
-  // open editor in a read-only window, Comment mode and the expanded notes
-  // panel open so Edit here is reachable without expanding by hand.
+  // open editor in a read-only window (small layout, 800x600), Comment mode
+  // and the expanded notes panel open with Edit here clickable above no cover.
   await runCase("a delayed first load restores an open editor with the notes panel expanded", async () => {
     const id = open(document);
     const first = await reviewPage();
@@ -904,14 +904,23 @@ try {
     if ((await second.getByTestId("composer-text").inputValue()) !== "Editor from delayed load.") {
       throw new Error("delayed load did not restore the open editor text");
     }
-    if (!await second.getByTestId("edit-here").isVisible()) {
-      throw new Error("Edit here is not visible after delayed open-editor load");
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    if (await second.getByTestId("composer-save").isDisabled()) throw new Error("window cannot write after Edit here on delayed load");
+    if ((await second.getByTestId("composer-text").inputValue()) !== "Editor from delayed load.") {
+      throw new Error("Edit here lost the open editor text after delayed load");
+    }
+    await second.getByTestId("composer-text").fill("Editor from delayed load, continued.");
+    await waitSaved(second);
+    if ((await serviceDraft(id))?.editor?.body !== "Editor from delayed load, continued.") {
+      throw new Error("continued editor text did not save after Edit here on delayed load");
     }
     await second.unroute("**/app/api/draft/load");
     await second.close();
   });
 
-  // Keyboard shortcuts in a read-only editor must not bypass disabled controls.
+  // Keyboard shortcuts in a read-only editor must not bypass disabled controls,
+  // and pressing Edit here afterwards in small layout unlocks writing with text kept.
   await runCase("Ctrl or Meta plus Enter does not save a read-only editor", async () => {
     const id = open(document);
     const first = await reviewPage();
@@ -937,6 +946,48 @@ try {
     if (await second.getByTestId("note-row").count()) throw new Error("shortcut saved a note from a read-only editor");
     const kept = await serviceDraft(id);
     if (kept?.notes?.length) throw new Error(`shortcut mutated service draft notes: ${JSON.stringify(kept.notes)}`);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    if (await second.getByTestId("composer-save").isDisabled()) throw new Error("window cannot write after Edit here");
+    if ((await second.getByTestId("composer-text").inputValue()) !== "Read-only shortcut check.") {
+      throw new Error("Edit here lost the editor text after shortcut check");
+    }
+    await second.getByTestId("composer-text").fill("Read-only shortcut check, edited.");
+    await waitSaved(second);
+    if ((await serviceDraft(id))?.editor?.body !== "Read-only shortcut check, edited.") {
+      throw new Error("edited text did not save after Edit here");
+    }
+    await second.close();
+  });
+
+  // Large layout (>= 880px): a read-only restored open editor stays left of the
+  // right-side notes rail so Edit here can be pressed and writing resumes with text kept.
+  await runCase("a read-only restored open editor lets Edit here be pressed in the large layout", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await first.setViewportSize({ width: 1280, height: 800 });
+    await openNotes(first);
+    await first.getByTestId("tool-whole-doc").click();
+    await first.getByTestId("composer-text").fill("Large layout open editor.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await second.setViewportSize({ width: 1280, height: 800 });
+    await second.reload({ timeout: EVENT_TIMEOUT_MS });
+    await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
+    await second.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    if (await second.getByTestId("composer-save").isDisabled()) throw new Error("large layout window cannot write after Edit here");
+    if ((await second.getByTestId("composer-text").inputValue()) !== "Large layout open editor.") {
+      throw new Error("large layout Edit here lost the open editor text");
+    }
+    await second.getByTestId("composer-text").fill("Large layout open editor, edited.");
+    await waitSaved(second);
+    if ((await serviceDraft(id))?.editor?.body !== "Large layout open editor, edited.") {
+      throw new Error("large layout edited text did not save after Edit here");
+    }
     await second.close();
   });
 
