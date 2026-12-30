@@ -861,6 +861,24 @@ try {
     if (bodies.join("|") !== "Note to remove locally.") throw new Error(`the saved draft changed unexpectedly: ${JSON.stringify(bodies)}`);
   });
 
+  // Counter-case for restored-editor expansion: with no open editor and no
+  // saved notes, the notes panel stays closed on both first and second windows.
+  await runCase("a review with no open editor and no notes keeps the notes panel closed", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await delay(300);
+    if ((await first.getByTestId("notes-dock").getAttribute("data-open")) !== "false") {
+      throw new Error("notes panel opened unexpectedly with no open editor and no notes");
+    }
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await delay(300);
+    if ((await second.getByTestId("notes-dock").getAttribute("data-open")) !== "false") {
+      throw new Error("second read-only window opened the notes panel with no open editor and no notes");
+    }
+    await second.close();
+  });
+
   // Full-content reconciliation (2): an open editor matching saved.editor must
   // reconcile cleanly without false divergence when the other writer leaves.
   await runCase("read-only recovery reconciles an open editor that matches saved.editor", async () => {
@@ -891,7 +909,10 @@ try {
       await first.getByTestId("composer-text").fill("Still typing this note.x");
       await first.getByTestId("composer-text").fill("Still typing this note.");
       await until(() => dirtySaveArrived, EVENT_TIMEOUT_MS, "the matching open-editor save to arrive");
-      await openNotes(second);
+      // Restoring an open editor opens the notes panel expanded even with zero
+      // saved notes, so Edit here is visible in compact layout without expanding.
+      await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
+      await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
       await second.getByTestId("edit-here").click();
       await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
     } finally {
@@ -942,7 +963,8 @@ try {
     try {
       await first.getByTestId("composer-text").fill("Different unsaved editor words.");
       await until(() => diffSaveArrived, EVENT_TIMEOUT_MS, "the differing open-editor save to arrive");
-      await openNotes(third);
+      await third.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
+      await third.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
       await third.getByTestId("edit-here").click();
       await third.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
     } finally {
@@ -1093,14 +1115,25 @@ try {
     const form = page.locator("article[data-cf-form='store-choice']");
     await form.locator("[data-cf-field='keep-days'] input").fill("30");
     await form.locator("[data-cf-field='home'] input[value='local']").check();
-    await openNotes(page);
+    // Press Comment as a reviewer does when marking a block: leave the compact
+    // bottom sheet collapsed and center the target clear of the fixed bars.
+    const dock = page.getByTestId("notes-dock");
+    if ((await dock.getAttribute("data-open")) !== "true") {
+      await page.locator("#cf-comment-toggle").click();
+      await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
+    }
+    if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) === "true") {
+      await page.getByTestId("notes-expand").click();
+      await page.locator("#cf-feedback-panel[data-expanded='false']").waitFor({ timeout: 10_000 });
+    }
     const block = page.locator("[data-cf-block-id='picture']");
-    await block.scrollIntoViewIfNeeded();
+    await block.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
     const box = await block.boundingBox();
+    if (!box) throw new Error("picture block has no bounding box");
     await page.keyboard.down("Shift");
-    await page.mouse.move(box.x + 4, box.y + 2);
+    await page.mouse.move(box.x + 10, box.y + 4);
     await page.mouse.down();
-    await page.mouse.move(box.x + Math.min(200, box.width - 4), box.y + Math.min(30, box.height - 2), { steps: 10 });
+    await page.mouse.move(box.x + Math.min(200, box.width - 6), box.y + Math.min(30, box.height - 4), { steps: 10 });
     await page.mouse.up();
     await page.keyboard.up("Shift");
     await page.getByTestId("float-comment").click();
@@ -1201,10 +1234,13 @@ async function expectReview(page) {
 }
 
 async function openNotes(page) {
-  if ((await page.getByTestId("notes-dock").getAttribute("data-open")) === "true") return;
-  await page.locator("#cf-comment-toggle").click();
   const dock = page.getByTestId("notes-dock");
-  if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") await page.getByTestId("notes-expand").click();
+  if ((await dock.getAttribute("data-open")) !== "true") {
+    await page.locator("#cf-comment-toggle").click();
+  }
+  if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") {
+    await page.getByTestId("notes-expand").click();
+  }
 }
 
 async function saveNote(page, body) {

@@ -2055,6 +2055,8 @@
       "init",
       "--bare",
       "-q",
+      "-b",
+      "main",
       "{home}/origin.git"
      ]
     },
@@ -2079,6 +2081,14 @@
       "fetch",
       "-q",
       "origin"
+     ]
+    },
+    {
+     "git": [
+      "remote",
+      "set-head",
+      "origin",
+      "-a"
      ]
     },
     {
@@ -2131,7 +2141,7 @@
    "steps": [
     {
      "write": "project-management/tasks/TSK-001.md",
-     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n"
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Closeout\n\nPending.\n"
     },
     {
      "codeflow": [
@@ -2148,6 +2158,10 @@
     {
      "write": ".codeflow/project.toml",
      "text": "schema_version = 1\ntier = \"full\"\noutcome_present_uids = []\n"
+    },
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nuid: 00000000-0000-4000-8000-000000000001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
     },
     {
      "codeflow": [

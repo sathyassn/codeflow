@@ -459,6 +459,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     clearTimeout(toastTimerRef.current);
     setToast(null);
   }, [railVisible]);
+  // In compact layout a read-only window keeps Edit here inside the notes
+  // sheet, so expand it when the sheet opens or turns read-only.
+  useEffect(() => {
+    if (readOnly && railVisible) setSheetExpanded(true);
+  }, [readOnly, railVisible]);
 
   // The instruction can wrap at phone widths or with a larger display scale.
   // Keep the queue header below it, so its count and actions stay visible.
@@ -525,7 +530,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       setStatus(notesCountRef.current ? `${notesCountRef.current} note${notesCountRef.current === 1 ? "" : "s"} saved as drafts · Comment off` : "Ready for review.");
     } else {
       setPanelOpen(true);
-      setSheetExpanded(!sheetLayout() || notesCountRef.current > 0);
+      setSheetExpanded(!sheetLayout() || notesCountRef.current > 0 || composerOpenRef.current || Boolean(syncRef.current?.readOnly));
       setHintMode("element");
       setStatus(commentInstruction());
     }
@@ -2159,7 +2164,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
             aria-pressed={commentMode}
             title={commentMode ? (!panelOpen || (sheetLayout() && !sheetExpanded) ? "Show draft notes" : "Done commenting (C or Esc)") : "Comment mode (C)"}
             onClick={() => {
-              if (commentMode && !panelOpen) { setPanelOpen(true); setSheetExpanded(notes.length > 0); }
+              if (commentMode && !panelOpen) { setPanelOpen(true); setSheetExpanded(notes.length > 0 || composerOpen || readOnly); }
               else if (commentMode && sheetLayout() && !sheetExpanded) setSheetExpanded(true);
               else armComment(!commentMode);
             }}

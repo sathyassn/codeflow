@@ -17,12 +17,11 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 
 ## [4.4.0] - 2026-12-30
 
-CodeFlow closes a task by itself once its reviewed work is on the default
-branch, and shows which checks stopped work and how often. A repository can
-choose the shared design `cf-ui`, and `codeflow update --plan` shows what an
-update would change before it does. A review you have not sent is kept, and
-`git.pr_one_task` defaults to blocking in new projects while existing projects
-keep their settings.
+CodeFlow closes a task once its reviewed work is on the default branch and
+shows which checks stopped work and how often. A repository can choose the
+shared design `cf-ui`, and `codeflow update --plan` shows what an update
+would change before it does. An unsent review is kept, and `git.pr_one_task`
+defaults to blocking in new projects while existing projects keep theirs.
 
 ### Added
 
