@@ -149,13 +149,18 @@ records now warn instead of blocking; a review you have not sent is kept.
   binary to use.
 
 <!-- codeflow:release-impact minor -->
-- **`codeflow task close` closes every task whose existing Closeout passes the
-  current completion checks in one command.** It judges the whole batch before
-  writing records and reports any refusal beside its task id.
+- **`codeflow task close` closes every open (`todo` or `in_progress`) task
+  whose existing Closeout acceptance block passes the current completion checks
+  in one command.** It judges the whole batch before writing any record,
+  reports each refusal beside its task id, and exits 1 when any task is
+  refused.
 
 <!-- codeflow:release-impact minor -->
-- **`codeflow status --closures` shows which open tasks can close from merge
-  and host checks, and why any other task stays open.**
+- **`codeflow status --closures` shows open (`todo` or `in_progress`) tasks
+  with landing evidence on the default branch or their `integration/*` line.**
+  Using merge history and host checks, it reports which ones can close, which
+  have landed on their line, and why any other landed or partially matched task
+  stays open; unmerged tasks are omitted.
 
 ### Changed
 
@@ -344,30 +349,40 @@ records now warn instead of blocking; a review you have not sent is kept.
   looks for the warnings `work.one_task` and `coord.ledger_citation`.
 
 <!-- codeflow:release-impact minor -->
-- **`codeflow validate --docs` now warns and exits 0 on record and document
-  form findings instead of failing.** Missing titles, template placeholders,
-  missing required sections or outcomes, missing standalone reasons, backlink
-  mismatches, ledger citations in records and empty feedback fields print
-  warnings, and `codeflow ci` and `codeflow task status` warn on record shape
-  findings too.
+- **`codeflow validate --docs` now warns on record and document form findings
+  instead of failing, and exits 0 when no structural or integrity error
+  remains.** Missing titles, template placeholders, missing required sections
+  or open-record outcomes, missing standalone reasons, capability-to-epic
+  backlink mismatches, ledger citations in records and empty feedback title or
+  Verbatim sections print warnings; `codeflow ci` and `codeflow task status`
+  warn on record shape findings too.
 
 <!-- codeflow:release-impact minor -->
-- **Acceptance criteria marked `(must)` now enforce stricter waiver and journey
-  checks while non-`(must)` criteria loosen.** A `(must)` criterion cannot be
-  waived and a `(must)` journey must be `verified`; a non-`(must)` criterion
-  can be waived with a reason alone, an unshown non-`(must)` journey warns, and
-  `journey: not shown` now requires `; follow-up TSK-NNN`.
+- **Acceptance criteria marked `(must)` keep strict waiver and journey checks
+  while non-`(must)` criteria loosen.** Waiving a `(must)` criterion requires
+  a planning amendment commit SHA, and a `(must)` `(journey)` criterion
+  (unless `(after release)`) requires `journey: verified`. A non-`(must)`
+  criterion can be waived with a reason alone and warns, an unverified
+  non-`(must)` `(journey)` criterion (unless `(after release)`) warns, and on
+  a record with a `(journey)` criterion `journey: not shown` requires
+  `; follow-up TSK-NNN`.
 
 <!-- codeflow:release-impact minor -->
-- **A single-task pull request with non-record changes now refuses completing a
-  sibling task.** The refusal holds even when `git.pr_one_task` only warns, so
-  a sibling task closes in its own pull request or on an integration line.
+- **A non-exempt single-task pull request with non-record changes refuses
+  completing a sibling task when it also completes its own task and
+  `git.work_records` is `"block"`.** That refusal holds even while
+  `git.pr_one_task` only warns, so a sibling task closes in its own pull
+  request or on an integration line; if the request's own task stays open it
+  warns instead, and otherwise it follows `git.work_records` (`"warn"` warns,
+  `"off"` is silent).
 
 <!-- codeflow:release-impact patch -->
-- **Prose-only repairs to already-published completed task records are now
-  accepted.** Editing prose on a completed record while keeping its status,
-  criteria, blockers and closeout unchanged passes after its line retires or
-  across older bases.
+- **Prose-only repairs to task records already completed on the default branch
+  keep their published completion binding.** Editing body prose outside
+  frontmatter and the `Acceptance Criteria`, `Outcome`, `Blocker`, `Closeout`
+  and `Reviews` sections without reopening the task passes without requiring
+  its retired home line (when a remote is configured) or re-binding across an
+  older range base that shares the published completion.
 
 ### Fixed
 
