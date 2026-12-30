@@ -991,6 +991,42 @@ try {
     await second.close();
   });
 
+  // Shrinking the window with an open editor on a low target must keep the
+  // entire action row inside the viewport and leave the typed text unchanged.
+  await runCase("resizing keeps an open editor inside the window with its text unchanged", async () => {
+    const tallDoc = join(project, "tall-resize.json");
+    const blocks = Array.from({ length: 18 }, (_, i) => ({
+      type: "narrative",
+      id: `para-${i + 1}`,
+      markdown: `Paragraph ${i + 1}: enough prose to push the lower target near the foot of a 1280x800 viewport.`,
+    }));
+    await writeFile(tallDoc, `${JSON.stringify({ schema_version: 1, title: "Resize check", language: "en", blocks }, null, 2)}\n`);
+    open(tallDoc);
+    const page = await reviewPage();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openNotes(page);
+    const target = page.locator("[data-cf-block-id='para-18']");
+    await target.evaluate((el) => el.scrollIntoView({ block: "end", inline: "nearest" }));
+    const targetBox = await target.boundingBox();
+    if (!targetBox || targetBox.y < 600) {
+      throw new Error(`lower target was not far down at 1280x800: ${JSON.stringify(targetBox)}`);
+    }
+    await page.mouse.click(targetBox.x + 12, targetBox.y + targetBox.height / 2);
+    await page.getByTestId("float-comment").click();
+    await page.getByTestId("composer-text").fill("Kept in view on resize.");
+    for (const [width, height] of [[800, 600], [1280, 500]]) {
+      await page.setViewportSize({ width, height });
+      await delay(150);
+      const row = await page.locator("[data-testid='composer'] .row").boundingBox();
+      if (!row || row.x < 0 || row.y < 0 || row.x + row.width > width || row.y + row.height > height) {
+        throw new Error(`composer action row stood outside ${width}x${height}: ${JSON.stringify(row)}`);
+      }
+      if ((await page.getByTestId("composer-text").inputValue()) !== "Kept in view on resize.") {
+        throw new Error(`composer text changed after resize to ${width}x${height}`);
+      }
+    }
+  });
+
   // Full-content reconciliation (2): an open editor matching saved.editor must
   // reconcile cleanly without false divergence when the other writer leaves.
   await runCase("read-only recovery reconciles an open editor that matches saved.editor", async () => {

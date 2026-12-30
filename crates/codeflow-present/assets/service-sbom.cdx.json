@@ -5,6 +5,28 @@
   "components": [
     {
       "type": "file",
+      "bom-ref": "service/app-D7NGUXZH.js.br",
+      "name": "service/app-D7NGUXZH.js.br",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6aabc240b337ae0102098a5cc31960e1314d3595d737a42ec698253e81fba4c6"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "service/app-D7NGUXZH.js.gz",
+      "name": "service/app-D7NGUXZH.js.gz",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4245a217449fda37a8c0baa7952a1b7f90b776cc8bd204fbf00a260a7b0318a1"
+        }
+      ]
+    },
+    {
+      "type": "file",
       "bom-ref": "service/app-QTJWWVK7.css.br",
       "name": "service/app-QTJWWVK7.css.br",
       "hashes": [
@@ -22,28 +44,6 @@
         {
           "alg": "SHA-256",
           "content": "b7ca4ceb104fe91da76afd19e5f00900a65e6394877ca04bb8d7a9ea62726e1d"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "bom-ref": "service/app-QZ5T4YVB.js.br",
-      "name": "service/app-QZ5T4YVB.js.br",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "acf1514bfc5b7bb261e87cb6b7d0347e9b2bf97152af93247ff31ed3925b57fd"
-        }
-      ]
-    },
-    {
-      "type": "file",
-      "bom-ref": "service/app-QZ5T4YVB.js.gz",
-      "name": "service/app-QZ5T4YVB.js.gz",
-      "hashes": [
-        {
-          "alg": "SHA-256",
-          "content": "3777f3c2e9210e70194dbf093f911349b038e50f951a7cb22c6f90d72845bfd9"
         }
       ]
     },

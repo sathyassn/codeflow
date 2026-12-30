@@ -400,12 +400,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   editingIdRef.current = editingId;
   settingsOpenRef.current = settingsOpen;
   const railVisible = commentMode && panelOpen;
-  // The float is placed near the pointer, then kept inside the viewport and
+  // The float is placed near the pointer, then clamped inside the viewport and
   // left of an open desktop notes rail (re-checked when the panel opens or
-  // the window resizes), so ESC is never cut off (QA defect 7). In read-only
-  // compact layout the composer also stays above the bottom sheet so Edit
-  // here remains clickable; outside read-only it does not move above the
-  // compact sheet or lower its z-index.
+  // the window resizes), so ESC and the action row are never cut off (QA defect 7).
+  // In read-only compact layout the composer also clamps above the bottom sheet
+  // (upper edge winning on short viewports) so Edit here remains clickable.
   useLayoutEffect(() => {
     const place = (): void => {
       const float = composerOpen ? composerRef.current : floatRef.current;
@@ -416,36 +415,38 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       const dockOpen = Boolean(dock && dock.dataset.open === "true");
       const compact = sheetLayout();
       const right = dockOpen && !compact ? dock!.getBoundingClientRect().left : window.innerWidth;
+      const width = float.offsetWidth;
+      const height = float.offsetHeight;
+      const pad = runtime.lengths.px8;
+      const clampLeft = (left: number) => Math.min(Math.max(pad, left), Math.max(pad, right - width - pad));
+      const clampTop = (top: number) => Math.min(Math.max(pad, top), Math.max(pad, window.innerHeight - height - pad));
       const target = pendingPin?.targetRect ?? (editAtRef.current ? new DOMRect(editAtRef.current.x, editAtRef.current.y, 0, 0) : null);
       if (target) {
-        const width = float.offsetWidth;
-        const height = float.offsetHeight;
-        const clampTop = (top: number) => Math.min(Math.max(runtime.lengths.px8, top), window.innerHeight - height - runtime.lengths.px8);
-        let left = Math.min(Math.max(runtime.lengths.px8, target.left), right - width - runtime.lengths.px8);
+        let left = clampLeft(target.left);
         let top = target.bottom + runtime.lengths.px12;
         if (top + height > window.innerHeight - runtime.lengths.px64) top = target.top - height - runtime.lengths.px12;
-        if (top < runtime.lengths.px8 && target.right + width + runtime.lengths.px8 <= right - runtime.lengths.px8) {
-          left = target.right + runtime.lengths.px8;
+        if (top < pad && target.right + width + pad <= right - pad) {
+          left = target.right + pad;
           top = clampTop(target.top);
-        } else if (top < runtime.lengths.px8 && target.left - width - runtime.lengths.px8 >= runtime.lengths.px8) {
-          left = target.left - width - runtime.lengths.px8;
+        } else if (top < pad && target.left - width - pad >= pad) {
+          left = target.left - width - pad;
           top = clampTop(target.top);
-        } else if (top < runtime.lengths.px8) top = clampTop(target.bottom + runtime.lengths.px8);
+        } else if (top < pad) {
+          top = clampTop(target.bottom + pad);
+        }
         float.style.left = `${left}px`;
         float.style.top = `${top}px`;
       }
-      const overflow = float.getBoundingClientRect().right - (right - runtime.lengths.px8);
-      if (overflow > 0) float.style.left = `${Math.max(runtime.lengths.px8, float.offsetLeft - overflow)}px`;
-      if (composerOpen && readOnly && compact && dockOpen) {
-        const dockTop = dock!.getBoundingClientRect().top;
-        const maxBottom = dockTop - runtime.lengths.px8;
-        if (float.getBoundingClientRect().bottom > maxBottom) {
-          float.style.top = `${Math.max(runtime.lengths.px8, maxBottom - float.offsetHeight)}px`;
-        }
-        float.style.zIndex = float.getBoundingClientRect().bottom > dockTop ? "50" : "";
-      } else {
-        float.style.zIndex = "";
-      }
+      const rect = float.getBoundingClientRect();
+      const dockTop = composerOpen && readOnly && compact && dockOpen ? dock!.getBoundingClientRect().top : null;
+      const maxTop = dockTop !== null
+        ? Math.min(window.innerHeight - height - pad, dockTop - height - pad)
+        : window.innerHeight - height - pad;
+      const finalLeft = clampLeft(rect.left);
+      const finalTop = Math.max(pad, Math.min(rect.top, maxTop));
+      float.style.left = `${finalLeft}px`;
+      float.style.top = `${finalTop}px`;
+      float.style.zIndex = dockTop !== null && finalTop + height > dockTop ? "50" : "";
     };
     place();
     window.addEventListener("resize", place);
