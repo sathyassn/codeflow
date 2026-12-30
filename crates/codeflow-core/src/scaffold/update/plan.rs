@@ -13,10 +13,10 @@ use std::path::Path;
 use super::{
     hash, is_plain_text, kept_proposal_note, managed_no_merge_step, managed_step,
     merge_json_region, orphan_step, orphans, outcome_marker, pending, pr_template, record,
-    record_found, render_entry_asset, skip_note, synced_json, update_context,
-    work_records_baseline, ManagedNoMergeStep, ManagedStep, OrphanStep, PendingResolution,
-    RenderedAsset, KEPT_MODIFIED_ORPHAN, KEPT_NOT_A_FILE_ORPHAN, KEPT_PREEXISTING_ORPHAN,
-    KEPT_UNOWNED_ORPHAN,
+    record_found, render_entry_asset, skip_note, strip_init_only_policy_keys, synced_json,
+    update_context, work_records_baseline, ManagedNoMergeStep, ManagedStep, OrphanStep,
+    PendingResolution, RenderedAsset, KEPT_MODIFIED_ORPHAN, KEPT_NOT_A_FILE_ORPHAN,
+    KEPT_PREEXISTING_ORPHAN, KEPT_UNOWNED_ORPHAN,
 };
 use crate::scaffold::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest};
 use crate::scaffold::state::{
@@ -526,8 +526,9 @@ impl Planner<'_> {
                 let baseline = self.read(&Baseline::rel(dest))?;
                 match current {
                     None => {
+                        let written = strip_init_only_policy_keys(dest, &rendered)?;
                         self.adopt(entry, &rendered);
-                        self.write(dest, rendered);
+                        self.write(dest, written);
                     }
                     Some(current) if is_json => {
                         let (next, _) =

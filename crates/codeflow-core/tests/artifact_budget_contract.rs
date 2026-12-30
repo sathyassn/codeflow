@@ -577,7 +577,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "shortcut rule",
-                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up task and its owner",
+                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up task, with its owner and date",
             ),
             (
                 "shortcut never weakens a security control",
@@ -1265,7 +1265,7 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "missing gate",
-                "is a missing gate, never a pass: name it with its owner and follow-up task, and keep the PR draft only when the host requires that check.",
+                "is a missing gate, never a pass: name it with its owner, date and follow-up task, and keep the PR draft only when the host requires that check.",
             ),
             (
                 "findings in the readiness report",
@@ -1402,14 +1402,13 @@ fn no_shipped_text_says_that_a_push_runs_the_quick_tests() {
     assert!(!push_test_claims("The pre-push hook's\nquick run counts.").is_empty());
 }
 
-/// Phrases that plan work by a day of its own (TSK-1837).
+/// Phrases that plan work by a day of its own (TSK-1837). Deferred-repair
+/// accountability ("owner, a date and a follow-up task" / "by a named date")
+/// stays required and is not a planned-work day.
 const OWN_DAY_PHRASES: &[&str] = &[
-    "owner and a date",
-    "owner and date",
     "a target date says",
     "milestone scenario:",
     "within a few days",
-    "fix by a named date",
     "merge windows",
     "a milestone date comes",
 ];
@@ -1505,7 +1504,7 @@ fn shipped_text_plans_by_order_not_by_a_day() {
             "the allowed claim `{words}` in {file} no longer matches"
         );
     }
-    assert!(!own_day_claims("an owner and a\ndate").is_empty());
+    assert!(!own_day_claims("a target date\nsays when").is_empty());
     for planned in [
         "Start this task on Friday.",
         "Begin the allocation at 09:00.",
@@ -1514,12 +1513,13 @@ fn shipped_text_plans_by_order_not_by_a_day() {
         "Merge by 9 pm.",
         "Hold the merge until Monday.",
         "The last task starts at 09:00.",
-        "We ship [4.3.0] and fix by a named date.",
+        "We ship [4.3.0] within a few days.",
     ] {
         assert!(!own_day_claims(planned).is_empty(), "{planned}");
     }
     for allowed in [
         "Use a named date for the public release.",
+        "Ship with an owner, a date and a follow-up task.",
         "Codex unverified, last probed at 14:05.",
         "A sitting set by the release owner at 13:00.",
     ] {
@@ -2623,7 +2623,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("intake record home", "go in the PR Summary or the design note"),
             ("cause and class", "Name the mechanism with file:line and the defect class"),
             ("sibling sweep", "Search for the class wherever the rule reaches (this tree, the shipped copies adopters receive, the docs and records that state the rule) and list every site"),
-            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a follow-up task"),
+            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner, a date and a follow-up task"),
             ("group by cause", "become one unit with one design before anyone branches"),
             (
                 "design first for rule mechanisms",

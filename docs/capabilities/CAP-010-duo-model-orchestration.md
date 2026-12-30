@@ -303,12 +303,10 @@ With tracking on, `codeflow ci` classifies every pull request as one of:
 Related rules:
 
 - With tracking on, a pull request that names no task and no epic, on a
-  branch that carries none, draws a warning and is judged as code:
-  docs-only work passes, and product work blocks without a task whose
-  journey criterion covers it. A release range, an `integration/` branch
-  and a change covered by a secret-scan exemption are still refused
-  without one. The `Task: none` route is gone, and
-  `git.direct_changes` is accepted and ignored.
+  branch that carries none, is refused (every pull request names its task or
+  epic). A release range, an `integration/` branch and a change covered by a
+  secret-scan exemption are also refused without one. The `Task: none` route
+  is gone, and `git.direct_changes` is accepted and ignored.
 - Where tracking is inactive, the `Task:` line names the harness's tracked
   unit.
 - The range is one diff from the merge-base, and tracking is read at the
@@ -678,8 +676,10 @@ For active CodeFlow durable work, the flow is on
 
 - one planning change at the breakdown
 - one pull request per task from `task/TSK-NNN-<slug>`
-- reviewed heads landing in small checked batches; the full test runs
-  nightly
+- reviewed heads landing in small checked batches on an integration line
+  (targeted, quick and candidate checks); the long suites run nightly, and
+  every merge to `main` (including a pull request that holds only records)
+  runs the full test on the exact version merged
 - the operator merging `main`
 
 CodeFlow is the natural authority for finite repo-local gated work. Project

@@ -202,9 +202,9 @@ reviewer; another task's criteria are never changed from this PR.
                                    | no               | yes
                                    v                  v
                                  reviewed head     cut the work smaller, or let it
-                                                   go out with an owner and a follow-up task
-                                                   for the repair; privacy, security
-                                                   and data loss hold the merge
+                                                   go out with an owner, a date and a
+                                                   follow-up task for the repair; privacy,
+                                                   security and data loss hold the merge
 
  PER BATCH
  reviewed heads (small, in dependency order)
@@ -245,8 +245,11 @@ reviewer; another task's criteria are never changed from this PR.
   speed".
   The candidate, the combined version itself, is checked before the line
   moves (`codeflow integrate`, or the line pull request's hosted checks);
-  the members' own checks do not replace that. No full test is owed for
-  each candidate; the full test runs nightly.
+  the members' own checks do not replace that. For a batch candidate on an
+  integration line, targeted tests, the quick gate and the candidate's own
+  checks are enough, and the long suites run at night; before every merge to
+  `main` (including a pull request that holds only records), run the full
+  test on the exact version merged.
 - Before review, merge the latest head of the task's declared target into its
   branch and resolve conflicts on the task branch
   (`.codeflow/rules/worktrees.md` "Where a branch starts").

@@ -863,7 +863,7 @@
             "Understand it first, then decide",
             "fix it before shipping",
             "Bring them three options and a recommendation",
-            "it gets one follow-up task with an owner"
+            "it gets one follow-up task with an owner and a date"
           ]
         },
         {
@@ -2102,7 +2102,7 @@
             "current dependency or blocker controlling the accepted outcome explicit",
             "Fix a clear, safe, local, in-scope",
             "improvement while context is warm when validation is bounded",
-            "without an owner and a follow-up task does not count",
+            "without an owner, a date and a follow-up task does not count",
             "Remediation effort informs sequencing, never severity",
             "Nothing material found",
             "never farm issues"
@@ -2123,7 +2123,7 @@
           "markers": [
             "List blockers and majors in consequence order",
             "`fix now`, `track once`",
-            "with an owner and a follow-up task",
+            "with an owner, a date and a follow-up task",
             "Blocking is empty"
           ]
         },
@@ -2332,7 +2332,7 @@
     {
       "id": "CF-QA-014",
       "level": "hard",
-      "statement": "A hotfix or other deliberate shortcut, a known-worse shape chosen over the durable one, is allowed only with a code comment at the site naming the shortcut and its tracked follow-up, and the follow-up task has an owner; an unmarked shortcut is under-design that review refuses. A shortcut never weakens a guard, hook, gate, policy, credential path, input validation or other security control; those stay under \"Match the gate\".",
+      "statement": "A hotfix or other deliberate shortcut, a known-worse shape chosen over the durable one, is allowed only with a code comment at the site naming the shortcut and its tracked follow-up task, with its owner and date; an unmarked shortcut is under-design that review refuses. A shortcut never weakens a guard, hook, gate, policy, credential path, input validation or other security control; those stay under \"Match the gate\".",
       "sources": [
         {
           "path": ".codeflow/rules/workflow-discipline.md",
@@ -2955,7 +2955,7 @@
           "path": ".agents/skills/cf-ship/references/pr-evidence.md",
           "markers": [
             "Paste the local full gate summary with the head SHA, and name each hosted job that never ran with the reason the tool gave.",
-            "is a missing gate, never a pass: name it with its owner and follow-up task"
+            "is a missing gate, never a pass: name it with its owner, date and follow-up task"
           ]
         },
         {

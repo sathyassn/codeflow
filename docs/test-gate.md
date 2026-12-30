@@ -265,7 +265,7 @@ target and no `codeflow validate --docs`, so a push is a backup; cite
 `codeflow test --mode quick` when the pull request is made ready. It blocks
 under the `git.test_gate_on_push` policy key, which this repository sets to
 `block`; any check whose effective policy level is `block` still stops the
-push when `git.test_gate_on_push` warns.
+push when `git.test_gate_on_push` is `warn` or `off`.
 
 - The range is bound to what is pushed.
 - An existing protected or `integration/` branch starts at its advertised tip.

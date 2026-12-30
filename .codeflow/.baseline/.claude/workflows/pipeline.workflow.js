@@ -132,7 +132,7 @@ const SECURITY_VERDICT = {
 let attempts = 0; // build executions — the shared rework budget counts these
 const ctx = { analysis: '', spec: '', findings: [], buildSummary: '' };
 
-const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A check the host requires must have passed. A full test that is owed must have run to its end on exactly this version, with a decision on each failed test. Settled means a recorded decision with an owner and a follow-up task; never make it yourself. Without that, the merge waits. A release tag needs a full run that passed.';
+const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A check the host requires must have passed. A full test that is owed must have run to its end on exactly this version, with a decision on each failed test. Settled means a recorded decision with an owner, a date and a follow-up task; never make it yourself. Without that, the merge waits. A release tag needs a full run that passed.';
 
 // Independent gate stage: evidence-required reviewer prompt mirroring the
 // validated run's reviewer shape. Defaults to the cf-reviewer role and its
@@ -264,7 +264,7 @@ const STAGES = {
       'Run the affected targeted checks, then `codeflow test --mode essential --strict` when a target in `.codeflow/test-config.json` defines an `essential` mode, else `codeflow test --mode quick --strict`; say which ran and report the exact exit code as a finding; a nonzero exit is changes_requested unless each failed test is settled. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: a no-op is not-verified, report it as changes_requested, never approved.',
       `Then check every acceptance criterion one by one, citing evidence per criterion in findings:\n${CRITERIA}`,
       SETTLED,
-      "Verdict 'approved' only when targeted checks and that gate ran green or each failure is settled (never on a NoTargets/no-op run) and every criterion is met or settled. No full test is owed for each landing batch; the full test runs nightly.",
+      "Verdict 'approved' only when targeted checks and that gate ran green or each failure is settled (never on a NoTargets/no-op run) and every criterion is met or settled. For an integration-line batch, targeted checks and the candidate gate are enough and the long suites run nightly; before every merge to main (including a records-only pull request), the full test runs on that exact version.",
     ].filter(Boolean).join('\n\n'),
   },
 };
@@ -325,7 +325,7 @@ while (i < PRESET.length) {
       throw new Error(`pipeline: '${name}' requested changes but the preset has no build stage to rework into — ${out.findings.join('; ')}`);
     }
     if (attempts >= MAX_REWORK) {
-      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; cut the work smaller, or let it go out with an owner and a follow-up task for the repair; privacy, security and loss of data still hold the merge; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
+      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; cut the work smaller, or let it go out with an owner, a date and a follow-up task for the repair; privacy, security and loss of data still hold the merge; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
     }
     log(`rework (attempt ${attempts}, ${name}): ${out.findings.join('; ')}`);
     i = back;

@@ -1583,7 +1583,8 @@ fn update_entry(
         },
         Ownership::UserOwned => {
             if !exists {
-                write_dest(root, entry, &rendered)?;
+                let written = strip_init_only_policy_keys(&entry.dest, &rendered)?;
+                write_dest(root, entry, &written)?;
                 record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
                 Baseline::write(root, &entry.dest, &rendered)?;
                 report.file(&entry.dest, Action::Added);
@@ -2078,6 +2079,47 @@ fn remove_deprecated_keys(
 /// omits them: existing 4.3.1 projects without `git.pr_one_task` keep `warn`
 /// (`GitPolicy::default`), while new projects start at `block`.
 const INIT_ONLY_POLICY_KEYS: &[&str] = &["git.pr_one_task"];
+
+/// Strip [`INIT_ONLY_POLICY_KEYS`] when `codeflow update` writes a missing
+/// `.codeflow/policy.json`, so an existing project whose policy file was absent
+/// receives the same `update` defaults as an existing project whose file omits
+/// those keys (leaving `git.pr_one_task: "block"` to fresh `codeflow init`).
+pub(super) fn strip_init_only_policy_keys(
+    dest: &str,
+    rendered: &str,
+) -> Result<String, ScaffoldError> {
+    if dest != ".codeflow/policy.json" {
+        return Ok(rendered.to_string());
+    }
+    let mut value: serde_json::Value = serde_json::from_str(rendered)?;
+    let mut edited = Some(rendered.to_string());
+    let mut removed_any = false;
+    for key_path in INIT_ONLY_POLICY_KEYS {
+        let segments: Vec<&str> = key_path.split('.').collect();
+        let Some((leaf, parents)) = segments.split_last() else {
+            continue;
+        };
+        let parent = parents
+            .iter()
+            .try_fold(&mut value, |node, segment| node.get_mut(*segment));
+        if parent
+            .and_then(serde_json::Value::as_object_mut)
+            .is_some_and(|obj| obj.remove(*leaf).is_some())
+        {
+            removed_any = true;
+            edited = edited.and_then(|text| json_edit::remove_member_line(&text, &segments));
+        }
+    }
+    if !removed_any {
+        return Ok(rendered.to_string());
+    }
+    if let Some(preserved) = edited.and_then(|text| json_edit::verified(text, &value)) {
+        return Ok(preserved);
+    }
+    let mut text = serde_json::to_string_pretty(&value)?;
+    text.push('\n');
+    Ok(text)
+}
 
 fn add_new_keys(
     user: &mut serde_json::Value,

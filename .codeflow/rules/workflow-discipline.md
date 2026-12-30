@@ -76,13 +76,13 @@ during development, not only before a merge. Take the points in order; 5 and
 3. **Required.** A "must" criterion or key requirement is not met, or the
    owner (the operator) or a project team member wants it fixed now. Do not
    ship it quietly. Bring them three options and a recommendation: fix now,
-   ship and fix in a named follow-up task, or change the requirement. They decide; if
+   ship and fix in a named follow-up task by a named date, or change the requirement. They decide; if
    they differ, the owner does. Before the merge each "must" criterion is met
-   or has a recorded decision to ship, with an owner and a follow-up task. Other work
+   or has a recorded decision to ship, with an owner, a date and a follow-up task. Other work
    goes on. A show stopper never gets these options.
 4. **Everything else ships and is fixed after,** once the fault is known to
    be small; until then point 6 applies. The lead (the primary) decides, and
-   the reviewer checks the decision. Before the merge it gets one follow-up task with an owner, and one plain line in the pull request, plus one in the
+   the reviewer checks the decision. Before the merge it gets one follow-up task with an owner and a date, and one plain line in the pull request, plus one in the
    release notes if users can notice it.
 5. **The environment failed, not the product:** a browser that does not
    start, no runner, a full disk. Run the check elsewhere and repair the
@@ -90,19 +90,19 @@ during development, not only before a merge. Take the points in order; 5 and
    evidence, not a failed test. A pass elsewhere on the same version is
    evidence for the team; a check the host requires must show its own result
    at the host. A check that ran nowhere on this version is still owed, with
-   an owner and a follow-up task.
+   an owner, a date and a follow-up task.
 6. **Not clear yet,** a check or a finding: the merge of the part it touches
    waits from the start; other work goes on. After 15 minutes ask a second
    model. The lead says when it is clear, and the reviewer checks it. Never
    run the same thing again unchanged.
 
-"Fix later" without an owner and a follow-up task does not count. When the same small
+"Fix later" without an owner, a date and a follow-up task does not count. When the same small
 flaw was put off twice, the project team decides before it is put off again;
 if they do not agree, the owner does. When planning, mark each acceptance
 criterion "must" or "can follow"; an unmarked one counts as "must".
 
 A check the host requires must pass, always: repair or correct it, never
-bypass it. A decision with an owner and a follow-up task can settle only a missed
+bypass it. A decision with an owner, a date and a follow-up task can settle only a missed
 criterion, a small fault or a check that is not required. Agreement between
 models never turns a red check green.
 
@@ -210,7 +210,7 @@ say why not; the written rule wins over a precedent; when nothing exists
 yet, choose the boundary the repository will have to live with. A hotfix or
 other deliberate shortcut, a known-worse shape chosen over the durable one,
 is allowed only when a code comment at the site names the shortcut and its
-tracked follow-up task and its owner; an unmarked shortcut is
+tracked follow-up task, with its owner and date; an unmarked shortcut is
 under-design and a reviewer refuses it. A shortcut never weakens a guard,
 hook, gate, policy, credential path, input validation or other security
 control; those stay under "Match the gate".
@@ -276,9 +276,10 @@ should wait for a long test after every merge. These rules follow:
   before a merge to `main`; targeted, quick and candidate checks for an
   integration line), and the test a release needs on its exact commit.
   Evidence counts only for the version it ran on, so a changed version needs
-  new evidence. A pull request that changes only records runs the short
-  checks. `codeflow integrate` still runs every target on its candidate, and
-  the shipped CI runs the full test whenever no short test would run.
+  new evidence. Every merge to `main`, including a pull request that changes
+  only records, owes the full test on that exact version. `codeflow integrate`
+  still runs every target on its candidate, and the shipped CI runs the full
+  test whenever no short test would run.
 - **A time limit is at least twice the longest measured time.** This holds for
   one test and for a whole hosted job. The limit is there to stop a test that
   hangs, and a slow machine must not reach it. `codeflow test` warns when a
@@ -453,7 +454,7 @@ lowers materiality. Everything else is a **nit**: style, naming and wording
 with no such reading, structure preference, or an alternative with no
 demonstrated defect; it never holds the merge. Each finding gets one
 disposition in the findings record: `fix now`, `track once` (the guide's task
-with an owner and a follow-up task, which small flaws can share), or `drop` with the
+with an owner, a date and a follow-up task, which small flaws can share), or `drop` with the
 reason. Every finding of a review lives in one findings record linked from
 the PR's review row: the reviewer's verdict, with the disposition and
 evidence of each finding added to it.
@@ -464,7 +465,7 @@ repair and one check of the repair. If that check still finds a material
 fault, there is no second repair of the same unit. The lead chooses:
 
 - cut the work smaller, so that the faulty part stays out; or
-- let it go out with a task for the repair that names an owner and its place in the order,
+- let it go out with a task for the repair that names an owner, a date and its place in the order,
   and one plain line in the pull request. A missed "must" criterion also
   needs its decision under point 3 of the guide.
 

@@ -876,7 +876,6 @@ fn run_checks(args: &CiArgs) -> i32 {
     // Track what actually executed — the summary must not claim more.
     let mut ran: Vec<&str> = Vec::new();
     let mut skipped: Vec<&str> = Vec::new();
-    let policy_only = args.run_level.is_some_and(|level| !level.is_active());
 
     let fail_on_timeout = |tagged: &mut Vec<TaggedViolation>,
                            ran: &[&str],
@@ -991,43 +990,41 @@ fn run_checks(args: &CiArgs) -> i32 {
     // target already carries is not this change's. The step exists only where
     // the project turned the check on and the range resolved; the commit row
     // has already reported a range that did not.
-    if !policy_only {
-        if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
-            let step = StepGuard::start(
-                "changelog",
-                step_timeout,
-                arm_watchdog,
-                Duration::ZERO,
-                args.blocking_rules_out.as_deref(),
-            );
-            changelog::dispatch(
-                &root,
-                git.changelog_standard,
-                base,
-                &head,
-                changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
-                &mut tagged,
-                &mut ran,
-            );
-            if let Err(violation) = step.finish(None) {
-                return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
-            }
-        }
-
-        // What this change does to the workflows is base..head; the wider
-        // commit range `--commits-from` selects (pre-push) also holds commits
-        // the target already carries, whose workflow edits are not this one's.
+    if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
         let step = StepGuard::start(
-            "workflow-change",
+            "changelog",
             step_timeout,
             arm_watchdog,
             Duration::ZERO,
             args.blocking_rules_out.as_deref(),
         );
-        workflow_change::dispatch(&root, base_sha.as_deref(), &head, &mut tagged, &mut ran);
+        changelog::dispatch(
+            &root,
+            git.changelog_standard,
+            base,
+            &head,
+            changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
+            &mut tagged,
+            &mut ran,
+        );
         if let Err(violation) = step.finish(None) {
             return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
         }
+    }
+
+    // What this change does to the workflows is base..head; the wider
+    // commit range `--commits-from` selects (pre-push) also holds commits
+    // the target already carries, whose workflow edits are not this one's.
+    let step = StepGuard::start(
+        "workflow-change",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
+    workflow_change::dispatch(&root, base_sha.as_deref(), &head, &mut tagged, &mut ran);
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
     }
 
     let step = StepGuard::start(
@@ -1107,30 +1104,6 @@ fn run_checks(args: &CiArgs) -> i32 {
                 return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
             }
         }
-    }
-
-    if policy_only {
-        let step = StepGuard::start(
-            "branch-naming",
-            step_timeout,
-            arm_watchdog,
-            Duration::ZERO,
-            args.blocking_rules_out.as_deref(),
-        );
-        if let Err(violation) =
-            run_branch_naming_step(git, &branch, step, &mut tagged, &mut ran, &mut skipped)
-        {
-            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
-        }
-        settle_watched_paths(&mut tagged, pr_body.as_deref());
-        if let Some(running) = args.run_level {
-            run_under(running, &judging.raw, &mut tagged);
-        }
-        if let Some(out) = &args.blocking_rules_out {
-            write_blocking_rules(out, &tagged);
-        }
-        flush_stdout();
-        return report(&tagged, &ran, &skipped);
     }
 
     let step = StepGuard::start(
@@ -1522,7 +1495,7 @@ fn settle_watched_paths(tagged: &mut Vec<TaggedViolation>, body: Option<&str>) {
     }
 }
 
-/// Run the branch-naming step, shared between full CI and policy-only push runs.
+/// Run the branch-naming step.
 fn run_branch_naming_step(
     git: &GitPolicy,
     branch: &str,

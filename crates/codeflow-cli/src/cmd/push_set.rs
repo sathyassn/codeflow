@@ -243,27 +243,10 @@ fn judging_source(target: &str, tip: &str, defaults: bool) -> String {
     }
 }
 
-/// Whether `policy` has any push-applicable policy rule at `block`, so
-/// blocking commit, conflict-marker, path, or branch rules still run even
-/// when `git.test_gate_on_push` is inactive.
-fn has_blocking_push_policy(policy: &GitPolicy) -> bool {
-    use codeflow_core::hooks::PolicyLevel::Block;
-    policy.commit_format == Block
-        || policy.commit_length_level() == Block
-        || policy.commit_body == Block
-        || (!policy.commit_ticket_keys.is_empty() && policy.commit_ticket_required == Block)
-        || (!policy.commit_required_footers.is_empty() && policy.commit_footer_level() == Block)
-        || policy.ai_attribution == Block
-        || policy.commit_emoji == Block
-        || policy.policy_characters == Block
-        || policy.conflict_markers == Block
-        || policy.path_policy == Block
-        || policy.max_file_bytes.is_some()
-        || policy.branch_naming == Block
-}
-
 /// Select the judging policy and status line for one pushed branch, or record
-/// why `codeflow ci` does not run for it.
+/// why `codeflow ci` does not run for it. Even when `git.test_gate_on_push`
+/// is inactive (`off` or `allow`), `codeflow ci` still runs under that level
+/// so rules at `block` and always-blocking checks keep their refusal at push.
 fn select_branch_policy(
     root: &Path,
     r: &PushRef,
@@ -271,7 +254,7 @@ fn select_branch_policy(
     judged: &Judged,
     destination: &Destination<'_>,
     report: &mut StageReport,
-) -> Option<(GitPolicy, String, bool)> {
+) -> Option<(GitPolicy, String)> {
     let shown_branch = display_text(branch);
     match judged {
         Judged::Target {
@@ -281,24 +264,17 @@ fn select_branch_policy(
             defaults,
         } => {
             let which = judging_source(target, tip, *defaults);
-            let gate_active = policy.test_gate_on_push.is_active();
-            if !gate_active && !has_blocking_push_policy(policy) {
-                report.status.push(format!(
-                    "`codeflow ci` did not run for '{shown_branch}': {which}, the destination's default branch and the candidate authority, turns the push check off; the hosted job on the pull request's target is the enforcement"
-                ));
-                return None;
-            }
-            let note = if gate_active {
+            let note = if policy.test_gate_on_push.is_active() {
                 format!(
                     "`codeflow ci` judges '{shown_branch}' with {which}, the destination's default branch: a candidate authority, not a known pull request target; the hosted job on the real target is the enforcement"
                 )
             } else {
                 format!(
-                    "`codeflow ci` checks blocking policy rules for '{shown_branch}' with {which}, the destination's default branch, although git.test_gate_on_push is {}",
+                    "`codeflow ci` checks blocking rules for '{shown_branch}' with {which}, the destination's default branch, although git.test_gate_on_push is {}",
                     policy.test_gate_on_push
                 )
             };
-            Some(((**policy).clone(), note, gate_active))
+            Some(((**policy).clone(), note))
         }
         Judged::Invalid { target, tip, why } => {
             report.violations.push(Violation::always_blocking(
@@ -364,7 +340,7 @@ fn run_ci_ranges(
                 continue;
             }
         };
-        let Some((policy, judging, gate_active)) =
+        let Some((policy, judging)) =
             select_branch_policy(root, r, branch, &judged, destination, report)
         else {
             continue;
@@ -381,18 +357,14 @@ fn run_ci_ranges(
             args.extend(["--pushed-ref", &r.remote_ref]);
             // Range boundaries can be unnamed merge bases. Pass destination
             // intent separately so CI does not infer it from coincident refs.
-            let into_arg = if gate_active {
-                ci_target(root, r, branch, &judged, destination, report)?
-                    .map(|target| format!("--into={target}"))
-            } else {
-                None
-            };
+            let into = ci_target(root, r, branch, &judged, destination, report)?;
+            let into_arg = into.map(|target| format!("--into={target}"));
             // The push's target is the branch itself: its current tip's
             // baseline list governs the record check, not the boundary's,
             // which can be another line's tip. A new branch or an empty
             // range (`base == head`, e.g. pure default-branch FF) keeps the
             // base.
-            if gate_active && base != r.local_sha {
+            if base != r.local_sha {
                 if let Some(tip) = existing_tip(root, r)? {
                     args.extend(["--baseline-from", tip]);
                 }
@@ -408,7 +380,7 @@ fn run_ci_ranges(
             // default target (SPC-013 R-120), from the advertisement the
             // hook already holds.
             let mut input = None;
-            if let Some(url) = destination.url.filter(|_| gate_active) {
+            if let Some(url) = destination.url {
                 args.extend(["--destination", url]);
                 if let Ok(listed) = destination.listing(root) {
                     args.push("--advertisement-stdin");

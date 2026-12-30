@@ -257,17 +257,19 @@ to `main` reuse its pull request's run. Rulings 3 and 4 are unchanged:
 4. Each failed test is decided by the guide, "When a check fails or an issue
    turns up" in `.codeflow/rules/workflow-discipline.md` (operator,
    2026-12-22). It replaces the bar of zero failing tests here and below. A
-   release tag still needs a passed full run on its exact commit. A
-   records-only pull request runs the short checks only. There is no merge
-   queue and no hosted trigger on a line.
+   release tag still needs a passed full run on its exact commit. Every merge
+   to `main`, including a records-only pull request, owes the full test on
+   that exact version. There is no merge queue and no hosted trigger on a
+   line.
 
 How the rulings apply:
 
 - **A skipped heavy job is never proof**, on a pull request, on a push or
   on the nightly run.
 - **The daily records sync pull request** into `main`, which brings the
-  lines' landed records to `main`, runs the short checks only. It never
-  counts as a proof pull request.
+  lines' landed records to `main`, runs the short checks at GitHub and still
+  owes a local or manual full run on its exact head before merging to `main`.
+  It never counts as a proof pull request.
 
 The table below is what the workflows run. One row still says "while `main`
 is relaxed", as the table in ADR-0097 does; ruling 1 makes that row

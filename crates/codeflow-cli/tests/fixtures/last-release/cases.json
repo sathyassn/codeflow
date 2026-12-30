@@ -2361,6 +2361,192 @@
      "refused": "the record has a journey criterion"
     }
    ]
+  },
+  {
+   "name": "ci --run-level off still refuses an unclassified pull request",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "feat/x"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "feat/x",
+      "--run-level",
+      "off",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\n## Changes\n- one\n\n## Testing\n- test\n"
+     ],
+     "refused": "no `Task:` line"
+    }
+   ]
+  },
+  {
+   "name": "ci --run-level allow still refuses a request text with a coordination ledger id",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--run-level",
+      "allow",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\nCloses FU-001.\n"
+     ],
+     "refused": "coord.ledger_citation"
+    }
+   ]
+  },
+  {
+   "name": "ci --run-level off still refuses a blocked task missing its Blocker section",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "project-management/tasks/TSK-001.md",
+     "text": "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work TSK-001\"\nstatus: blocked\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-09-26\n---\n\n# TSK-001: work\n\n## Description\n\nWork.\n\n## Acceptance Criteria\n\n- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n\n## Closeout\n\nPending.\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "docs(records): mark TSK-001 blocked"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--run-level",
+      "off"
+     ],
+     "refused": "needs a `## Blocker`"
+    }
+   ]
+  },
+  {
+   "name": "ci --run-level allow still refuses a blocking PR body check",
+   "steps": [
+    {
+     "git": [
+      "switch",
+      "-q",
+      "-c",
+      "task/TSK-001-work"
+     ]
+    },
+    {
+     "write": "src/lib.rs",
+     "text": "pub fn work() {}\n"
+    },
+    {
+     "git": [
+      "add",
+      "-A"
+     ]
+    },
+    {
+     "git": [
+      "commit",
+      "-q",
+      "-m",
+      "feat: change the code"
+     ]
+    },
+    {
+     "codeflow": [
+      "ci",
+      "--base",
+      "main",
+      "--head",
+      "HEAD",
+      "--branch",
+      "task/TSK-001-work",
+      "--run-level",
+      "allow",
+      "--pr-body",
+      "## Summary\nA change.\n\n- one change\n\nTask: TSK-001\n\n## Changes\n- one\n\n## Testing\n- test\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+     ],
+     "refused": "git.ai_attribution"
+    }
+   ]
   }
  ]
 }

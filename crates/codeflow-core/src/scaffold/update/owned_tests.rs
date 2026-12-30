@@ -536,3 +536,62 @@ fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
         }
     }
 }
+
+/// An update on an existing project whose `.codeflow/policy.json` is absent
+/// omits init-only keys (`git.pr_one_task`) in both the live write and
+/// `update --plan`, keeping `git.pr_one_task = "block"` for fresh `init` only.
+#[test]
+fn update_and_plan_without_policy_file_omit_init_only_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join("scaffold-manifest.toml"),
+        "schema_version = 1\n\n[[entry]]\nsrc = \"policy.json\"\ndest = \".codeflow/policy.json\"\nownership = \"user-owned\"\ntiers = [\"minimal\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        base.join("policy.json"),
+        "{\n  \"schema_version\": 1,\n  \"git\": {\n    \"commit_format\": \"block\",\n    \"pr_one_task\": \"block\"\n  }\n}\n",
+    )
+    .unwrap();
+    let source = DirSource::new(dir.path());
+
+    let root = dir.path().join("project");
+    project(&root, "4.3.1", None);
+    assert!(!root.join(POLICY).exists());
+
+    let planned = super::plan::plan(&source, &root, "4.4.0").unwrap();
+    assert!(
+        planned
+            .paths
+            .iter()
+            .any(|p| p.path == POLICY && p.action == super::plan::PlanAction::Add),
+        "{planned:?}"
+    );
+    assert!(!root.join(POLICY).exists(), "plan must not write policy");
+
+    let report = run(&source, &root).unwrap();
+    assert!(
+        report
+            .files
+            .iter()
+            .any(|f| f.dest == POLICY && f.action == Action::Added),
+        "{report:?}"
+    );
+    let written = read(&root, POLICY);
+    let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(parsed["git"]["commit_format"], "block", "{written}");
+    assert!(
+        parsed["git"].get("pr_one_task").is_none(),
+        "update without policy must omit init-only git.pr_one_task: {written}"
+    );
+
+    // After the update ran, planning again sees zero change to `.codeflow/policy.json`,
+    // proving the plan and live update compute the exact same stripped bytes.
+    let replanned = super::plan::plan(&source, &root, "4.4.0").unwrap();
+    assert!(
+        !replanned.paths.iter().any(|p| p.path == POLICY),
+        "plan after update must match live stripped policy: {replanned:?}"
+    );
+}

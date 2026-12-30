@@ -164,7 +164,7 @@ keep their settings.
 ### Changed
 
 <!-- codeflow:release-impact minor -->
-- **Work runs by its order and needs, not by a planned day.** The shipped templates, rules and skills say: ready work starts at once, an estimate is agent hours left, and a day stands only where the user or an outside party sets it, with who set it named. A deferred repair names an owner and a follow-up task instead of a date, and the epic estimate gives the remaining hours, the order and any outside dates in place of a milestone date.
+- **Work runs by its order and needs, not by a planned day.** The shipped templates, rules and skills say: ready work starts at once, an estimate is agent hours left, and a day stands only where the user or an outside party sets it, with who set it named. A deferred repair names an owner, a date and a follow-up task, and the epic estimate gives the remaining hours, the order and any outside dates in place of a milestone date.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow validate --docs` warns when a new record plans by a day of its own.** An open task or epic created from 27 December 2026 whose `## Estimate` holds a milestone date, or a day that names nobody who set it, gets a warning with the form to use. Only a real calendar day counts, each day needs its own source, and the warning shows the line without its HTML comment. Older records give the same result as before.
@@ -322,7 +322,7 @@ keep their settings.
   that omit the key keep `"warn"` as in 4.3.1; `"block"` refuses in hooks, CLI
   and hosted checks. In `pre-push`, any check whose effective policy level is
   `"block"` still stops the push even when `git.test_gate_on_push` is set to
-  `"warn"`. The four commit and hygiene defaults (`git.root_checkout_commits`,
+  `"warn"` or `"off"`. The four commit and hygiene defaults (`git.root_checkout_commits`,
   `git.commit_format`, `git.ai_attribution` and `git.commit_emoji`),
   unreadable pull request bodies, unclassified pull requests, ledger
   citations, `validate --docs` and lifecycle checks keep 4.3.1's refusal

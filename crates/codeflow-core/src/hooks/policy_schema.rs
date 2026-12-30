@@ -767,7 +767,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of CI's evidence check for tasks serving an epic journey.",
-        notes: "At block a stale review stops task completion, and an adopter-facing change without a journey criterion stops the pull request; at warn both only warn. Invalid transitions block at both levels. Missing Blocker or cancellation prose warns. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an acceptance criterion out of a task needs a reason in the pull request body (`work.criteria_removal`); without one it blocks at every level. Taking a `(must)` mark off warns. A task the branch adds itself is free, and a planning amendment keeps its own rules.",
+        notes: "At block a stale review stops task completion, and an adopter-facing change without a journey criterion stops the pull request; at warn both only warn. Invalid transitions and missing Blocker or cancellation prose block at both levels. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an acceptance criterion out of a task needs a reason in the pull request body (`work.criteria_removal`); without one it blocks at every level. Taking a `(must)` mark off warns. A task the branch adds itself is free, and a planning amendment keeps its own rules.",
     },
     KeySpec {
         path: "git.work_planning",

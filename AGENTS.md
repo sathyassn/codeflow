@@ -51,7 +51,7 @@ Delivery, in the order work moves:
 | verify | Drive the real journey. Report gaps. Run `codeflow validate --docs` for docs and records. | `workflow-discipline.md` "Prove it at every surface" |
 | open a PR | One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. Name `Task: TSK-NNN` or the epic. Complete acceptance last. Include standing reviews. | MUST OPEN `/cf-ship` steps 2 to 4 (truth updates and release impact); MUST OPEN `.agents/skills/cf-ship/references/pr-evidence.md` (the body `codeflow ci` reads) |
 | review | Cite criteria, gates, findings and gaps. Effort never lowers severity. Dispose of every finding. Include standing reviews. | `workflow-discipline.md` "Review verdicts" stages, sibling sweep and security; MUST OPEN `/cf-review` (review and test quality); `cf-reviewer` for the same-family fallback agent and verdict format; `/cf-consult` for the other lineage |
-| receive findings | Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with one follow-up task with an owner. Privacy, security and data loss hold the merge. | `workflow-discipline.md` "When a check fails or an issue turns up"; `.agents/skills/cf-model-orchestrator/resources/quality/findings.md` "Review rounds" |
+| receive findings | Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with an owner, a date and a follow-up task. Privacy, security and data loss hold the merge. | `workflow-discipline.md` "When a check fails or an issue turns up"; `.agents/skills/cf-model-orchestrator/resources/quality/findings.md` "Review rounds" |
 | land a batch | One ordered batch of all ready PRs per line. Re-review hand-resolved product hunks. Check the combined candidate. Red: diagnose first; drop a member only when evidence blames it. | MUST OPEN `/cf-method` "Managing a body of work" (landing modes and drift control) |
 | close the body of work | For the final PR to main, prove the epic, qualify once and run `codeflow epic status <id> complete`. The operator merges it. | `/cf-ship` steps 5 to 9 |
 | assess or release | Follow the project's release authority. Agents never publish or move tags. | `.agents/skills/cf-ship/references/release-policy.md` before impact, notes or publication |
@@ -179,10 +179,11 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
     landing, as the code they describe; never in a separate records-only
     pull request. One exception: the daily records sync pull request into
     `main` carries a snapshot of records already landed on their lines,
-    with their reviewed line evidence. It runs the short checks only, never
-    counts as a proof pull request, and is never the first pull request
-    after a switch-on that a proof needs. A record states "landed on its
-    line" separately from "code on `main`".
+    with their reviewed line evidence. It runs the short checks at GitHub,
+    still owes a local or manual full run on its exact head before merging to
+    `main`, never counts as a proof pull request, and is never the first pull
+    request after a switch-on that a proof needs. A record states "landed on
+    its line" separately from "code on `main`".
   - The named routing exceptions stand: EPC-022's milestone checkpoint
     pull requests (ADR-0102) and an adopter's unmarked lines on their
     shipped route.

@@ -299,7 +299,7 @@ Plan settlement and review each take one review, one repair and one check of
 the repair (CodeFlow ADR-0076, note of 2026-12-23). A repeated attempt
 without a new hypothesis or changed evidence is not progress. When the check
 of a repair still finds a material fault, the work is cut smaller, or it goes
-out with an owner and a follow-up task for the repair; privacy, security and loss of
+out with an owner, a date and a follow-up task for the repair; privacy, security and loss of
 data still hold the merge. Neither closes the finding: it stays open until it
 is fixed. If two seats then still
 disagree on a reversible choice inside the accepted outcome, the Claude

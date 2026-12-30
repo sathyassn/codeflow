@@ -1334,9 +1334,12 @@ fn task_record_additions(
             Ok((own, siblings)) => {
                 // 4.3.1 refused two closeouts in one request at the
                 // `git.work_records` level, since each changed the result
-                // the other's review named; a sibling closeout follows
-                // `git.pr_one_task`.
-                let level = if own { anchor.records } else { anchor.one_task };
+                // the other's review named. It took a sibling's alone.
+                let level = if own {
+                    anchor.records
+                } else {
+                    PolicyLevel::Warn
+                };
                 for sibling in siblings {
                     let message = format!("the request for {task_id} also completes {sibling}");
                     if level == PolicyLevel::Block {

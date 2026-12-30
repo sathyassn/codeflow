@@ -667,7 +667,7 @@ fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
     for id in &ids {
         complete(root, id, OWN_JOURNEY, &closeout);
     }
-    let result = ci_with(root, BRANCH, "Task: TSK-001, TSK-002");
+    let result = ci(root, BRANCH, "TSK-001");
     assert_blocks(
         &result,
         "the request packages work for several tasks",
@@ -681,9 +681,55 @@ fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
     write(root, "src/lib.rs", "pub fn after_review() {}\n");
     commit(root, "fix: edit product code after review");
     assert_blocks(
-        &ci_with(root, BRANCH, "Task: TSK-001, TSK-002"),
+        &ci(root, BRANCH, "TSK-001"),
         "the next code change makes the reviews stale",
         &["between the reviewed commit", "first: src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_task_request_with_two_tasks_on_the_task_line_is_refused_at_pr_one_task_block() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    code_change(root, BRANCH, "pub fn work() {}\n");
+    assert_blocks(
+        &ci_with(root, BRANCH, "Task: TSK-001, TSK-002"),
+        "two tasks on the Task line are refused when pr_one_task blocks",
+        &["work.classification", "not a list of distinct epics"],
+    );
+}
+
+#[test]
+fn a_sibling_closeout_warns_when_own_task_stays_open_and_blocks_when_own_task_completes() {
+    let dir = repo(
+        &[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)],
+        ", \"work_records\": \"block\"",
+    );
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-002", OWN_JOURNEY, &closeout);
+    let open_own = ci(root, BRANCH, "TSK-001");
+    assert_passes(
+        &open_own,
+        "a sibling closeout while the own task stays open warns even at pr_one_task block",
+    );
+    assert!(
+        open_own.1.contains("also completes TSK-002"),
+        "expected sibling closeout warning: {}",
+        open_own.1
+    );
+
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "completing both the own task and a sibling blocks at work_records block",
+        &["also completes TSK-002"],
     );
 }
 

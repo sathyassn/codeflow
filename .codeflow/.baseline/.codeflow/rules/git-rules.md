@@ -20,11 +20,13 @@ merge and ref backstops.
 
 **Rules of form warn by default.** A title or commit body that is too long
 or of another shape, a branch name outside the pattern, a missing pull
-request section, a Summary of another shape, work out of its planning order
-and more than one task in a pull request each print a note, and the work goes
-on. Fix the form when it costs nothing; never hold work for it. The commit
-type, AI attribution, emoji, secrets, protected branches and the test gate
-still refuse. A project that sets one of these keys to `block` in
+request section, a Summary of another shape and work out of its planning
+order each print a note, and the work goes on. Fix the form when it costs
+nothing; never hold work for it. More than one task in a pull request
+(`git.pr_one_task`) is refused in new projects (`block`) and warns in
+existing projects whose policy omits the key (`warn`). The commit type, AI
+attribution, emoji, secrets, protected branches and the test gate still
+refuse. A project that sets one of these keys to `block` in
 `.codeflow/policy.json` refuses it again.
 
 Installed files do not prove active enforcement: verify hook execution,
@@ -149,7 +151,7 @@ policy checks). Before a landing on an integration line, targeted tests and
 merge to `main`, the full test is always run (locally or by manual CI start)
 on exactly the version merged, and the long suites run at night
 (`workflow-discipline.md` "Tests and time"). Each member's own tests and
-review do not replace the candidate check. The
+review do not replace that check. The
 project's adopted gate policy sets the rest. Reopen whole-unit
 review after hand-resolving a product hunk. Advance the line to the
 candidate's tree. Reviewed work that becomes ready later joins the next candidate.

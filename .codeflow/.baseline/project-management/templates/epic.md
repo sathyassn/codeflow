@@ -135,7 +135,7 @@ created: {{DATE}}
 
 ## Planning notes
 
-<!-- Tracked nits, one line each with its owner and the task or event
+<!-- Tracked nits, one line each with its owner, date and the task or event
      that picks it up, and hotspot
      notes: files that two tasks restructure, one writer at a time. Recorded
      nits are folded into the next breakdown or dropped with a reason at epic

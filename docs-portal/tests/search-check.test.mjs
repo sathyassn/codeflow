@@ -19,11 +19,11 @@ export async function search(word) {
 }
 `;
 
-async function writeFixtureSite(dist, content, { emptyEntry = false } = {}) {
+async function writeFixtureSite(dist, content, { emptyEntry = false, searchScript = SEARCH_SCRIPT } = {}) {
   await mkdir(path.join(dist, "orient/product"), { recursive: true });
   await writeFile(path.join(dist, "orient/product/index.html"), "<h1>Fixture</h1>");
   const files = {
-    "pagefind.js": SEARCH_SCRIPT,
+    "pagefind.js": searchScript,
     "pagefind-entry.json": emptyEntry ? "" : JSON.stringify({ version: "1.5.2", languages: { en: { hash: "en_1", wasm: "en", page_count: 1 } } }),
     "pagefind.en_1.pf_meta": "meta",
     "wasm.en.pagefind": "wasm",
@@ -113,6 +113,37 @@ test("an empty search index file twice fails without a third build", async () =>
     assert.equal(logs.length, 1);
     assert.ok(logs[0].includes("dist/pagefind/pagefind-entry.json"), logs[0]);
   } finally {
+    await rm(root, removal);
+  }
+});
+
+test("the search worker does not inherit non-allowlisted environment variables", async () => {
+  const probeKey = "CODEFLOW_TEST_PORTAL_WORKER_PROBE";
+  const previous = process.env[probeKey];
+  process.env[probeKey] = "non-allowlisted-probe-value";
+  const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-search-env-"));
+  try {
+    const dist = path.join(root, "dist");
+    const envCheckingScript = `${SEARCH_SCRIPT}
+if (process.env.${probeKey} !== undefined) {
+  throw new Error("worker inherited non-allowlisted environment variable");
+}
+if (typeof process.env.PATH !== "string" || process.env.PATH.length === 0) {
+  throw new Error("worker is missing PATH");
+}
+`;
+    await runBuildWithSearchIndexCheck({
+      root,
+      search: true,
+      log: () => {},
+      runBuild: async () => {
+        await writeFixtureSite(dist, "Ready.", { searchScript: envCheckingScript });
+      },
+    });
+    await assertSearchIndex(dist, await collectBuiltArtifacts(dist), true);
+  } finally {
+    if (previous === undefined) delete process.env[probeKey];
+    else process.env[probeKey] = previous;
     await rm(root, removal);
   }
 });
