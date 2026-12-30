@@ -379,12 +379,6 @@ pub struct GitPolicy {
     /// keeps the stricter level there.
     #[serde(skip)]
     pub commit_body_set: bool,
-    /// Whether the file explicitly sets the subject format level.
-    #[serde(skip)]
-    pub commit_format_set: bool,
-    /// Whether the file explicitly sets the length level.
-    #[serde(skip)]
-    pub commit_length_set: bool,
     /// Any local update of a protected branch ref that did not come from the
     /// remote — the harness-agnostic backstop enforced by git's
     /// `reference-transaction` hook (ADR-0007). Catches what classic client
@@ -461,7 +455,7 @@ pub struct GitPolicy {
     /// `commit_subject_max_len` (ADR-0020, note of 2026-12-23). Level
     /// (off/warn/allow/block); default `warn`: a long title is noted and the
     /// commit goes on, while the type stays under `commit_format`. It is
-    /// never stricter than a `commit_format` the file sets; read it through
+    /// never stricter than `commit_format`; read it through
     /// [`GitPolicy::commit_length_level`]. The shipped policy file does not
     /// list it, so an older binary never meets the key.
     pub commit_length: PolicyLevel,
@@ -575,10 +569,11 @@ pub struct GitPolicy {
     /// Whether one pull request names one task: more than one `Task:` line or
     /// task id, a line that differs from the task the branch carries, or
     /// another new task record than its own. Accepts `block` or `warn`;
-    /// default `warn`. At `warn` the other checks judge the pull request by
-    /// the branch's task, else by the first one named, so none is skipped.
-    /// Read it through [`GitPolicy::pr_one_task_level`]. The shipped policy
-    /// file does not list it, so an older binary never meets the key.
+    /// built-in default `warn` for existing files that omit the key, while the
+    /// shipped policy sets `block` for new projects. At `warn` the other
+    /// checks judge the pull request by the branch's task, else by the first
+    /// one named, so none is skipped. Read it through
+    /// [`GitPolicy::pr_one_task_level`].
     pub pr_one_task: PolicyLevel,
     /// Minimum impact level for incompatibility (major by default).
     /// Pre-1.0 projects can explicitly choose minor.
@@ -786,12 +781,10 @@ impl Default for GitPolicy {
             agent_remote_urls: Vec::new(),
             landed_default_branch: None,
             commit_body_set: false,
-            commit_format_set: false,
-            commit_length_set: false,
             local_ref_protection: PolicyLevel::Block,
             hook_integrity: PolicyLevel::Block,
             root_branch: String::new(),
-            root_checkout_commits: PolicyLevel::Warn,
+            root_checkout_commits: PolicyLevel::Block,
             worktree_locations: crate::root_checkout::DEFAULT_WORKTREE_LOCATIONS
                 .iter()
                 .map(ToString::to_string)
@@ -809,7 +802,7 @@ impl Default for GitPolicy {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            commit_format: PolicyLevel::Warn,
+            commit_format: PolicyLevel::Block,
             commit_length: PolicyLevel::Warn,
             commit_types: [
                 "feat", "fix", "docs", "refactor", "test", "chore", "ci", "perf", "build", "revert",
@@ -834,8 +827,8 @@ impl Default for GitPolicy {
             commit_ticket_pattern: String::new(),
             // Empty by default: consumers declare their own contract surfaces.
             breaking_watch_paths: Vec::new(),
-            ai_attribution: PolicyLevel::Warn,
-            commit_emoji: PolicyLevel::Warn,
+            ai_attribution: PolicyLevel::Block,
+            commit_emoji: PolicyLevel::Block,
             policy_characters: PolicyLevel::Warn,
             pr_sections: PolicyLevel::Warn,
             pr_release_impact: PolicyLevel::Warn,
@@ -893,23 +886,22 @@ impl GitPolicy {
     }
 
     /// The level of the title lengths: `commit_length`, never stricter than
-    /// a `commit_format` the file sets, as in 4.3.1. Without that key the
-    /// default is `warn` where 4.3.1 had `block`, so there an explicit
-    /// `commit_length` keeps its own level and an update takes no refusal
-    /// away.
+    /// `commit_format`, so a project that lowered or switched off the format
+    /// check does not meet its lengths at a higher level.
     #[must_use]
     pub fn commit_length_level(&self) -> PolicyLevel {
-        if self.commit_length_set && !self.commit_format_set && self.commit_format.is_active() {
-            self.commit_length
-        } else {
-            self.commit_length.lower(self.commit_format)
-        }
+        self.commit_length.lower(self.commit_format)
     }
 
-    /// Task line form warns. Existing configurations may still spell `block`.
+    /// The effective `pr_one_task` level: `warn` when the policy says so,
+    /// `block` otherwise, so no value switches the check off.
     #[must_use]
     pub fn pr_one_task_level(&self) -> PolicyLevel {
-        PolicyLevel::Warn
+        if self.pr_one_task == PolicyLevel::Warn {
+            PolicyLevel::Warn
+        } else {
+            PolicyLevel::Block
+        }
     }
 
     /// The effective `work_planning` level: `warn` when the policy says so,
@@ -1064,7 +1056,6 @@ impl GitPolicy {
             return self.commit_body;
         }
         if !self.commit_body_set
-            || (!self.commit_format_set && self.commit_format.is_active())
             || self.commit_body == PolicyLevel::Block
             || self.commit_format == PolicyLevel::Block
         {
@@ -1256,8 +1247,6 @@ impl Policy {
         let mut policy: Self = serde_json::from_str(text)?;
         let raw: serde_json::Value = serde_json::from_str(text)?;
         policy.git.commit_body_set = super::adoption::git_key_present(&raw, "commit_body");
-        policy.git.commit_format_set = super::adoption::git_key_present(&raw, "commit_format");
-        policy.git.commit_length_set = super::adoption::git_key_present(&raw, "commit_length");
         Ok(policy)
     }
 
@@ -1521,7 +1510,7 @@ mod tests {
         assert_eq!(g.merge_to_protected, PolicyLevel::Block);
         assert_eq!(g.pr_merge_to_protected, PolicyLevel::Block);
         assert_eq!(g.local_ref_protection, PolicyLevel::Block);
-        assert_eq!(g.commit_format, PolicyLevel::Warn);
+        assert_eq!(g.commit_format, PolicyLevel::Block);
         assert_eq!(g.commit_types.len(), 10);
         // The rules of form warn (operator decision of 2026-12-23): title
         // lengths, body, branch name, PR sections and Summary, planning order
@@ -1547,8 +1536,8 @@ mod tests {
         assert!(g.allowed_footer_tokens().is_empty());
         // The contract-surface tripwire ships empty — consumers declare their own.
         assert!(g.breaking_watch_paths.is_empty());
-        assert_eq!(g.ai_attribution, PolicyLevel::Warn);
-        assert_eq!(g.commit_emoji, PolicyLevel::Warn);
+        assert_eq!(g.ai_attribution, PolicyLevel::Block);
+        assert_eq!(g.commit_emoji, PolicyLevel::Block);
         // A writing guideline: it reports, and only a project that opts in
         // (CodeFlow itself) blocks on it.
         assert_eq!(g.policy_characters, PolicyLevel::Warn);
@@ -1640,6 +1629,8 @@ mod tests {
         assert_eq!(from_asset.git.pr_sections, defaults.pr_sections);
         assert_eq!(from_asset.git.pr_release_impact, defaults.pr_release_impact);
         assert_eq!(from_asset.git.pr_summary, defaults.pr_summary);
+        assert_eq!(from_asset.git.pr_one_task, PolicyLevel::Block);
+        assert_eq!(defaults.pr_one_task, PolicyLevel::Warn);
         assert_eq!(from_asset.git.pr_breaking_level, defaults.pr_breaking_level);
         // Release impact is conditional even in an older installed four-section
         // policy. WP2 removes it from the scaffold; the unconditional list is

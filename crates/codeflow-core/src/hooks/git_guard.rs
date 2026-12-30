@@ -15043,26 +15043,19 @@ fn check_gh_pr_body(rest: &[&str], policy: &GitPolicy, out: &mut Vec<Violation>)
             std::fs::read_to_string(path)
                 .map_err(|error| format!("cannot read PR body {path}: {error}"))
         };
-        let levels = [
-            policy.ai_attribution,
-            policy.commit_emoji,
-            policy.policy_characters,
-        ];
         match body {
             Ok(body) => scan_pr_body(&body, policy, out),
-            Err(error) if levels.iter().any(|level| level.is_active()) => {
-                let level = if levels.contains(&PolicyLevel::Block) {
-                    PolicyLevel::Block
-                } else {
-                    PolicyLevel::Warn
-                };
-                out.push(Violation::new(
+            Err(error)
+                if policy.ai_attribution.is_active()
+                    || policy.commit_emoji.is_active()
+                    || policy.policy_characters.is_active() =>
+            {
+                // A body that cannot be read is unscanned, whatever level
+                // the scans it would have run hold: a fixed block (R-80).
+                out.push(Violation::always_blocking(
                     "git.pr_body",
-                    level,
                     error,
-                    crate::remedy::Remedy::sanctioned(
-                        "use a readable UTF-8 body file or an inline body",
-                    ),
+                    "use a readable UTF-8 body file or an inline body",
                 ));
             }
             Err(_) => {}
@@ -20946,45 +20939,45 @@ mod tests {
     }
 
     #[test]
-    fn r16_missing_sed_script_still_refuses() {
+    fn r16_missing_sed_script_and_unreadable_pr_stdin_refuse() {
         let policy = default_policy();
-        assert!(blocks(&evaluate(
+        for command in [
             "sed -i -f /no/such/script.sed README.md",
-            &ctx(&policy, "feat/x"),
-        )));
+            "gh pr create --body-file -",
+        ] {
+            assert!(
+                blocks(&evaluate(command, &ctx(&policy, "feat/x"))),
+                "{command}"
+            );
+        }
     }
 
     #[test]
-    fn unreadable_pr_body_follows_the_strongest_enabled_scan() {
-        use PolicyLevel::{Block, Warn};
-
-        let cases = [
-            ("all three warn", Warn, Warn, Warn, Warn),
-            ("only attribution blocks", Block, Warn, Warn, Block),
-            ("only emoji blocks", Warn, Block, Warn, Block),
-            ("only policy characters blocks", Warn, Warn, Block, Block),
-        ];
-        for (label, ai_attribution, commit_emoji, policy_characters, expected) in cases {
-            let policy = GitPolicy {
-                ai_attribution,
-                commit_emoji,
-                policy_characters,
-                ..default_policy()
-            };
+    fn test_pr_body_file_missing_refuses() {
+        // An unreadable publication body cannot be certified, even when every
+        // active hygiene scan is set to warn.
+        let p = default_policy();
+        let all_warn = GitPolicy {
+            ai_attribution: PolicyLevel::Warn,
+            commit_emoji: PolicyLevel::Warn,
+            policy_characters: PolicyLevel::Warn,
+            ..default_policy()
+        };
+        for policy in [&p, &all_warn] {
             for cmd in [
                 "gh pr create --body-file -",
                 "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'",
             ] {
-                let violations = evaluate(cmd, &ctx(&policy, "feat/x"));
+                let violations = evaluate(cmd, &ctx(policy, "feat/x"));
                 assert!(
-                    violations.iter().any(|violation| {
-                        violation.rule == "git.pr_body"
-                            && violation.level == expected
-                            && violation.message.contains("cannot read")
+                    violations.iter().any(|v| {
+                        v.rule == "git.pr_body"
+                            && v.level == PolicyLevel::Block
+                            && v.message.contains("cannot read")
                     }),
-                    "{label}: {cmd}: {violations:?}"
+                    "{cmd}: {violations:?}"
                 );
-                assert_eq!(blocks(&violations), expected == Block, "{label}: {cmd}");
+                assert!(blocks(&violations), "{cmd}");
             }
         }
     }

@@ -464,9 +464,9 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "A commit at the root checkout on any branch other than git.root_branch.",
-        notes: "Git guard applies the configured level. Git hooks apply it to \
-                marked agent sessions and warn for other users. The check starts \
-                after the first commit.",
+        notes: "git-guard applies the level to agents; the git hooks apply it \
+                when a harness marker is set and only warn otherwise. \
+                Suspended in the pre-first-commit bootstrap window.",
     },
     KeySpec {
         path: "git.worktree_locations",
@@ -520,21 +520,23 @@ pub const SCHEMA: [KeySpec; 91] = [
         path: "git.commit_format",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
-        purpose: "The form of a conventional commit subject (`type(scope): description`).",
-        notes: "Controls the commit type, the subject form, the blank line \
-                after it and the breaking-change marks. A breaking-change \
-                footer without a description, or with a space before the \
-                colon, warns at most. Required footers have their own check.",
+        purpose: "Conventional-commit subject shape: `type(scope): description`.",
+        notes: "Governs the type (commit_types), the blank line after the \
+                subject, the breaking marks and the required footers; \
+                off/allow disables them and the title lengths, whose own \
+                level is commit_length. A breaking-change footer without a \
+                description, or with a space before the colon, warns at most.",
     },
     KeySpec {
         path: "git.commit_length",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Level of the two title lengths, commit_desc_max_len and commit_subject_max_len.",
-        notes: "Never stricter than a commit_format the file sets: at \
-                commit_format warn the lengths warn at most, at off or allow \
-                they are not checked. In a file without commit_format an \
-                explicit level applies as written.",
+        notes: "Defaults to warn: a long title is noted and the commit goes \
+                on; set block to refuse it. Never stricter than \
+                commit_format: at commit_format warn the lengths warn at \
+                most, at off/allow they are not checked. The shipped policy \
+                file does not list it, so an older binary never meets the key.",
     },
     KeySpec {
         path: "git.commit_types",
@@ -654,28 +656,14 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "AI attribution (Co-Authored-By AI trailers, \"Generated with\", robot emoji) in commits and PR bodies.",
-        notes: "Defaults to warn; set block to refuse. An unreadable \
-                --body-file on gh pr create or gh pr edit follows the \
-                strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters. \
-                It only warns where every active one is warn. The hosted \
-                policy check reads the body itself and fails when it cannot \
-                read it, whatever these levels; a body it can read is judged \
-                by these levels there too, so at warn it only warns.",
+        notes: "",
     },
     KeySpec {
         path: "git.commit_emoji",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Emoji in commit subjects and PR bodies.",
-        notes: "Defaults to warn; set block to refuse. An unreadable \
-                --body-file on gh pr create or gh pr edit follows the \
-                strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters. \
-                It only warns where every active one is warn. The hosted \
-                policy check reads the body itself and fails when it cannot \
-                read it, whatever these levels; a body it can read is judged \
-                by these levels there too, so at warn it only warns.",
+        notes: "",
     },
     KeySpec {
         path: "git.policy_characters",
@@ -687,14 +675,7 @@ pub const SCHEMA: [KeySpec; 91] = [
                 `codeflow ci` checks lines the range adds under docs/, \
                 project-management/ and the skill trees, so existing bytes are \
                 grandfathered, and skips a file whose bytes are exactly the \
-                whole-file managed asset this binary ships for that path. \
-                An unreadable --body-file on gh pr create or gh pr edit \
-                follows the strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters. \
-                It only warns where every active one is warn. The hosted \
-                policy check reads the body itself and fails when it cannot \
-                read it, whatever these levels; a body it can read is judged \
-                by these levels there too, so at warn it only warns.",
+                whole-file managed asset this binary ships for that path.",
     },
     // ---- git: PR-body structure --------------------------------------------
     KeySpec {
@@ -733,12 +714,15 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "One pull request names one task: the level of the finding for more than one `Task:` line or task id, a line that differs from the task the branch carries, or another new task record than its own.",
-        notes: "Task line form warns, and block, which existing policies may \
-                still contain, only warns since 4.4.0. A pull request whose \
-                class cannot be worked out is judged as code, the strictest \
-                class. \
-                The checks use the branch's task or the first named task. \
-                A secret-scan exemption still requires a valid Task line.",
+        notes: "Defaults to warn when absent from an existing policy; the \
+                shipped policy sets block for new projects. At block, a \
+                missing, extra, mismatched or invalid Task line or another \
+                new task record is refused. At warn the other checks judge \
+                the pull request by the branch's task, else by the first one \
+                named, so none is skipped. With work tracking on, a pull \
+                request that names no task or epic on a branch that carries \
+                none is still refused: nothing could be judged. There is no \
+                `off`.",
     },
     KeySpec {
         path: "git.pr_breaking_level",
@@ -1011,13 +995,14 @@ pub const SCHEMA: [KeySpec; 91] = [
         purpose: "Run the push set before a push (pre-push hook).",
         notes: "The push set runs `codeflow ci` over each pushed range, which \
                 includes the conflict-marker check, and the release preflight \
-                where the project adopted it. It runs no `codeflow validate \
-                --docs` (`codeflow ci` checks the work graph) and no \
-                test-config target, so a push never waits for a heavy run; \
-                cite `codeflow test --mode quick` when the pull request \
-                is made ready. Tag and other non-branch pushes are outside the \
-                push set. Local-config tampering is outside the hook threat \
-                model; hosted CI checks the pushed commit.",
+                where the project adopted it. Policy rules at block keep their \
+                refusal at push even when this key is warn or off. It runs no \
+                `codeflow validate --docs` (`codeflow ci` checks the work \
+                graph) and no test-config target, so a push never waits for a \
+                heavy run; cite `codeflow test --mode quick` when the pull \
+                request is made ready. Tag and other non-branch pushes are \
+                outside the push set. Local-config tampering is outside the \
+                hook threat model; hosted CI checks the pushed commit.",
     },
     KeySpec {
         path: "git.security_review",
@@ -2122,7 +2107,7 @@ mod tests {
     fn test_defaults_render_from_the_real_default_impl() {
         let defaults = default_policy_value();
         let get = |p: &str| render_value(lookup(&defaults, p).expect(p));
-        assert_eq!(get("git.commit_format"), "warn");
+        assert_eq!(get("git.commit_format"), "block");
         assert_eq!(get("git.force_push_unprotected"), "allow");
         assert_eq!(get("git.commit_desc_max_len"), "50");
         assert_eq!(get("git.commit_ticket_pattern"), "\"\"");
