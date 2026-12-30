@@ -144,7 +144,7 @@ impl Violation {
     /// (whether fixed, non-adjustable, configured, or default), while a
     /// `warn` finding lowers under an inactive running plane (`off` or
     /// `allow`). Required footers keep their own pre-push rule
-    /// ([`Self::footer_level_under`]).
+    /// (`footer_level_under`).
     #[must_use]
     pub fn level_under(
         &self,

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::super::state::{interruption, InstalledManifest, ProjectState, PROJECT_TOML};
-use super::super::{DirSource, ScaffoldError, Tier};
+use super::super::{DirSource, ScaffoldError, Shown, Tier};
 use super::{
     update, Action, Report, UpdateOptions, FOUND_NOTE, KEPT_NOT_A_FILE_ORPHAN,
     KEPT_PREEXISTING_ORPHAN,

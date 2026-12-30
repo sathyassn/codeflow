@@ -58,6 +58,7 @@ use std::path::{Path, PathBuf};
 
 use super::assets::Shipped;
 use super::init::{build_context, render_entry_asset, RenderedAsset};
+use super::json_edit;
 use super::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest};
 use super::prior_release;
 use super::region::{self, BlockOutcome};
