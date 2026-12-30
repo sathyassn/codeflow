@@ -449,7 +449,7 @@ project and the work goes on. The keys stand under `git` in
 | Sections of a pull request | `git.pr_sections` | `warn` |
 | Shape of the Summary | `git.pr_summary` | does not list the key, which means `warn` |
 | Planning order | `git.work_planning` | `warn` |
-| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | does not list the key, which means `warn` |
+| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | `block` in a new file from 4.4.0; omitted in an existing file keeps `warn` |
 
 In an existing project:
 
@@ -468,8 +468,8 @@ In an existing project:
 | When the change counts | It is a policy change, so it lands as your project lands those. `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch |
 
 Secrets, protected branches and the test gate still refuse. The commit type,
-AI attribution and emoji refuse where their keys are `block`, as in the policy
-file of every project set up before 4.4.0. For a footer your project requires
+AI attribution and emoji refuse by default (`block`), wherever their keys are
+not lowered. For a footer your project requires
 (`git.commit_required_footers`), this table applies:
 
 | A required footer from 4.3.0 | What happens when it is missing |

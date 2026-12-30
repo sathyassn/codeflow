@@ -20,8 +20,9 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 CodeFlow closes a task by itself once its reviewed work is on the default
 branch, and shows which checks stopped work and how often. A repository can
 choose the shared design `cf-ui`, and `codeflow update --plan` shows what an
-update would change before it does. Several rules on the form of commits and
-records now warn instead of blocking; a review you have not sent is kept.
+update would change before it does. A review you have not sent is kept, and
+`git.pr_one_task` defaults to blocking in new projects while existing projects
+keep their settings.
 
 ### Added
 
@@ -203,10 +204,10 @@ records now warn instead of blocking; a review you have not sent is kept.
   the list also reads the exit.
 
 <!-- codeflow:release-impact minor -->
-- **The old `priority` field of task and epic records is retired.** It gave no
-  order; `validate` no longer checks its values, an old record that still has
-  it stays valid, and nothing reads it. Use an epic's `place` or the `first`
-  mark instead.
+- **The old `priority` field of task and epic records no longer sets work
+  order.** Use an epic's `place` or the `first` mark instead. The field stays
+  optional on records, and `codeflow validate` still checks its value when
+  present, as in 4.3.1.
 
 <!-- codeflow:release-impact minor -->
 - **Command results now start with a sign and a word.** `codeflow ci`,
@@ -306,68 +307,31 @@ records now warn instead of blocking; a review you have not sent is kept.
   unavailable, list the tests in the handover and wait for them to pass.
 
 <!-- codeflow:release-impact minor -->
-- **Four commit and hygiene defaults now warn instead of blocking.** Compared
-  with 4.3.1, the shipped default policy and built-in defaults now set
-  `git.root_checkout_commits`, `git.commit_format`, `git.ai_attribution` and
-  `git.commit_emoji` to `"warn"` instead of `"block"`. A project's own
-  `.codeflow/policy.json` settings stay as they are; `codeflow update` does
-  not overwrite values a project already set. When `gh pr create` or
-  `gh pr edit` passes a pull request body (`--body-file` or `-F`) that
-  git-guard cannot read, the `git.pr_body` finding follows the strongest
-  active check it stops (`git.ai_attribution`, `git.commit_emoji` or
-  `git.policy_characters`): it blocks when any of those three is `"block"`
-  and warns when all active ones are `"warn"`. To set blocking again, set
-  `"root_checkout_commits": "block"`, `"commit_format": "block"`,
-  `"ai_attribution": "block"`, `"commit_emoji": "block"` or
-  `"policy_characters": "block"` under `"git"` in `.codeflow/policy.json`.
-  `git.commit_format` covers the commit type and the breaking-change marks
-  too, as before: a type outside `git.commit_types` blocks where the level is
-  `"block"` and warns at `"warn"`.
-  A pull request body that git-guard cannot read follows the strongest of
-  those three checks that is switched on, and it only warns where a project
-  has all of them at `"warn"`. The hosted policy check reads the body itself
-  and fails when it cannot read it, whatever the levels. Attribution or emoji
-  in a body it can read only warns in the hosted check too, where a project
-  has those levels at `"warn"`. A project that has set `git.pr_one_task` to
-  `"block"` gets only a warning from 4.4.0 until 4.4.1; from 4.4.1 on its
-  setting blocks again. Taking an acceptance criterion out of a task still
-  needs a reason in the pull request body, as in 4.3.1. A task pull request
-  that takes a `(must)` mark off, or removes its own task's record with such
-  criteria, gets a warning, which 4.3.1 did not give.
+- **`git.pr_one_task` defaults to `"block"` for new projects, and blocking
+  commit and record rules hold at push too.** New projects receive
+  `"pr_one_task": "block"` in `.codeflow/policy.json`, while existing projects
+  that omit the key keep `"warn"` as in 4.3.1; `"block"` refuses in hooks, CLI
+  and hosted checks. In `pre-push`, any check whose effective policy level is
+  `"block"` still stops the push even when `git.test_gate_on_push` is set to
+  `"warn"`. The four commit and hygiene defaults (`git.root_checkout_commits`,
+  `git.commit_format`, `git.ai_attribution` and `git.commit_emoji`),
+  unreadable pull request bodies, unclassified pull requests, ledger
+  citations, `validate --docs` and lifecycle checks keep 4.3.1's refusal
+  behaviour.
 
 <!-- codeflow:release-impact minor -->
-- **`codeflow ci` warns about two things in a pull request that 4.3.1 always
-  refused.** With work tracking on, a pull request without a valid `Task:` line,
-  on a branch that carries no task, is judged as code, the strictest class. So
-  is one whose line names a well-formed task or epic number that has no record.
-  A change to product paths is still refused without a task whose journey
-  criterion covers it; other changes pass with the warning. A pull request body
-  that cites a coordination ledger id (`FU-NNN`, `LN-NNN` or `WS-NNN`) passes
-  with a warning too. No setting brings these two refusals back; a reviewer
-  looks for the warnings `work.one_task` and `coord.ledger_citation`.
-
-<!-- codeflow:release-impact minor -->
-- **`codeflow validate --docs` warns on record and document form findings
-  instead of failing.** Missing titles, placeholders, missing required sections
-  or open-record outcomes, missing standalone reasons, backlink mismatches,
-  ledger citations and empty feedback titles or Verbatim sections warn, and
-  `codeflow ci` and `codeflow task status` warn on record shape findings too.
-
-<!-- codeflow:release-impact minor -->
-- **Acceptance criteria marked `(must)` keep strict waiver and journey checks
-  while other criteria loosen.** Waiving a `(must)` criterion needs a planning
-  amendment commit SHA, while another criterion can be waived with a reason
-  alone and warns, except `(after release)` which must be `deferred`. Unless
-  `(after release)`, a `(must)` `(journey)` criterion requires
-  `journey: verified` and any other unverified `(journey)` criterion warns; on
-  records with a `(journey)` criterion, `journey: not shown` requires
-  `; follow-up TSK-NNN`.
+- **Acceptance criteria can be marked `(must)`.** Taking an acceptance
+  criterion out of a task still needs a reason in the pull request body, as in
+  4.3.1. A task pull request that takes a `(must)` mark off, or removes its own
+  task's record with such criteria, gets a warning, which 4.3.1 did not give.
+  All criteria keep 4.3.1's waiver requirement (a planning amendment commit
+  SHA, except `(after release)` which must be `deferred`) and journey
+  requirement (`journey: verified` unless `(after release)`).
 
 <!-- codeflow:release-impact minor -->
 - **A non-exempt single-task pull request with non-record changes refuses
   completing a sibling task when it also completes its own task and
-  `git.work_records` is `"block"`.** That refusal holds even while
-  `git.pr_one_task` only warns; if its own task stays open or
+  `git.work_records` is `"block"`.** When its own task stays open or
   `git.work_records` is `"warn"`, it warns instead.
 
 <!-- codeflow:release-impact patch -->
