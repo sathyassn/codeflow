@@ -1,0 +1,11 @@
+id = "TSK-1869"
+uid = "e469067b-40ca-4e2a-93d9-1ca254ce644a"
+kind = "TSK"
+title = "Setting to require full test on pull requests to the default branch"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-30T01:41:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
