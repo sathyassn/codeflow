@@ -509,14 +509,14 @@ try {
     await saveNote(page, "Saved before.");
     await waitSaved(page);
     let heldSeen = false;
-    const holdSave = boundedHold();
+    const holdSave = boundedHold("the first draft save");
     let heldOnce = false;
     await page.route("**/app/api/draft/save", async (route) => {
       const body = JSON.parse(route.request().postData() ?? "{}");
       if (!body.goodbye && !heldOnce) {
         heldOnce = true;
         heldSeen = true;
-        await holdSave.promise;
+        await holdSave.wait();
         await route.abort().catch(() => {});
         return;
       }
@@ -530,6 +530,7 @@ try {
       holdSave.release();
     }
     await page.unroute("**/app/api/draft/save");
+    holdSave.assertNotExpired();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(page);
     if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page turned read-only while a save was held");
@@ -586,7 +587,7 @@ try {
     const id = open(document);
     const page = await reviewPage();
     let aLanded = false;
-    const holdA = boundedHold();
+    const holdA = boundedHold("edit A save");
     let heldOnce = false;
     await page.route("**/app/api/draft/save", async (route) => {
       const body = JSON.parse(route.request().postData() ?? "{}");
@@ -594,7 +595,7 @@ try {
         heldOnce = true;
         await route.fetch();
         aLanded = true;
-        await holdA.promise;
+        await holdA.wait();
         await route.abort().catch(() => {});
         return;
       }
@@ -609,6 +610,7 @@ try {
       holdA.release();
     }
     await page.unroute("**/app/api/draft/save");
+    holdA.assertNotExpired();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(page);
     if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page turned read-only after goodbye");
@@ -706,7 +708,7 @@ try {
     const id = open(document);
     const page = await reviewPage();
     let aLanded = false;
-    const holdA = boundedHold();
+    const holdA = boundedHold("edit A save");
     let heldA = false;
     await page.route("**/app/api/draft/save", async (route) => {
       const postData = route.request().postData() ?? "{}";
@@ -715,7 +717,7 @@ try {
         heldA = true;
         await route.fetch();
         aLanded = true;
-        await holdA.promise;
+        await holdA.wait();
         await route.abort().catch(() => {});
         return;
       }
@@ -728,6 +730,10 @@ try {
       // Capture and hold the old page's pagehide keepalive goodbye at
       // window.fetch before reload: Chromium's browser-process keepalive loader
       // can bypass page.route or detach route.request().allHeaders() on unload.
+      // Replaying the captured POST below tests delayed arrival and automatic
+      // staleCopy reconciliation, not the browser's own late unload delivery;
+      // the case "close with A in flight and B typed keeps B when A lands first"
+      // exercises real browser keepalive delivery on reload with A outstanding.
       await page.evaluate(() => {
         sessionStorage.removeItem("__cf_test_delayed_goodbye");
         const realFetch = window.fetch.bind(window);
@@ -762,6 +768,7 @@ try {
       holdA.release();
     }
     await page.unroute("**/app/api/draft/save");
+    holdA.assertNotExpired();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     const delayedGoodbye = await page.evaluate(() => {
       const stored = sessionStorage.getItem("__cf_test_delayed_goodbye");
@@ -770,6 +777,16 @@ try {
     });
     if (!delayedGoodbye || !delayedGoodbye.keepalive) {
       throw new Error(`pagehide did not send a keepalive goodbye save before reload: ${JSON.stringify(delayedGoodbye)}`);
+    }
+    const goodbyePayload = JSON.parse(delayedGoodbye.body);
+    const goodbyeBodies = (goodbyePayload?.draft?.notes ?? []).map((note) => note.body);
+    if (
+      goodbyePayload?.goodbye !== true
+      || goodbyeBodies.length !== 2
+      || goodbyeBodies[0] !== "Delayed goodbye edit A."
+      || goodbyeBodies[1] !== "Delayed goodbye edit B."
+    ) {
+      throw new Error(`captured goodbye did not hold exactly A and B: ${JSON.stringify(goodbyeBodies)}`);
     }
     await openNotes(page);
     await page.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
@@ -811,13 +828,13 @@ try {
     const second = await reviewPage(first);
     // Hold first's save of the removal so second takes over before it lands.
     let removalSaveArrived = false;
-    const holdRemovalSave = boundedHold();
+    const holdRemovalSave = boundedHold("the note removal save");
     let heldRemoval = false;
     await first.route("**/app/api/draft/save", async (route) => {
       if (!heldRemoval) {
         heldRemoval = true;
         removalSaveArrived = true;
-        await holdRemovalSave.promise;
+        await holdRemovalSave.wait();
         await route.continue().catch(() => {});
         return;
       }
@@ -833,6 +850,7 @@ try {
       holdRemovalSave.release();
     }
     await first.unroute("**/app/api/draft/save");
+    holdRemovalSave.assertNotExpired();
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     await second.close();
     await first.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 15_000 });
@@ -857,13 +875,13 @@ try {
     // Mark first locally dirty while keeping its open editor text identical to
     // saved.editor, then let second take over and leave.
     let dirtySaveArrived = false;
-    const holdDirtySave = boundedHold();
+    const holdDirtySave = boundedHold("the matching open-editor save");
     let heldDirty = false;
     await first.route("**/app/api/draft/save", async (route) => {
       if (!heldDirty) {
         heldDirty = true;
         dirtySaveArrived = true;
-        await holdDirtySave.promise;
+        await holdDirtySave.wait();
         await route.continue().catch(() => {});
         return;
       }
@@ -880,6 +898,7 @@ try {
       holdDirtySave.release();
     }
     await first.unroute("**/app/api/draft/save");
+    holdDirtySave.assertNotExpired();
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     // Edit here on an already-saved open editor must not copy it into notSaved,
     // so the stored draft still matches first's open editor.
@@ -908,13 +927,13 @@ try {
     run(codeflow, ["present", "show", id]);
     const third = await reviewPage(first);
     let diffSaveArrived = false;
-    const holdDiffSave = boundedHold();
+    const holdDiffSave = boundedHold("the differing open-editor save");
     let heldDiff = false;
     await first.route("**/app/api/draft/save", async (route) => {
       if (!heldDiff) {
         heldDiff = true;
         diffSaveArrived = true;
-        await holdDiffSave.promise;
+        await holdDiffSave.wait();
         await route.continue().catch(() => {});
         return;
       }
@@ -930,6 +949,7 @@ try {
       holdDiffSave.release();
     }
     await first.unroute("**/app/api/draft/save");
+    holdDiffSave.assertNotExpired();
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     await first.getByTestId("edit-here").click();
     await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
@@ -1262,26 +1282,45 @@ async function until(check, timeout, what) {
   }
 }
 
-function boundedHold(timeout = EVENT_TIMEOUT_MS) {
+function boundedHold(what, timeout = EVENT_TIMEOUT_MS) {
   let done = false;
-  let releaseFn;
+  let started = false;
+  let expired = false;
+  let timer = null;
+  let resolveHold;
   const promise = new Promise((resolvePromise) => {
-    const timer = setTimeout(() => {
-      if (!done) {
-        done = true;
-        resolvePromise();
-      }
-    }, timeout);
-    timer.unref?.();
-    releaseFn = () => {
-      if (!done) {
-        done = true;
-        clearTimeout(timer);
-        resolvePromise();
-      }
-    };
+    resolveHold = resolvePromise;
   });
-  return { promise, release: releaseFn };
+  const release = () => {
+    if (done) return;
+    done = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    resolveHold();
+  };
+  const wait = () => {
+    if (!done && !started) {
+      started = true;
+      timer = setTimeout(() => {
+        if (!done) {
+          expired = true;
+          done = true;
+          timer = null;
+          resolveHold();
+        }
+      }, timeout);
+      timer.unref?.();
+    }
+    return promise;
+  };
+  const assertNotExpired = () => {
+    if (expired) {
+      throw new Error(`held ${what} expired after ${timeout} ms before the test released it`);
+    }
+  };
+  return { wait, release, assertNotExpired };
 }
 
 async function freePort() {
