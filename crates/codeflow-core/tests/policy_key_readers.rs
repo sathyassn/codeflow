@@ -139,19 +139,11 @@ fn workflow_reads(source: &str, reads: &mut Reads) {
     }
 }
 
-/// Documented keys allowed to have no reader, each with its reason.
-///
-/// `git.pr_one_task`: in 4.4.0 `GitPolicy::pr_one_task_level` always gives
-/// warn, so the field itself is not read. Allowed until 4.4.1, when the
-/// level reads the policy again.
-const NO_READER_UNTIL_4_4_1: &[&str] = &["git.pr_one_task"];
-
 fn missing(reads: &Reads, documented: &str) -> Vec<&'static str> {
     schema()
         .iter()
         .filter(|key| documented.contains(&format!("`{}`", key.path)))
         .filter(|key| !key.is_unsupported())
-        .filter(|key| !NO_READER_UNTIL_4_4_1.contains(&key.path))
         .filter(|key| !reads.0.contains(key.path.rsplit('.').next().unwrap()))
         .map(|key| key.path)
         .collect()

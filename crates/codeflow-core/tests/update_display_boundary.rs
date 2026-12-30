@@ -355,13 +355,6 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "the open .new proposal of a file the installed manifest records",
     ),
     (
-        "crates/codeflow-core/src/scaffold/lighter_rules.rs",
-        "pr_one_task_note",
-        "path",
-        1,
-        "the policy file, by its fixed name",
-    ),
-    (
         "crates/codeflow-core/src/scaffold/version.rs",
         "check_write_version",
         "path",

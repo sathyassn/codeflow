@@ -319,11 +319,10 @@ fn a_base_without_a_policy_is_judged_by_the_shipped_defaults() {
     commit(root, "style: add w");
     let out = ci(root);
     let said = said(&out);
-    // Shipped 4.4.0 defaults warn on unknown commit types, plain subjects,
-    // and body limits even when HEAD turns commit_format off or raises the
-    // body limits; nothing else in this range blocks.
-    assert_eq!(out.status.code(), Some(0), "{said}");
-    assert!(said.contains("git.commit_format (warn)"), "{said}");
+    // Built-in defaults block unknown commit types and plain subjects even
+    // when HEAD turns commit_format off or raises the body limits.
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("git.commit_format (block)"), "{said}");
     assert!(said.contains("commit type \"style\""), "{said}");
     assert!(said.contains("git.commit_body (warn)"), "{said}");
     assert!(

@@ -534,28 +534,17 @@ fn clears_record_baseline_exempt() {
 fn clears_record_shape() {
     let dir = planned();
     let root = project(&dir);
-    let base = rev(&root, "HEAD");
-    set_field(&root, TASK, "status", "blocked");
-    commit_all(&root, "docs: block the task");
+    let shaped = read(&root, TASK);
+    let with_place = shaped.replacen("status: todo\n", "status: todo\nplace: 2\n", 1);
+    assert_ne!(with_place, shaped, "the task has a status line");
+    write(&root, TASK, &with_place);
     prove(
         "RECORD_SHAPE",
-        "a blocked task needs a `## Blocker`",
-        || {
-            codeflow(
-                &root,
-                &[
-                    "ci", "--base", &base, "--head", "HEAD", "--branch", "feat/x",
-                ],
-            )
-        },
-        |_| {
-            let task = read(&root, TASK);
-            write(
-                &root,
-                TASK,
-                &format!("{task}\n## Blocker\n\n- reason: wait\n- owner: maintainer\n- revisit: base update\n"),
-            );
-            commit_all(&root, "docs: explain the blocker");
+        "a place belongs to the feature",
+        || validate(&root),
+        |printed| {
+            assert!(printed.contains(&format!("edit {TASK}")), "{printed}");
+            write(&root, TASK, &shaped);
         },
     );
 }
