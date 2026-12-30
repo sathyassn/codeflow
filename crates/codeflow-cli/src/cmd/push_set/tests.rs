@@ -907,7 +907,11 @@ fn a_check_without_a_run_level_keeps_the_gate_level() {
         for script in [Some("#!/bin/sh\nexit 3\n"), None] {
             let failed = unfinished_check(script, gate, false);
             assert_eq!(failed.level, gate, "{failed:?}");
-            assert!(!failed.message.contains("so the push stops"), "{}", failed.message);
+            assert!(
+                !failed.message.contains("so the push stops"),
+                "{}",
+                failed.message
+            );
         }
     }
 }
