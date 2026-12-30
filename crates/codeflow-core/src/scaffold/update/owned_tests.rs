@@ -595,3 +595,55 @@ fn update_and_plan_without_policy_file_omit_init_only_keys() {
         "plan after update must match live stripped policy: {replanned:?}"
     );
 }
+
+/// When an existing `.codeflow/policy.json` and its recorded baseline both
+/// omit the entire `git` parent object, `codeflow update` inserts `git`
+/// without any init-only keys (`git.pr_one_task`).
+#[test]
+fn update_without_git_object_omits_init_only_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(
+        base.join("scaffold-manifest.toml"),
+        "schema_version = 1\n\n[[entry]]\nsrc = \"policy.json\"\ndest = \".codeflow/policy.json\"\nownership = \"user-owned\"\ntiers = [\"minimal\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        base.join("policy.json"),
+        "{\n  \"schema_version\": 1,\n  \"git\": {\n    \"commit_format\": \"block\",\n    \"pr_one_task\": \"block\"\n  }\n}\n",
+    )
+    .unwrap();
+    let source = DirSource::new(dir.path());
+
+    let root = dir.path().join("project");
+    project(&root, "4.3.1", None);
+    let minimal = "{\n  \"schema_version\": 1\n}\n";
+    write(&root, POLICY, minimal);
+    write(&root, &format!(".codeflow/.baseline/{POLICY}"), minimal);
+
+    let planned = super::plan::plan(&source, &root, "4.4.0").unwrap();
+    assert!(
+        planned
+            .paths
+            .iter()
+            .any(|p| p.path == POLICY && p.action == super::plan::PlanAction::Change),
+        "{planned:?}"
+    );
+
+    let report = run(&source, &root).unwrap();
+    assert!(
+        report
+            .files
+            .iter()
+            .any(|f| f.dest == POLICY && f.action == Action::KeysAdded),
+        "{report:?}"
+    );
+    let written = read(&root, POLICY);
+    let parsed: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(parsed["git"]["commit_format"], "block", "{written}");
+    assert!(
+        parsed["git"].get("pr_one_task").is_none(),
+        "missing git parent object must omit init-only git.pr_one_task: {written}"
+    );
+}

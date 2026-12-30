@@ -2121,6 +2121,33 @@ pub(super) fn strip_init_only_policy_keys(
     Ok(text)
 }
 
+/// Return `value` with every descendant key listed in [`INIT_ONLY_POLICY_KEYS`]
+/// stripped, or `None` when `value` is a non-empty object whose children are
+/// all init-only.
+fn strip_init_only_descendants(
+    prefix: &str,
+    value: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    let Some(obj) = value.as_object() else {
+        return Some(value.clone());
+    };
+    let mut filtered = serde_json::Map::new();
+    for (child, child_val) in obj {
+        let child_path = format!("{prefix}.{child}");
+        if INIT_ONLY_POLICY_KEYS.contains(&child_path.as_str()) {
+            continue;
+        }
+        if let Some(kept) = strip_init_only_descendants(&child_path, child_val) {
+            filtered.insert(child.clone(), kept);
+        }
+    }
+    if filtered.is_empty() && !obj.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Object(filtered))
+    }
+}
+
 fn add_new_keys(
     user: &mut serde_json::Value,
     old_default: Option<&serde_json::Value>,
@@ -2141,8 +2168,10 @@ fn add_new_keys(
         match user_obj.get_mut(key) {
             None => {
                 if old_val.is_none() && !INIT_ONLY_POLICY_KEYS.contains(&key_path.as_str()) {
-                    user_obj.insert(key.clone(), new_val.clone());
-                    added.push(key_path);
+                    if let Some(cleaned) = strip_init_only_descendants(&key_path, new_val) {
+                        user_obj.insert(key.clone(), cleaned);
+                        added.push(key_path);
+                    }
                 }
                 // else: user deleted a key the old default had — respected.
             }

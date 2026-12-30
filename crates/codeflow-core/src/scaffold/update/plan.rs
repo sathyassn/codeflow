@@ -839,4 +839,77 @@ mod tests {
             &"0 add, 1 change, 0 delete, 1 kept, 3 unchanged, 1 ignored"
         );
     }
+
+    #[test]
+    fn planner_proposed_policy_bytes_omit_init_only_keys_when_absent_or_missing_git() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("scaffold-manifest.toml"),
+            "schema_version = 1\n\n[[entry]]\nsrc = \"policy.json\"\ndest = \".codeflow/policy.json\"\nownership = \"user-owned\"\ntiers = [\"minimal\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            base.join("policy.json"),
+            "{\n  \"schema_version\": 1,\n  \"git\": {\n    \"commit_format\": \"block\",\n    \"pr_one_task\": \"block\"\n  }\n}\n",
+        )
+        .unwrap();
+        let source = crate::scaffold::DirSource::new(dir.path());
+        let manifest = ScaffoldManifest::load(&source).unwrap();
+
+        for (case, seed_minimal) in [("absent-policy", false), ("missing-git-object", true)] {
+            let root = dir.path().join(case);
+            std::fs::create_dir_all(&root).unwrap();
+            let state = ProjectState {
+                schema_version: 1,
+                tier: crate::scaffold::Tier::Minimal,
+                scaffold_version: "4.3.1".to_string(),
+                stack: "generic".to_string(),
+                areas: vec![],
+                policy_armed: true,
+                git_hooks: "wired".to_string(),
+                permission_preset: "default".to_string(),
+                product_one_liner: "Fixture project".to_string(),
+                release_rules: Some(1),
+                file_size_rule: None,
+            };
+            state.store(&root).unwrap();
+            if seed_minimal {
+                let minimal = "{\n  \"schema_version\": 1\n}\n";
+                std::fs::create_dir_all(root.join(".codeflow/.baseline/.codeflow")).unwrap();
+                std::fs::write(root.join(POLICY), minimal).unwrap();
+                std::fs::write(root.join(Baseline::rel(POLICY)), minimal).unwrap();
+            }
+
+            let mut planner = Planner {
+                root: &root,
+                installed: InstalledManifest::load_or_default(&root, "4.3.1").unwrap(),
+                content: BTreeMap::new(),
+                kept: BTreeMap::new(),
+                reasons: BTreeMap::new(),
+                seen: BTreeSet::new(),
+                ignored: BTreeSet::new(),
+            };
+            let ctx = update_context(&root, &state, "4.4.0");
+            for entry in &manifest.entries {
+                planner.entry(&source, entry, &ctx).unwrap();
+            }
+            let proposed_bytes = planner
+                .content
+                .get(POLICY)
+                .and_then(Option::as_ref)
+                .unwrap_or_else(|| panic!("{case}: planner proposed no bytes for {POLICY}"));
+            let proposed = std::str::from_utf8(proposed_bytes).unwrap();
+            let parsed: serde_json::Value = serde_json::from_str(proposed).unwrap();
+            assert_eq!(
+                parsed["git"]["commit_format"], "block",
+                "{case}: {proposed}"
+            );
+            assert!(
+                parsed["git"].get("pr_one_task").is_none(),
+                "{case}: planner proposed bytes included init-only git.pr_one_task: {proposed}"
+            );
+        }
+    }
 }
