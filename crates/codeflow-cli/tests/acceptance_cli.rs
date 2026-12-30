@@ -545,7 +545,7 @@ fn status_complete(root: &Path, id: &str) -> (i32, String) {
 }
 
 #[test]
-fn a_reason_only_waiver_and_unshown_journey_warn_in_status_and_ci() {
+fn a_reason_only_waiver_and_unshown_journey_block_in_status_and_ci() {
     let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
     let root = dir.path();
     let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
@@ -558,27 +558,26 @@ fn a_reason_only_waiver_and_unshown_journey_warn_in_status_and_ci() {
         "not shown | needs a live account; follow-up TSK-002",
         "TSK-002",
     );
+    let needles = [
+        "AC-1 is waived without the planning amendment commit",
+        "the record has a journey criterion; `journey` must be `verified | <path exercised>`",
+    ];
     write(
         root,
         &record_path("TSK-001"),
         &task("TSK-001", "todo", OWN_JOURNEY, &closeout),
     );
-    let status = status_complete(root, "TSK-001");
-    assert_passes(
-        &status,
+    assert_blocks(
+        &status_complete(root, "TSK-001"),
         "status with a reason-only waiver and unshown journey",
+        &needles,
     );
-    commit(root, "docs(records): record the acceptance");
-    let ci = ci(root, BRANCH, "TSK-001");
-    assert_passes(&ci, "CI with a reason-only waiver and unshown journey");
-    for (_, output) in [status, ci] {
-        assert!(output.contains("warn"), "{output}");
-        assert!(
-            output.contains("AC-1 waived without a planning amendment commit"),
-            "{output}"
-        );
-        assert!(output.contains("AC-2 journey was not verified"), "{output}");
-    }
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "CI with a reason-only waiver and unshown journey",
+        &needles,
+    );
 }
 
 #[test]
@@ -599,8 +598,8 @@ fn required_criteria_cannot_close_with_a_waiver_or_unshown_journey() {
         "TSK-002",
     );
     let needles = [
-        "AC-1 is marked `(must)` and cannot be waived",
-        "journey criterion marked `(must)`",
+        "AC-1 is waived without the planning amendment commit",
+        "the record has a journey criterion; `journey` must be `verified | <path exercised>`",
     ];
     write(
         root,
@@ -621,7 +620,7 @@ fn required_criteria_cannot_close_with_a_waiver_or_unshown_journey() {
 }
 
 #[test]
-fn record_form_warns_but_an_illegal_transition_blocks_in_ci() {
+fn record_form_and_illegal_transition_both_block_in_ci() {
     let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
     let root = dir.path();
     let branch = "feat/record-shape";
@@ -632,9 +631,11 @@ fn record_form_warns_but_an_illegal_transition_blocks_in_ci() {
         &task("TSK-001", "blocked", OWN_JOURNEY, "Pending."),
     );
     commit(root, "docs(records): mark the task blocked");
-    let result = ci_push(root, branch);
-    assert_passes(&result, "blocked task without Blocker prose");
-    assert!(result.1.contains("needs a `## Blocker`"), "{}", result.1);
+    assert_blocks(
+        &ci_push(root, branch),
+        "blocked task without Blocker prose",
+        &["needs a `## Blocker`"],
+    );
 
     let closeout = block(
         &reviewed,
