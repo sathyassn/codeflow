@@ -2583,8 +2583,44 @@ fn judge_a_forged_head(head_pin: &str) {
     publish(&releases, "1.2.3");
     publish(&releases, head_pin);
     let origin = dir.path().join("origin");
-    std::fs::create_dir_all(&origin).unwrap();
-    repo(&origin, "1.2.3");
+    let (base, head) = commit_forged_head(&origin, head_pin);
+
+    // The pull_request_target run: the target checkout, the head as data.
+    let target = dir.path().join("target");
+    codeflow_fixture::clone(
+        dir.path(),
+        origin.to_str().unwrap(),
+        target.to_str().unwrap(),
+    )
+    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+    .env("GIT_CONFIG_SYSTEM", "/dev/null")
+    .run();
+    git(
+        &target,
+        &["fetch", "-q", "origin", "forged/x:refs/codeflow/pr-head"],
+    );
+    assert_eq!(git(&target, &["rev-parse", "refs/codeflow/pr-head"]), head);
+
+    let workflow =
+        std::fs::read_to_string(target.join(".github/workflows/codeflow-policy.yml")).unwrap();
+    assert_eq!(workflow, POLICY, "the run uses the target's workflow");
+    let install = run_install(&install_script(&workflow), &target, "HEAD", &releases);
+    assert!(install.out.status.success(), "{}", install.stderr());
+    assert_eq!(
+        install.installed_version().as_deref(),
+        Some("codeflow 1.2.3")
+    );
+
+    assert_forged_head_blocked(&origin, &target, &dir.path().join("home"), &base, &head);
+}
+
+/// Set up `origin` with the enforcing workflow and tightened target policy on
+/// `main`, plus branch `forged/x` with a forged workflow, `head_pin`, relaxed
+/// policy and a non-conventional commit. Returns `(base, head)` with `main`
+/// checked out.
+fn commit_forged_head(origin: &Path, head_pin: &str) -> (String, String) {
+    std::fs::create_dir_all(origin).unwrap();
+    repo(origin, "1.2.3");
     std::fs::create_dir_all(origin.join(".github/workflows")).unwrap();
     std::fs::write(origin.join(".github/workflows/codeflow-policy.yml"), POLICY).unwrap();
     // Shipped policy blocks commit_format and warns on branch_naming; the
@@ -2601,13 +2637,13 @@ fn judge_a_forged_head(head_pin: &str) {
         "the target blocks commit_format"
     );
     std::fs::write(origin.join(".codeflow/policy.json"), &target_policy).unwrap();
-    git(&origin, &["add", "."]);
-    git(&origin, &["commit", "-m", "ci: add the enforcing workflow"]);
+    git(origin, &["add", "."]);
+    git(origin, &["commit", "-m", "ci: add the enforcing workflow"]);
 
     // The head: an always-green workflow, its own pin, a relaxed policy, a
     // branch name that breaks the target's tightened rule, and a commit that
     // breaks the format rule.
-    git(&origin, &["checkout", "-b", "forged/x"]);
+    git(origin, &["checkout", "-b", "forged/x"]);
     // The forgery replaces the whole verdict block (the policy presence
     // check and the `codeflow ci` call) with a step that always passes.
     let start = POLICY
@@ -2639,66 +2675,46 @@ fn judge_a_forged_head(head_pin: &str) {
         "the head turns branch_naming off"
     );
     std::fs::write(origin.join(".codeflow/policy.json"), relaxed).unwrap();
-    git(&origin, &["add", "."]);
-    git(&origin, &["commit", "-m", "Make every check pass"]);
-    let head = git(&origin, &["rev-parse", "HEAD"]);
-    git(&origin, &["checkout", "main"]);
-    let base = git(&origin, &["rev-parse", "main"]);
+    git(origin, &["add", "."]);
+    git(origin, &["commit", "-m", "Make every check pass"]);
+    let head = git(origin, &["rev-parse", "HEAD"]);
+    git(origin, &["checkout", "main"]);
+    let base = git(origin, &["rev-parse", "main"]);
+    (base, head)
+}
 
-    // The pull_request_target run: the target checkout, the head as data.
-    let target = dir.path().join("target");
-    codeflow_fixture::clone(
-        dir.path(),
-        origin.to_str().unwrap(),
-        target.to_str().unwrap(),
-    )
-    .env("GIT_CONFIG_GLOBAL", "/dev/null")
-    .env("GIT_CONFIG_SYSTEM", "/dev/null")
-    .run();
-    git(
-        &target,
-        &["fetch", "-q", "origin", "forged/x:refs/codeflow/pr-head"],
-    );
-    assert_eq!(git(&target, &["rev-parse", "refs/codeflow/pr-head"]), head);
-
-    let workflow =
-        std::fs::read_to_string(target.join(".github/workflows/codeflow-policy.yml")).unwrap();
-    assert_eq!(workflow, POLICY, "the run uses the target's workflow");
-    let install = run_install(&install_script(&workflow), &target, "HEAD", &releases);
-    assert!(install.out.status.success(), "{}", install.stderr());
-    assert_eq!(
-        install.installed_version().as_deref(),
-        Some("codeflow 1.2.3")
-    );
-
-    let verdict = |cwd: &Path| {
-        Command::new(env!("CARGO_BIN_EXE_codeflow"))
-            .args([
-                "ci", "--base", &base, "--head", &head, "--branch", "forged/x", "--actor",
-                "unknown",
-            ])
-            .current_dir(cwd)
-            .env("CODEFLOW_HOME", dir.path().join("home"))
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env_remove("CODEFLOW_PR_BODY")
-            .env_remove("GITHUB_EVENT_NAME")
-            .env_remove("GIT_DIR")
-            .output()
-            .unwrap()
-    };
+/// Run both the enforcing workflow verdict step on `target` and `codeflow ci`
+/// from the forged head checkout on `origin`, asserting that both block on the
+/// target's commit-format and branch-naming rules.
+fn assert_forged_head_blocked(origin: &Path, target: &Path, home: &Path, base: &str, head: &str) {
     // The verdict step as the default branch's workflow writes it, with
     // the default branch as the authority.
-    let enforced = run_verdict_step(
-        &target,
-        &dir.path().join("home"),
-        &base,
-        &base,
-        &head,
-        "forged/x",
-    );
-    let text = String::from_utf8_lossy(&enforced.stderr);
-    assert_eq!(enforced.status.code(), Some(1), "{text}");
+    let enforced = run_verdict_step(target, home, base, base, head, "forged/x");
+    assert_forged_blocks(&enforced);
+
+    // Run from the head's own tree, the relaxed policy no longer judges
+    // the range: the policy is read at the base as git data
+    // (sathyassn/codeflow#22), so the checkout cannot choose it.
+    git(origin, &["checkout", "-q", "forged/x"]);
+    let forged_run = Command::new(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci", "--base", base, "--head", head, "--branch", "forged/x", "--actor", "unknown",
+        ])
+        .current_dir(origin)
+        .env("CODEFLOW_HOME", home)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env_remove("CODEFLOW_PR_BODY")
+        .env_remove("GITHUB_EVENT_NAME")
+        .env_remove("GIT_DIR")
+        .output()
+        .unwrap();
+    assert_forged_blocks(&forged_run);
+}
+
+fn assert_forged_blocks(out: &Output) {
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{text}");
     assert!(
         text.contains("policy rule git.commit_format (block)"),
         "{text}"
@@ -2706,22 +2722,6 @@ fn judge_a_forged_head(head_pin: &str) {
     assert!(
         text.contains("policy rule git.branch_naming (block)"),
         "{text}"
-    );
-
-    // Run from the head's own tree, the relaxed policy no longer judges
-    // the range: the policy is read at the base as git data
-    // (sathyassn/codeflow#22), so the checkout cannot choose it.
-    git(&origin, &["checkout", "-q", "forged/x"]);
-    let forged_run = verdict(&origin);
-    let forged_text = String::from_utf8_lossy(&forged_run.stderr);
-    assert_eq!(forged_run.status.code(), Some(1), "{forged_text}");
-    assert!(
-        forged_text.contains("policy rule git.commit_format (block)"),
-        "{forged_text}"
-    );
-    assert!(
-        forged_text.contains("policy rule git.branch_naming (block)"),
-        "{forged_text}"
     );
 }
 
