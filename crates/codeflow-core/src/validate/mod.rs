@@ -20,7 +20,7 @@ use std::path::Path;
 use thiserror::Error;
 
 use crate::remedy::Finding;
-use crate::workgraph::lifecycle::{LifecycleProblem, Verdict};
+use crate::workgraph::lifecycle::Verdict;
 use crate::workgraph::{
     is_canonical_task_format_id, is_stable_work_target, is_valid_epic_format_id,
     is_valid_spec_format_id, is_valid_task_format_id,
@@ -66,14 +66,6 @@ pub struct ValidationWarning {
 }
 
 impl ValidationWarning {
-    fn presentation(field: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            field: field.into(),
-            message: message.into(),
-            clearing: &crate::remedy::DOCS_PRESENTATION,
-        }
-    }
-
     /// A `place` or `first` value `work next` does not read.
     fn order(field: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
@@ -88,30 +80,6 @@ impl ValidationWarning {
     pub fn finding(&self, path: &Path) -> crate::remedy::Finding {
         let display = path.display().to_string();
         crate::remedy::Finding::new(self.to_string(), self.clearing.with(&[("path", &display)]))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-enum Presentation {
-    #[default]
-    Required,
-    Advisory,
-}
-
-impl Presentation {
-    fn report(
-        self,
-        findings: impl IntoIterator<Item = ValidationWarning>,
-        errors: &mut Vec<ValidationError>,
-        warnings: &mut Vec<ValidationWarning>,
-    ) {
-        match self {
-            Self::Required => errors.extend(findings.into_iter().map(|finding| ValidationError {
-                field: finding.field,
-                message: finding.message,
-            })),
-            Self::Advisory => warnings.extend(findings),
-        }
     }
 }
 
@@ -136,7 +104,9 @@ pub struct ValidateOptions {
     pub spec_required_sections: Vec<String>,
 }
 
-/// Structural and referential findings for the complete durable workgraph.
+/// Blocking structural and referential findings for the complete durable
+/// workgraph. This is the shared gate used by `validate --docs`, `work start`,
+/// task-branch pre-commit, and task-branch CI.
 #[derive(Debug, Default)]
 pub struct WorkgraphValidationReport {
     pub checked_records: usize,
@@ -175,16 +145,6 @@ impl ValidationCache {
 /// Validate every durable record and every relationship in one pass.
 #[must_use]
 pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
-    validate_graph(repo_root, Presentation::Required)
-}
-
-/// Validate the complete workgraph for `validate --docs`.
-#[must_use]
-pub fn validate_docs_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
-    validate_graph(repo_root, Presentation::Advisory)
-}
-
-fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphValidationReport {
     let pm_root = repo_root.join("project-management");
     let opts = ValidateOptions::default();
     let mut report = WorkgraphValidationReport::default();
@@ -239,9 +199,7 @@ fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphVali
                     }
                 }
             }
-            match parsed.map(|frontmatter| {
-                validator(&path, &opts, frontmatter, Some(&mut cache), presentation)
-            }) {
+            match parsed.map(|frontmatter| validator(&path, &opts, frontmatter, Some(&mut cache))) {
                 Ok((errors, warnings)) => {
                     report.issues.extend(
                         errors
@@ -260,14 +218,10 @@ fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphVali
     }
 
     let lifecycle = crate::workgraph::lifecycle::validate_lifecycle(repo_root);
-    let (errors, warnings) = match presentation {
-        Presentation::Advisory => docs_lifecycle_findings(lifecycle),
-        Presentation::Required => (lifecycle.errors, lifecycle.warnings),
-    };
-    report.issues.extend(errors);
-    report.warnings.extend(warnings);
+    report.issues.extend(lifecycle.errors);
+    report.warnings.extend(lifecycle.warnings);
 
-    let docs = docs::lint_graph(repo_root, presentation);
+    let docs = docs::lint_docs(repo_root);
     report
         .issues
         .extend(docs.issues.into_iter().map(|issue| issue.to_string()));
@@ -280,24 +234,16 @@ fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphVali
     report
 }
 
+/// Validate the complete workgraph for `validate --docs`.
+#[must_use]
+pub fn validate_docs_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
+    validate_workgraph(repo_root)
+}
+
 /// Apply the docs command's severity to a tree or range lifecycle judgment.
 #[must_use]
 pub fn docs_lifecycle_findings(verdict: Verdict) -> (Vec<String>, Vec<Finding>) {
-    let mut errors = Vec::new();
-    let mut warnings = Vec::new();
-    for finding in verdict.problems() {
-        match (&finding.problem, &finding.path) {
-            (LifecycleProblem::Shape(_), Some(path)) => warnings.push(Finding::new(
-                finding.to_string(),
-                crate::remedy::DOCS_PRESENTATION.with(&[("path", path)]),
-            )),
-            _ => errors.push(finding.to_string()),
-        }
-    }
-    warnings.extend(verdict.warnings);
-    errors.sort_by(|a, b| crate::ids::compare_ids(a, b));
-    errors.dedup();
-    (errors, warnings)
+    (verdict.errors, verdict.warnings)
 }
 
 /// Validate an explicitly selected work record for `validate --docs`.
@@ -324,7 +270,6 @@ pub fn validate_doc_record(
         opts,
         parse_frontmatter(&content)?,
         Some(cache),
-        Presentation::Advisory,
     ))
 }
 
@@ -366,7 +311,6 @@ type RecordValidator = fn(
     &ValidateOptions,
     Frontmatter,
     Option<&mut ValidationCache>,
-    Presentation,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>);
 
 /// Parse YAML frontmatter only, without allocating or returning the body.
@@ -528,6 +472,8 @@ const WORK_TYPE_VALUES: &[&str] = &[
     "experiment",
 ];
 
+const PRIORITY_VALUES: &[&str] = &["low", "normal", "high", "critical"];
+
 const ESTIMATE_VALUES: &[&str] = &["XS", "S", "M", "L", "XL"];
 
 pub(crate) fn get_string_field(data: &HashMap<String, serde_yaml::Value>, key: &str) -> String {
@@ -623,60 +569,55 @@ fn validate_array_fields(
 fn check_template_sentinels(
     data: &HashMap<String, serde_yaml::Value>,
     fields: &[&str],
-) -> Vec<ValidationWarning> {
-    let mut warnings = Vec::new();
+) -> Vec<ValidationError> {
+    let mut errs = Vec::new();
     for &field in fields {
         let val = get_string_field(data, field);
         if val.is_empty() {
             continue;
         }
         if val.contains('{') || val.contains('}') {
-            warnings.push(ValidationWarning::presentation(
-                field,
-                "contains unfilled template sentinel",
-            ));
+            errs.push(ValidationError {
+                field: field.into(),
+                message: "contains unfilled template sentinel".into(),
+            });
         }
         if val.to_uppercase().contains("PLACEHOLDER") {
-            warnings.push(ValidationWarning::presentation(
-                field,
-                "contains placeholder value",
-            ));
+            errs.push(ValidationError {
+                field: field.into(),
+                message: "contains placeholder value".into(),
+            });
         }
     }
-    warnings
+    errs
 }
 
-fn validate_sections(body: &[u8], required: &[String]) -> Vec<ValidationWarning> {
+fn validate_sections(body: &[u8], required: &[String]) -> Vec<ValidationError> {
     let body_str = String::from_utf8_lossy(body);
-    let mut warnings = Vec::new();
+    let mut errs = Vec::new();
     for section in required {
         let has_section =
             body_str.contains(&format!("\n{section}")) || body_str.starts_with(section.as_str());
         if !has_section {
-            warnings.push(ValidationWarning::presentation(
-                "body",
-                format!("missing required section \"{section}\""),
-            ));
+            errs.push(ValidationError {
+                field: "body".into(),
+                message: format!("missing required section \"{section}\""),
+            });
         }
     }
-    warnings
+    errs
 }
 
-fn missing_title(data: &HashMap<String, serde_yaml::Value>) -> Option<ValidationWarning> {
-    is_field_empty(data, "title")
-        .then(|| ValidationWarning::presentation("title", "required field is missing or empty"))
-}
-
-fn standalone_reason_problem(has_epic: bool, reason: &str) -> Option<ValidationWarning> {
+fn standalone_reason_problem(has_epic: bool, reason: &str) -> Option<ValidationError> {
     let message = match (has_epic, reason.trim().is_empty()) {
         (false, true) => "required when epic_id is null",
         (true, false) => "must be null when epic_id is present",
         _ => return None,
     };
-    Some(ValidationWarning::presentation(
-        "standalone_reason",
-        message,
-    ))
+    Some(ValidationError {
+        field: "standalone_reason".into(),
+        message: message.into(),
+    })
 }
 
 pub(crate) fn canonical_identity(
@@ -746,7 +687,7 @@ pub(crate) fn canonical_identity(
 // Task validation
 // ---------------------------------------------------------------------------
 
-const TASK_REQUIRED_FIELDS: &[&str] = &["id", "status", "work_type"];
+const TASK_REQUIRED_FIELDS: &[&str] = &["id", "title", "status", "work_type"];
 
 const TASK_STATUS_VALUES: &[&str] = &["todo", "blocked", "in_progress", "complete", "cancelled"];
 
@@ -771,7 +712,6 @@ pub fn validate_task(
         opts,
         parse_frontmatter(&content)?,
         None,
-        Presentation::Required,
     ))
 }
 
@@ -792,7 +732,6 @@ pub fn validate_task_with_cache(
         opts,
         parse_frontmatter(&content)?,
         Some(cache),
-        Presentation::Required,
     ))
 }
 
@@ -804,21 +743,18 @@ fn validate_task_frontmatter(
     opts: &ValidateOptions,
     (data, body): Frontmatter,
     mut cache: Option<&mut ValidationCache>,
-    presentation: Presentation,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errs = Vec::new();
     let mut warns = Vec::new();
 
     // Required fields.
     errs.extend(validate_required_fields(&data, TASK_REQUIRED_FIELDS));
-    presentation.report(missing_title(&data), &mut errs, &mut warns);
 
     // Template sentinels.
-    presentation.report(
-        check_template_sentinels(&data, TASK_TEMPLATE_SENTINEL_FIELDS),
-        &mut errs,
-        &mut warns,
-    );
+    errs.extend(check_template_sentinels(
+        &data,
+        TASK_TEMPLATE_SENTINEL_FIELDS,
+    ));
 
     let (id, identity_errors, identity_warnings) =
         canonical_identity(path, &data, is_valid_task_format_id, "TSK-NNN");
@@ -841,11 +777,10 @@ fn validate_task_frontmatter(
 
     let epic_id = get_string_field(&data, "epic_id");
     let standalone_reason = get_string_field(&data, "standalone_reason");
-    presentation.report(
-        standalone_reason_problem(!epic_id.is_empty(), &standalone_reason),
-        &mut errs,
-        &mut warns,
-    );
+    errs.extend(standalone_reason_problem(
+        !epic_id.is_empty(),
+        &standalone_reason,
+    ));
     if !epic_id.is_empty() && !is_valid_epic_format_id(&epic_id) {
         errs.push(ValidationError {
             field: "epic_id".into(),
@@ -858,6 +793,7 @@ fn validate_task_frontmatter(
     // Enum validations.
     errs.extend(validate_enum(&data, "status", TASK_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
+    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
     errs.extend(validate_optional_enum(&data, "estimate", ESTIMATE_VALUES));
     errs.extend(validate_optional_enum(
         &data,
@@ -869,11 +805,7 @@ fn validate_task_frontmatter(
     errs.extend(validate_array_fields(&data, TASK_ARRAY_FIELDS));
 
     // Section checks.
-    presentation.report(
-        validate_sections(&body, &opts.task_required_sections),
-        &mut errs,
-        &mut warns,
-    );
+    errs.extend(validate_sections(&body, &opts.task_required_sections));
 
     let body_text = String::from_utf8_lossy(&body);
     errs.extend(unchecked_legacy_criteria(&data, &body_text));
@@ -886,15 +818,15 @@ fn validate_task_frontmatter(
         repo_root.as_deref(),
         false,
         cache.as_deref_mut(),
-        presentation,
     );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
 
-    let (selection_errors, selection_warnings) =
-        awaiting_selection_findings(&data, &body_text, repo_root.as_deref(), presentation);
-    errs.extend(selection_errors);
-    warns.extend(selection_warnings);
+    errs.extend(awaiting_selection_findings(
+        &data,
+        &body_text,
+        repo_root.as_deref(),
+    ));
     if epic_id.is_empty() && get_string_field(&data, "status") == "complete" {
         if let Some(root) = repo_root.as_deref() {
             let pulls = landed_pull_requests(root, &id, cache);
@@ -961,16 +893,15 @@ fn deliverables_warning(
 /// Deliverables: a record whose status is terminal is never flagged; an
 /// open record that states its Outcome is clean. An unreadable adoption
 /// marker blocks a record with a missing Outcome. With a readable marker,
-/// the docs check warns about the missing prose. The strict check blocks
-/// records created after adoption. An epic created after adoption also
-/// warns when it names no Deliverables.
+/// records created after adoption block until their Outcome is filled, and
+/// older open records warn. An epic created after adoption also warns when
+/// it names no Deliverables.
 fn outcome_findings(
     data: &HashMap<String, serde_yaml::Value>,
     body: &str,
     repo_root: Option<&Path>,
     epic: bool,
     cache: Option<&mut ValidationCache>,
-    presentation: Presentation,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     use crate::workgraph::outcome::{Adoption, MARKER_KEY};
     use crate::workgraph::record_text::{epic_names_deliverables, outcome_line, OutcomeLine};
@@ -1019,13 +950,13 @@ fn outcome_findings(
                     "cannot tell whether this record must state its `## Outcome`: {why}; fix `{MARKER_KEY}` in .codeflow/project.toml or add the section"
                 ),
             }),
-            _ if later && raw && matches!(presentation, Presentation::Required) => errors.push(ValidationError {
+            _ if later && raw => errors.push(ValidationError {
                 field: "outcome".into(),
                 message: format!(
                     "record created after this project adopted the `## Outcome` section has a template token in its line: {RAW}, and fill the line as: after this merges, <who> can <do what>"
                 ),
             }),
-            _ if later && matches!(presentation, Presentation::Required) => errors.push(ValidationError {
+            _ if later => errors.push(ValidationError {
                 field: "outcome".into(),
                 message: "record created after this project adopted the `## Outcome` section has none filled; add one line under `## Outcome`: after this merges, <who> can <do what>".into(),
             }),
@@ -1062,11 +993,10 @@ fn awaiting_selection_findings(
     data: &std::collections::HashMap<String, serde_yaml::Value>,
     body: &str,
     repo_root: Option<&Path>,
-    presentation: Presentation,
-) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
+) -> Vec<ValidationError> {
     let path = get_string_field(data, "awaiting_selection");
     if path.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
     let mut errs = Vec::new();
     let mut fail = |message: String| {
@@ -1091,23 +1021,14 @@ fn awaiting_selection_findings(
             ));
         }
     }
-    let mut warnings = Vec::new();
     let blocker = crate::workgraph::record_text::parse_blocker(body).unwrap_or_default();
-    let mut prose = Vec::new();
     if blocker.reason != "awaiting selection" {
-        prose.push(ValidationWarning::presentation(
-            "awaiting_selection",
-            "its `## Blocker` reason is `awaiting selection`",
-        ));
+        fail("its `## Blocker` reason is `awaiting selection`".into());
     }
     if blocker.revisit.trim_matches('`') != path {
-        prose.push(ValidationWarning::presentation(
-            "awaiting_selection",
-            format!("its `## Blocker` revisit event is `{path}`"),
-        ));
+        fail(format!("its `## Blocker` revisit event is `{path}`"));
     }
-    presentation.report(prose, &mut errs, &mut warnings);
-    (errs, warnings)
+    errs
 }
 
 /// How many merges in the history of `HEAD` landed a branch carrying
@@ -1170,7 +1091,7 @@ fn merged_in(subject: &str) -> Option<&str> {
 // Epic validation
 // ---------------------------------------------------------------------------
 
-const EPIC_REQUIRED_FIELDS: &[&str] = &["id", "status", "work_type"];
+const EPIC_REQUIRED_FIELDS: &[&str] = &["id", "title", "status", "work_type"];
 
 const EPIC_STATUS_VALUES: &[&str] = &[
     "draft",
@@ -1235,7 +1156,6 @@ pub fn validate_epic(
         opts,
         parse_frontmatter(&content)?,
         None,
-        Presentation::Required,
     ))
 }
 
@@ -1256,7 +1176,6 @@ pub fn validate_epic_with_cache(
         opts,
         parse_frontmatter(&content)?,
         Some(cache),
-        Presentation::Required,
     ))
 }
 
@@ -1268,21 +1187,18 @@ fn validate_epic_frontmatter(
     opts: &ValidateOptions,
     (data, body): Frontmatter,
     cache: Option<&mut ValidationCache>,
-    presentation: Presentation,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errs = Vec::new();
     let mut warns = Vec::new();
 
     // Required fields.
     errs.extend(validate_required_fields(&data, EPIC_REQUIRED_FIELDS));
-    presentation.report(missing_title(&data), &mut errs, &mut warns);
 
     // Template sentinels.
-    presentation.report(
-        check_template_sentinels(&data, EPIC_TEMPLATE_SENTINEL_FIELDS),
-        &mut errs,
-        &mut warns,
-    );
+    errs.extend(check_template_sentinels(
+        &data,
+        EPIC_TEMPLATE_SENTINEL_FIELDS,
+    ));
 
     let (id, identity_errors, identity_warnings) =
         canonical_identity(path, &data, is_valid_epic_format_id, "EPC-NNN");
@@ -1292,13 +1208,10 @@ fn validate_epic_frontmatter(
     // Enum validations.
     errs.extend(validate_enum(&data, "status", EPIC_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
+    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
 
     // Section checks.
-    presentation.report(
-        validate_sections(&body, &opts.epic_required_sections),
-        &mut errs,
-        &mut warns,
-    );
+    errs.extend(validate_sections(&body, &opts.epic_required_sections));
 
     errs.extend(validate_array_fields(
         &data,
@@ -1332,7 +1245,6 @@ fn validate_epic_frontmatter(
         record_repo_root(path).as_deref(),
         true,
         cache,
-        presentation,
     );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
@@ -1345,7 +1257,7 @@ fn validate_epic_frontmatter(
 // Spec validation
 // ---------------------------------------------------------------------------
 
-const SPEC_REQUIRED_FIELDS: &[&str] = &["id", "status"];
+const SPEC_REQUIRED_FIELDS: &[&str] = &["id", "title", "status"];
 /// `implemented` stays readable on older specs; it is derived and never
 /// written on new ones (SPC-013 R-32, R-51).
 const SPEC_STATUS_VALUES: &[&str] = &["draft", "approved", "superseded", "implemented"];
@@ -1365,7 +1277,6 @@ pub fn validate_spec(
         opts,
         parse_frontmatter(&content)?,
         None,
-        Presentation::Required,
     ))
 }
 
@@ -1377,26 +1288,16 @@ fn validate_spec_frontmatter(
     opts: &ValidateOptions,
     (data, body): Frontmatter,
     _cache: Option<&mut ValidationCache>,
-    presentation: Presentation,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errors = validate_required_fields(&data, SPEC_REQUIRED_FIELDS);
     let mut warnings = Vec::new();
-    presentation.report(missing_title(&data), &mut errors, &mut warnings);
-    presentation.report(
-        check_template_sentinels(&data, &["id", "title"]),
-        &mut errors,
-        &mut warnings,
-    );
+    errors.extend(check_template_sentinels(&data, &["id", "title"]));
     let (_id, identity_errors, identity_warnings) =
         canonical_identity(path, &data, is_valid_spec_format_id, "SPC-NNN");
     errors.extend(identity_errors);
     warnings.extend(identity_warnings);
     errors.extend(validate_enum(&data, "status", SPEC_STATUS_VALUES));
-    presentation.report(
-        validate_sections(&body, &opts.spec_required_sections),
-        &mut errors,
-        &mut warnings,
-    );
+    errors.extend(validate_sections(&body, &opts.spec_required_sections));
     errors.extend(validate_array_fields(&data, &["supersedes"]));
 
     match open_questions(&data) {
@@ -2302,33 +2203,42 @@ Criteria
         }
     }
 
-    /// TSK-1838: the old `priority` field is out. An old record that still
-    /// has it, with any value, stays valid, and its value is not checked.
+    /// Optional `priority` is validated against the 4.3.1 enum when present
+    /// and remains optional when omitted.
     #[test]
-    fn an_old_priority_field_is_neither_required_nor_checked() {
+    fn priority_is_optional_and_checked_against_the_enum() {
         let dir = tempfile::tempdir().unwrap();
         let task = dir.path().join("TSK-022.md");
         let epic = dir.path().join("EPC-022.md");
-        for value in ["\"high\"", "\"urgent-ish\"", "7"] {
-            std::fs::write(
-                &task,
-                valid_task_content().replace("priority: \"high\"", &format!("priority: {value}")),
-            )
-            .unwrap();
+        for (value, valid) in [
+            ("", true),
+            ("\"low\"", true),
+            ("\"normal\"", true),
+            ("\"high\"", true),
+            ("\"critical\"", true),
+            ("\"urgent-ish\"", false),
+            ("7", false),
+        ] {
+            let replace_priority = |content: String| {
+                if value.is_empty() {
+                    content.replace("priority: \"high\"\n", "")
+                } else {
+                    content.replace("priority: \"high\"", &format!("priority: {value}"))
+                }
+            };
+            std::fs::write(&task, replace_priority(valid_task_content())).unwrap();
             let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
-            assert!(
+            assert_eq!(
                 errors.iter().all(|e| e.field != "priority"),
-                "{value}: {errors:?}"
+                valid,
+                "task {value}: {errors:?}"
             );
-            std::fs::write(
-                &epic,
-                valid_epic_content().replace("priority: \"high\"", &format!("priority: {value}")),
-            )
-            .unwrap();
+            std::fs::write(&epic, replace_priority(valid_epic_content())).unwrap();
             let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
-            assert!(
+            assert_eq!(
                 errors.iter().all(|e| e.field != "priority"),
-                "{value}: {errors:?}"
+                valid,
+                "epic {value}: {errors:?}"
             );
         }
     }
