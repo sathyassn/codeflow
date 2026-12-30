@@ -1508,7 +1508,7 @@ pub(crate) fn state_problems(
                 .map(LifecycleProblem::State),
         );
         if is_new && record.criteria.uses_checkboxes() {
-            problems.push(LifecycleProblem::Shape(
+            problems.push(LifecycleProblem::State(
                 "new records list criteria as `- AC-n <criterion>` without a checkbox".into(),
             ));
         }
@@ -1546,13 +1546,13 @@ fn task_state_problems(
     let mut problems = Vec::new();
     match task.status.as_str() {
         "blocked" => match parse_blocker(&task.body) {
-            None => problems.push(LifecycleProblem::Shape(
+            None => problems.push(LifecycleProblem::State(
                 "a blocked task needs a `## Blocker` with reason, owner and revisit".into(),
             )),
             Some(blocker) => {
                 let missing = blocker.missing();
                 if !missing.is_empty() {
-                    problems.push(LifecycleProblem::Shape(format!(
+                    problems.push(LifecycleProblem::State(format!(
                         "the Blocker is missing {}",
                         missing.join(", ")
                     )));
@@ -1589,7 +1589,7 @@ fn cancellation_problems(record: &RecordView) -> Vec<LifecycleProblem> {
     if missing.is_empty() {
         Vec::new()
     } else {
-        vec![LifecycleProblem::Shape(format!(
+        vec![LifecycleProblem::State(format!(
             "a cancelled record needs Closeout lines `- cancelled: <reason>` and `- scope: <where the scope went>` (missing {})",
             missing.join(", ")
         ))]

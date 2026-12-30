@@ -15,9 +15,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::lifecycle::{
-    judge_change, working_context, Baseline, ChangeContext, Graph, LifecycleProblem, RecordView,
-};
+use super::lifecycle::{judge_change, working_context, Baseline, ChangeContext, Graph, RecordView};
 use super::record_text::{scan_record, section_span, LineKind};
 use super::work_start::RecordKind;
 
@@ -243,21 +241,10 @@ fn prepare_status(
             shipped: None,
         },
     );
-    let mut warnings = Vec::new();
-    let mut errors = Vec::new();
-    for finding in verdict.problems() {
-        match &finding.problem {
-            LifecycleProblem::Shape(_) => warnings.push(crate::remedy::Finding::new(
-                finding.to_string(),
-                crate::remedy::RECORD_SHAPE.with(&[("path", &after.path)]),
-            )),
-            LifecycleProblem::State(_) => errors.push(finding.to_string()),
-        }
+    if !verdict.is_clean() {
+        return Err(VerbError::Refused(verdict.errors));
     }
-    if !errors.is_empty() {
-        return Err(VerbError::Refused(errors));
-    }
-    warnings.extend(verdict.warnings);
+    let mut warnings = verdict.warnings;
     warnings.extend(ended_mark_warning(record, &change.target));
     if change.target == "complete" {
         bind_completion_of(repo_root, kind, graph, &after, change, &mut warnings)?;
