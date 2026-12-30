@@ -140,11 +140,11 @@ impl Violation {
     }
 
     /// The level this finding prints at when a plane whose own rule is
-    /// `running` runs its check (R-80): the lower of the two where the
-    /// finding's rule permits a downgrade. An always-blocking rule, a rule
-    /// an adopter cannot adjust, and a `block` the project configured in
-    /// `raw` (the policy file as JSON; unreadable counts as configured) keep
-    /// their level.
+    /// `running` runs its check (R-80): an effective `block` keeps its level
+    /// (whether fixed, non-adjustable, configured, or default), while a
+    /// `warn` finding lowers under an inactive running plane (`off` or
+    /// `allow`). Required footers keep their own pre-push rule
+    /// ([`Self::footer_level_under`]).
     #[must_use]
     pub fn level_under(
         &self,
@@ -157,19 +157,10 @@ impl Violation {
         if self.rule == REQUIRED_FOOTERS_RULE {
             return self.footer_level_under(running, raw);
         }
-        let Some(key) = adjustable_key(&self.rule) else {
+        if self.level == PolicyLevel::Block || adjustable_key(&self.rule).is_none() {
             return self.level;
-        };
-        let configured = match raw {
-            Ok(Some(value)) => adoption::git_key_present(value, key),
-            Ok(None) => false,
-            Err(_) => true,
-        };
-        if configured && self.level == PolicyLevel::Block {
-            self.level
-        } else {
-            self.level.lower(running)
         }
+        self.level.lower(running)
     }
 
     /// [`level_under`](Self::level_under) for a missing required footer: the
@@ -485,26 +476,41 @@ mod tests {
     }
 
     #[test]
-    fn a_running_plane_lowers_only_an_adjustable_unconfigured_block() {
-        // SPC-013 R-80, TSK-147 AC-2.
+    fn a_running_plane_keeps_effective_blocks_and_lowers_only_warnings_when_inactive() {
+        // SPC-013 R-80, TSK-147 AC-2: effective blocks stay blocks at push
+        // even when the push gate warns or is off, whether configured or
+        // inherited from built-in defaults.
         let none: Result<Option<serde_json::Value>, String> = Ok(None);
         let emoji_block = Ok(Some(serde_json::json!({"git": {"commit_emoji": "block"}})));
         let format = finding("git.commit_format", PolicyLevel::Block);
         assert_eq!(
             format.level_under(PolicyLevel::Warn, &none),
-            PolicyLevel::Warn
+            PolicyLevel::Block
+        );
+        assert_eq!(
+            format.level_under(PolicyLevel::Off, &none),
+            PolicyLevel::Block
         );
         assert_eq!(
             format.level_under(PolicyLevel::Block, &none),
             PolicyLevel::Block
         );
-        // A warning never rises to the running plane's block.
+        // A warning never rises to the running plane's block, stays warn at
+        // warn, and drops to off when the running plane is off.
         let warned = finding("git.commit_format", PolicyLevel::Warn);
         assert_eq!(
             warned.level_under(PolicyLevel::Block, &none),
             PolicyLevel::Warn
         );
-        // A block the project configured keeps its level.
+        assert_eq!(
+            warned.level_under(PolicyLevel::Warn, &none),
+            PolicyLevel::Warn
+        );
+        assert_eq!(
+            warned.level_under(PolicyLevel::Off, &none),
+            PolicyLevel::Off
+        );
+        // Configured and default blocks both keep their level.
         let emoji = finding("git.commit_emoji", PolicyLevel::Block);
         assert_eq!(
             emoji.level_under(PolicyLevel::Warn, &emoji_block),
@@ -512,9 +518,9 @@ mod tests {
         );
         assert_eq!(
             emoji.level_under(PolicyLevel::Warn, &none),
-            PolicyLevel::Warn
+            PolicyLevel::Block
         );
-        // Unreadable provenance counts as configured.
+        // Unreadable provenance keeps block too.
         let unreadable = Err("bad json".to_string());
         assert_eq!(
             emoji.level_under(PolicyLevel::Warn, &unreadable),
