@@ -377,7 +377,6 @@ fn update_writes(
 ) -> Result<Report, ScaffoldError> {
     let mut state = ProjectState::load(root)?;
     check_write_version(&state.scaffold_version, &opts.binary_version, "update")?;
-    let from_version = state.scaffold_version.clone();
     let ignore = ScaffoldConfig::load(root)?;
     let (ui, ui_warning) = UiConfig::for_sync(root)?;
     let manifest = ScaffoldManifest::load(source)?;
@@ -481,11 +480,7 @@ fn update_writes(
     if let Some(note) = size_rule_note(root, &state) {
         report.notes.push(note);
     }
-    // The version the run started from: the one-time line is for the run
-    // that crosses to 4.4.0, until that run is saved.
-    report
-        .notes
-        .extend(super::lighter_rules::notes(root, &from_version));
+    report.notes.extend(super::lighter_rules::notes(root));
     // The brownfield hook choice stays visible until the adopter makes it.
     if super::detect::configured_hooks_path(root)?.as_deref()
         == Some(super::detect::CODEFLOW_HOOKS_PATH)
@@ -2078,6 +2073,12 @@ fn remove_deprecated_keys(
 
 /// Recursively adds keys present in `new_default` but absent from both
 /// `user` and `old_default`.
+/// Shipped policy keys written for new projects (`codeflow init`) that
+/// `codeflow update` never adds to an existing project whose policy file
+/// omits them: existing 4.3.1 projects without `git.pr_one_task` keep `warn`
+/// (`GitPolicy::default`), while new projects start at `block`.
+const INIT_ONLY_POLICY_KEYS: &[&str] = &["git.pr_one_task"];
+
 fn add_new_keys(
     user: &mut serde_json::Value,
     old_default: Option<&serde_json::Value>,
@@ -2097,7 +2098,7 @@ fn add_new_keys(
         let old_val = old_default.and_then(|o| o.get(key));
         match user_obj.get_mut(key) {
             None => {
-                if old_val.is_none() {
+                if old_val.is_none() && !INIT_ONLY_POLICY_KEYS.contains(&key_path.as_str()) {
                     user_obj.insert(key.clone(), new_val.clone());
                     added.push(key_path);
                 }

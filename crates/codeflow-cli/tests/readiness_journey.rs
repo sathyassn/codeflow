@@ -583,14 +583,9 @@ fn the_three_contexts_judge_one_task_the_same_way() {
     git(&root, &["switch", "-q", "fix/TSK-002-a"]);
     std::fs::write(root.join("src/next.rs"), "pub fn next() {}\n").unwrap();
     commit(&root, "fix: next");
-    // A mismatched `Task:` line only warns (lean checks, request class).
     let (code, out) = pull_request(&root, "fix/TSK-002-a", LINE, "Task: TSK-005");
-    assert_eq!(code, 0, "{out}");
+    assert_eq!(code, 1, "{out}");
     assert!(out.contains("names another task"), "{out}");
-    assert!(
-        out.contains("lifecycle invariant work.one_task (warn)"),
-        "{out}"
-    );
 
     // A selection lands only from a plan/ branch.
     for branch in ["plan/select", "task/TSK-002-select"] {

@@ -40,35 +40,10 @@ fn rules_where(policy: &Value, holds: impl Fn(Option<&Value>) -> bool) -> Vec<Ru
         .collect()
 }
 
-/// The rule of form that only warns at every level since 4.4.0
-/// (`GitPolicy::pr_one_task_level`): no standing note names it, and the
-/// update that crosses to 4.4.0 says so once (`pr_one_task_note`).
-const ONLY_WARNS: &str = "pr_one_task";
-
-/// The first release in which `git.pr_one_task = "block"` only warns.
-const PR_ONE_TASK_WARNS_SINCE: &str = "4.4.0";
-
-/// The line the update from a release before 4.4.0 gives a project whose
-/// `policy` sets `git.pr_one_task` to `block`; `None` otherwise.
-/// `from_version` is the version the project state held when the run
-/// started. It moves only when the run saves the state, so a run cut off
-/// before that gives the line again, and every later run gives none.
-fn pr_one_task_note(policy: &Value, from_version: &str) -> Option<Shown> {
-    let crosses = super::version::is_older(from_version, PR_ONE_TASK_WARNS_SINCE) == Ok(true);
-    let blocks = refusing(policy).iter().any(|(key, _)| *key == ONLY_WARNS);
-    (crosses && blocks).then(|| {
-        shown!(
-            "git.pr_one_task = \"block\" in {} only warns since 4.4.0, and a pull request whose class cannot be worked out is judged as code, the strictest class",
-            Shown::path(POLICY)
-        )
-    })
-}
-
 /// What `codeflow update` says about the rules of form, from the policy file
-/// as the run leaves it, for a run that started at `from_version`. Nothing
-/// for a project whose policy file is absent or does not read: the sync of
-/// that file reports it.
-pub(super) fn notes(root: &Path, from_version: &str) -> Vec<Shown> {
+/// as the run leaves it. Nothing for a project whose policy file is absent or
+/// does not read: the sync of that file reports it.
+pub(super) fn notes(root: &Path) -> Vec<Shown> {
     let Some(policy) = read_beneath_root(root, POLICY)
         .ok()
         .flatten()
@@ -76,17 +51,14 @@ pub(super) fn notes(root: &Path, from_version: &str) -> Vec<Shown> {
     else {
         return Vec::new();
     };
-    let mut notes: Vec<Shown> = pr_one_task_note(&policy, from_version)
-        .into_iter()
-        .collect();
+    let mut notes = Vec::new();
     let named = |rules: &[Rule]| {
         let names = rules
             .iter()
             .map(|(key, name)| shown!("git.{} ({})", Shown::fixed(key), Shown::fixed(name)));
         Shown::join(names, ", ")
     };
-    let mut refusing = refusing(&policy);
-    refusing.retain(|(key, _)| *key != ONLY_WARNS);
+    let refusing = refusing(&policy);
     if !refusing.is_empty() {
         notes.push(shown!(
             "rules of form that refuse here and could only warn: {}. This update leaves them at \"block\"; to let all of them warn, run `{}`",
@@ -94,14 +66,13 @@ pub(super) fn notes(root: &Path, from_version: &str) -> Vec<Shown> {
             Shown::fixed(LIGHTER_RULES_COMMAND)
         ));
     }
-    let mut unset = unset(&policy);
-    unset.retain(|(key, _)| *key != ONLY_WARNS);
+    let unset = unset(&policy);
     if !unset.is_empty() {
         let lines = unset
             .iter()
             .map(|(key, _)| shown!("\"{}\": \"block\"", Shown::fixed(key)));
         notes.push(shown!(
-            "rules of form your policy file has no key for, which only warn since 4.3.0: {}. To refuse one, add its line under \"git\" in {}: {}. Add commit_length only when every binary you run and pin is 4.3.0 or later",
+            "rules of form your policy file has no key for, which only warn since 4.3.0: {}. To refuse one, add its line under \"git\" in {}: {}. Add commit_length and pr_one_task only when every binary you run and pin is 4.3.0 or later",
             named(&unset),
             Shown::path(POLICY),
             Shown::join(lines, ", ")

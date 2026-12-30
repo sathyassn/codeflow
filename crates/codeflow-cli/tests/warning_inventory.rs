@@ -268,10 +268,6 @@ fn every_emitted_git_rule_reads_its_own_level_key() {
         "git.override_token_laundering",
         "git.pr_merge_delete_branch",
         "git.breaking_watch_paths",
-        // An unreadable PR body follows the strongest scan it stops
-        // (ai_attribution, commit_emoji, policy_characters); no key of its own
-        // (lean checks paper, "Unreadable PR body" row).
-        "git.pr_body",
     ];
     let mut rules = BTreeSet::new();
     for path in rust_files(&workspace().join("crates")) {

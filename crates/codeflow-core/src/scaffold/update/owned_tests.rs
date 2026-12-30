@@ -505,61 +505,34 @@ fn pr_one_task_lines(report: &Report) -> usize {
         .count()
 }
 
-/// The update from a release before 4.4.0 names `git.pr_one_task = "block"`
-/// once; a project that does not set it hears nothing, a later run says
-/// nothing, and no standing note names the rule.
+/// `git.pr_one_task` keeps its 4.3.1 standing notes on update: a project
+/// with `"pr_one_task": "block"` keeps blocking and sees the `--lighter-rules`
+/// note (never an "only warns since 4.4.0" notice), while an existing project
+/// omitting `pr_one_task` keeps `warn` and sees the opt-in `"pr_one_task": "block"` line.
 #[test]
-fn the_update_that_crosses_names_a_pr_one_task_block_once() {
+fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
     let (_assets, source) = assets("one\n", "two\n");
     let dir = tempfile::tempdir().unwrap();
-    for (level, lines) in [(Some("block"), 1), (Some("warn"), 0), (None, 0)] {
+    for (level, expected_snippet) in [
+        (Some("block"), "git.pr_one_task"),
+        (Some("warn"), ""),
+        (None, "\"pr_one_task\": \"block\""),
+    ] {
         let root = dir.path().join(format!("policy-{level:?}"));
         project(&root, "4.3.0", None);
         policy(&root, level);
         let report = run(&source, &root).unwrap();
-        assert_eq!(pr_one_task_lines(&report), lines, "{level:?}: {report:?}");
-        if lines == 1 {
-            let line = report
-                .notes
-                .iter()
-                .find(|note| note.as_str().contains("pr_one_task"))
-                .unwrap();
-            assert!(line.as_str().contains("only warns since 4.4.0"), "{line}");
+        let all: String = report
+            .notes
+            .iter()
+            .map(Shown::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!all.contains("only warns since 4.4.0"), "{level:?}: {all}");
+        if expected_snippet.is_empty() {
+            assert_eq!(pr_one_task_lines(&report), 0, "{level:?}: {report:?}");
+        } else {
+            assert!(all.contains(expected_snippet), "{level:?}: {all}");
         }
-        let again = run(&source, &root).unwrap();
-        assert_eq!(pr_one_task_lines(&again), 0, "{level:?} again: {again:?}");
-    }
-}
-
-/// A crossing cut off before the project state is saved gives the line
-/// again on the next run, and never after that.
-#[test]
-fn a_cut_off_crossing_names_pr_one_task_until_it_is_saved() {
-    let (_assets, source) = assets("one\n", "two\n");
-    let dir = tempfile::tempdir().unwrap();
-    let probe = dir.path().join("probe");
-    project(&probe, "4.3.0", None);
-    policy(&probe, Some("block"));
-    interruption::arm(None);
-    run(&source, &probe).unwrap();
-    let writes = interruption::completed();
-    let saved = writes
-        .iter()
-        .position(|(path, bytes)| {
-            path.ends_with(PROJECT_TOML)
-                && String::from_utf8_lossy(bytes).contains("scaffold_version = \"4.4.0\"")
-        })
-        .expect("the run saves the new version");
-    for stop in 0..=saved {
-        let root = dir.path().join(format!("stop-{stop}"));
-        project(&root, "4.3.0", None);
-        policy(&root, Some("block"));
-        interruption::arm(Some(stop));
-        assert!(run(&source, &root).is_err(), "stop {stop}");
-        interruption::arm(None);
-        let report = run(&source, &root).unwrap();
-        assert_eq!(pr_one_task_lines(&report), 1, "stop {stop}: {report:?}");
-        let again = run(&source, &root).unwrap();
-        assert_eq!(pr_one_task_lines(&again), 0, "stop {stop} again: {again:?}");
     }
 }
