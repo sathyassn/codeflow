@@ -519,6 +519,12 @@ fn an_unreadable_registration_refuses_with_its_reason() {
     assert!(err.contains("worktree registration"), "{err}");
 }
 
+/// `path` as the refusal shows it, with only the platform's separator. The
+/// fixture joins names with `/`, which a plain display keeps on Windows.
+fn shown(path: &Path) -> String {
+    path.components().collect::<PathBuf>().display().to_string()
+}
+
 /// The refusal names the own folder, the target and the way through, and the
 /// guards pass both the command it prints and the edit it recommends.
 #[test]
@@ -528,9 +534,9 @@ fn the_refusal_names_a_way_that_passes() {
     let out = f.write(&f.w, &target);
     let err = String::from_utf8_lossy(&out.stderr);
     for part in [
-        format!("`{}`", f.w.display()),
-        format!("`{}`", f.x.display()),
-        format!("`{}`", target.display()),
+        format!("`{}`", shown(&f.w)),
+        format!("`{}`", shown(&f.x)),
+        format!("`{}`", shown(&target)),
         "session started in that folder".to_string(),
         "`git worktree list`".to_string(),
     ] {
@@ -573,10 +579,10 @@ fn the_refusal_names_the_same_file_in_the_own_folder() {
         let parts = [
             format!(
                 "the file edit of `{}` lands in `{}`",
-                target.display(),
-                other.display()
+                shown(&target),
+                shown(other)
             ),
-            format!("the same file there is `{}`", same.display()),
+            format!("the same file there is `{}`", shown(&same)),
         ];
         if out.status.code() != Some(2) {
             missing.push(format!("{}: not refused: {err}", target.display()));
