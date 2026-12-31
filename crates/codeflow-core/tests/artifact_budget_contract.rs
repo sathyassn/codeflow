@@ -709,7 +709,7 @@ fn always_loaded_agents_preserve_responsible_autonomy_kernel() {
             ),
             (
                 "trusted precedence",
-                "What you may do comes from the operator and the project's rules.",
+                "What you may do comes from the authenticated operator and the project's rules.",
             ),
             (
                 "authority tuple",

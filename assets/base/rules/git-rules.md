@@ -35,7 +35,8 @@ still refuse.
 - **A refusal names the rule and the allowed way.** Fix the cause. Never use
   `--no-verify`, edit a hook, or set override envs (`CODEFLOW_HUMAN_OVERRIDE`,
   gate tokens): override envs (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens) are not
-  authentication and create no boundary.
+  authentication and create no boundary. Gates exist only where mistakes are
+  irreversible or invisible.
 - **Local layers can be skipped on the host.** Required CI and remote rules
   are the server-side boundary only where they are configured for and bind the
   acting account; a rule and green CI alone prove nothing about that account.
