@@ -1022,8 +1022,11 @@ mod tests {
             lock_path: &std::path::Path,
             op: impl FnOnce() + Send + 'static,
         ) {
+            // Windows locks only a handle opened for reading or writing, and
+            // append alone is neither. The store opens this file with read.
             let lease = std::fs::OpenOptions::new()
                 .create(true)
+                .read(true)
                 .append(true)
                 .open(lock_path)
                 .unwrap();
