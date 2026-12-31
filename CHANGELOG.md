@@ -576,7 +576,8 @@ defaults to blocking in new projects while existing projects keep theirs.
   them are cleared; a summary or note written since then stays. `Edit here`
   keeps every unsaved note with its place, and with its picture while the
   window still holds it, also when another note has the same text; Undo brings
-  it back. After a reload the page says that your draft was restored also when
+  it back. A summary you wrote in this window stays in the copy the tab keeps
+  after `Edit here`, also when the saved draft holds a form answer. After a reload the page says that your draft was restored also when
   it holds only form answers, and names an answer whose question has changed.
   The page check of cf-ui also looks at style attributes, and
   `bundle.py` refuses a file from outside the folder of the page and the look
