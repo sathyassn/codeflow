@@ -1,0 +1,11 @@
+id = "TSK-1830"
+uid = "318d5ba0-8365-463e-8db4-8b4d6edcede2"
+kind = "TSK"
+title = "The shell guard refuses commands that end other sessions' programs, and a sed range to the last line is not read as a hook file"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:14:46Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
