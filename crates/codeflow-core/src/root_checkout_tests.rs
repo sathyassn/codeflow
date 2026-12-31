@@ -144,25 +144,44 @@ fn the_guide_and_the_contract_say_how_a_change_lands() {
     let guide = std::fs::read_to_string(repo.join("docs/workspace-mode.md")).unwrap();
     let worktrees = rendered_asset("assets/base/rules/worktrees.md");
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    for (file, text) in [
-        ("docs/workspace-mode.md", &guide),
-        ("worktrees.md", &worktrees),
+    for (file, text, pins) in [
+        (
+            "docs/workspace-mode.md",
+            &guide,
+            &[
+                "a small edit is a commit on `integration/workspace` at the root checkout.",
+                "a short-lived branch in the umbrella's own `.worktrees/<slug>`, cut from the root branch \
+                 and merged back with `codeflow integrate`.",
+                "With no remote, the root branch is the landing line and `main` is a protected \
+                 checkpoint: at a milestone the operator moves it forward with `codeflow integrate \
+                 integration/workspace --into main`; agents never do.",
+                "With a remote the same holds, the root branch is pushed, and a change into `main` \
+                 is a pull request a human merges.",
+                "every change goes through that repository's own flow, a worktree under its own \
+                 `.worktrees/<slug>` and a pull request into its integration branch or its `main`.",
+                "The umbrella never commits nested files, which it ignores, and agents never merge \
+                 into any repository's `main`.",
+            ][..],
+        ),
+        (
+            "worktrees.md",
+            &worktrees,
+            &[
+                "a small edit is a commit on `integration/workspace` at the root checkout.",
+                "a short-lived branch in the umbrella's own `.worktrees/<slug>`, cut from the root branch \
+                 and merged back with `codeflow integrate`.",
+                "without a remote, the operator moves it forward at a milestone with `codeflow integrate \
+                 integration/workspace --into main`; agents never do.",
+                "With a remote, the root branch is pushed and a change into `main` is a pull request \
+                 that a person merges.",
+                "has its own flow: a worktree under its own `.worktrees/<slug>` and a pull request there.",
+                "The umbrella never commits nested files, which it ignores, and agents never merge \
+                 into any repository's `main`.",
+            ][..],
+        ),
     ] {
         let text = flat(text);
-        for pin in [
-            "a small edit is a commit on `integration/workspace` at the root checkout.",
-            "a short-lived branch in the umbrella's own `.worktrees/<slug>`, cut from the root branch \
-             and merged back with `codeflow integrate`.",
-            "With no remote, the root branch is the landing line and `main` is a protected \
-             checkpoint: at a milestone the operator moves it forward with `codeflow integrate \
-             integration/workspace --into main`; agents never do.",
-            "With a remote the same holds, the root branch is pushed, and a change into `main` \
-             is a pull request a human merges.",
-            "every change goes through that repository's own flow, a worktree under its own \
-             `.worktrees/<slug>` and a pull request into its integration branch or its `main`.",
-            "The umbrella never commits nested files, which it ignores, and agents never merge \
-             into any repository's `main`.",
-        ] {
+        for pin in pins {
             assert!(text.contains(pin), "{file} lost the landing rule: {pin}");
         }
     }
@@ -185,7 +204,7 @@ fn the_guide_and_the_contract_say_how_a_change_lands() {
 fn the_contract_every_tier_ships_states_the_rule() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |file: &str| std::fs::read_to_string(repo.join(file)).unwrap();
-    let branch_row = "Use one worktree per session, outside root.";
+    let branch_row = "One worktree per session, outside the root checkout.";
     for file in [
         "assets/base/AGENTS.md.tmpl",
         "assets/base/AGENTS.minimal.md.tmpl",
@@ -197,19 +216,26 @@ fn the_contract_every_tier_ships_states_the_rule() {
             "{file} lost the branch row's rule"
         );
     }
-    let worktrees = read("assets/base/rules/worktrees.md");
+    let worktrees = read("assets/base/rules/worktrees.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     for pin in [
-        "The root checkout, the repository's main working tree, stays on its root\nbranch and \
-         takes no task work.",
+        "The root checkout stays on its root branch and takes no task work.",
         "(`git.root_checkout_commits`)",
         "only warn a human at their own terminal",
         "`git.worktree_locations`",
     ] {
         assert!(worktrees.contains(pin), "worktrees.md lost: {pin}");
     }
-    let git_rules = read("assets/base/rules/git-rules.md");
+    let git_rules = read("assets/base/rules/git-rules.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     for pin in [
-        "commits at\nthe root checkout off its root branch",
+        "commits at the root checkout off its root branch",
+        "an agent's commit at the root checkout off its root branch",
+        "The commit type, AI attribution, emoji, secrets, protected branches and the test gate still refuse.",
         "**Root checkout:** task work happens in a linked worktree;",
         "is refused; a human at their own terminal is warned.",
     ] {

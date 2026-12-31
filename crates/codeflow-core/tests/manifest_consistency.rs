@@ -620,7 +620,7 @@ fn ci_downloads_verify_pinned_checksums() {
 /// `superseded_by`"), so the clarifying clause cannot land there. Its one
 /// home is the git rules reference, which `codeflow update` installs.
 const INSTRUCTION_ONLY_CLAUSE: &str =
-    "that prohibition is instruction-only, and CodeFlow cannot technically prevent it";
+    "whether or not hooks run there. No program enforces this one.";
 
 /// Authored instruction files that could plausibly host the clause. Exactly
 /// one, the git rules reference the kernel points at, carries it; the
@@ -2361,10 +2361,10 @@ fn presentation_chat_figures_defer_to_the_lifecycle_surface_rule() {
             .expect("writing reference is readable"),
     );
     for rule in [
-        "Where the current surface renders one and the answer is short, an inline figure is the default, such as an inline HTML figure in a desktop harness.",
-        "A figure or explanation that needs more than an inline reply goes to `cf-present` (standard and full tiers) by default;",
-        "use it only when the operator asks for it or the content must be shared, since `cf-present` is local and cannot be shared.",
-        "Use fenced ASCII in other Markdown files (READMEs, docs, records, PR bodies), in terminal output and on any other plain-text surface, or when unsure what the surface renders.",
+        "| Chat that renders figures, short answer | inline figure |",
+        "| More than an inline reply holds | `cf-present` (standard and full tiers); say why you opened it; nicer formatting alone is no reason |",
+        "| To be shared with others, or the operator asks | the harness's own page, such as a Claude Artifact; `cf-present` is only local |",
+        "| Markdown files, records, pull requests, terminal, or unsure | fenced ASCII |",
     ] {
         assert!(
             lifecycle.contains(rule),
@@ -3261,11 +3261,13 @@ fn copy_guide_keeps_the_short_answer_exception_in_summaries_and_replies() {
         .into_iter()
         .map(|(heading, body)| (heading, normalized_whitespace(&body)))
         .collect();
+    assert!(
+        lifecycle.contains(
+            "A simple question gets a simple answer: one line can be enough, without heading, figure or recap."
+        ),
+        "the writing reference's reply rule lost the short-answer exception"
+    );
     for marker in SHORT_ANSWER_EXCEPTION {
-        assert!(
-            lifecycle.contains(marker),
-            "the writing reference's reply rule lost: {marker}"
-        );
         for section in ["Summaries", "Replies"] {
             let body = sections
                 .get(section)
@@ -3430,13 +3432,14 @@ fn copy_guide_pointers_and_shape_deliverables_markers_stay_pinned() {
     let writing = normalized_whitespace(&repo_text("assets/base/rules/writing.md"));
     let mut missing = Vec::new();
     for marker in [
-        "(flow, structure, layering, sequence, state, coverage, extent, derivation, graph)",
-        "When a relationship carries the point, the reply or document carries a figure.",
-        "Match the form to the surface",
-        "Never use Mermaid.",
-        "A simple answer stays simple: no figure, no headings, no recap, and a one-line answer stays one line.",
-        "give the exact link a tool printed or one you verified",
-        "to explain, follow the explanation method (`.agents/skills/cf-present/resources/explanation-method.md`); to write each string, follow the copy guide (`.agents/skills/cf-editorial-review/references/copy-guide.md`).",
+        "flow, structure, layers, sequence, state, coverage, extent, derivation or graph",
+        "Draw a figure when a relation carries the point:",
+        "| Where | Form |",
+        "Never Mermaid.",
+        "A simple question gets a simple answer: one line can be enough, without heading, figure or recap.",
+        "Links are the exact ones a tool printed or you opened. Never guess a URL, port or pull request number.",
+        "To explain something: `.agents/skills/cf-present/resources/explanation-method.md`.",
+        "More, string by string: `.agents/skills/cf-editorial-review/references/copy-guide.md`",
     ] {
         if !writing.contains(marker) {
             missing.push(format!("rules/writing.md: {marker}"));

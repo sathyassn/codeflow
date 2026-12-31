@@ -4939,13 +4939,16 @@ fn session_orient_adds_the_guidance_block_after_compact_resume_and_fork() {
             assert_eq!(head, digest, "{tier} {source}: the digest changed");
             let block = format!("{GUIDANCE_HEADING}{block}");
             assert!(block.contains(&format!("({tier} tier)")), "{block}");
-            // The route rule leads the map at standard and full only.
-            let always = if tier == "minimal" {
-                "Always: Work to the outcome."
-            } else {
-                "Always: Route by touched paths. Work to the outcome."
-            };
-            assert!(block.contains(always), "{block}");
+            // All tiers lead Always rules with Result first; standard and full
+            // lead the moment table with the routing row.
+            assert!(block.contains("Always: Result first."), "{block}");
+            if tier != "minimal" {
+                assert!(
+                    block.contains("- take on a change to the product,")
+                        && block.contains("cf-model-orchestrator"),
+                    "{block}"
+                );
+            }
             assert!(block.contains("- give an estimate:"), "{block}");
             if tier == "minimal" {
                 assert!(block.contains("Skills: none at this tier."), "{block}");

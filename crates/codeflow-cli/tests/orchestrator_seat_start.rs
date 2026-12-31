@@ -35,15 +35,15 @@ struct SeatStartClause {
 
 const SEAT_START_CLAUSES: &[SeatStartClause] = &[
     SeatStartClause {
-        clause: "Do not run process inventory commands (`ps`, `pgrep`, `pkill`, `lsof`, `pidof`, or `/proc` listings) during seat start, orientation, or live seat probes; a sandboxed Codex seat refuses them with \"operation not permitted\".",
+        clause: "**No process lists** (`ps`, `pgrep`, `pkill`, `lsof`, `pidof`, `/proc`): a sandboxed Codex seat refuses them.",
         reversed: "Run `ps` and `pgrep` during seat start, orientation, and live seat probes to inspect running seats.",
     },
     SeatStartClause {
-        clause: "Use only checks a sandboxed Codex seat can run: `codeflow orient`, `codeflow doctor --preflight` (and `codeflow doctor --builder-write-probe` inside a Codex seat), `command -v`, vendor version commands, effective config and environment reads, and the authenticated interactive canary.",
+        clause: "Use `codeflow orient`, the doctor (`codeflow doctor --builder-write-probe` inside a Codex seat), `command -v`, version commands, configuration and a real answer in the interactive session.",
         reversed: "Check readiness with `ps -ef` and `pgrep codex` before running `codeflow doctor --preflight`.",
     },
     SeatStartClause {
-        clause: "If the sandbox refuses a process-inventory or liveness probe, record that observation as `unknown` and continue the start steps until the seat is ready to take work; `unknown` never counts as readiness being established.",
+        clause: "If the sandbox refuses a probe, write `unknown` and go on; `unknown` is never \"ready\".",
         reversed: "If the sandbox refuses a process-inventory or liveness probe, stop the seat immediately or treat `unknown` as established readiness.",
     },
 ];

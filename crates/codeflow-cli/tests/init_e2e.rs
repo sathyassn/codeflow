@@ -1451,11 +1451,11 @@ const DOCTRINE_PINS: &[(&str, &str)] = &[
     ),
     (
         ".codeflow/rules/workflow-discipline.md",
-        "Review runs at four stages, and only these:",
+        "**When:** Review runs at four stages, and only these: an epic's breakdown; a pull request that is ready; a landing candidate, only where a conflict in product code was resolved by hand (a clean merge carries the review); and the close of an epic: its criteria and the user's journeys on the final candidate.",
     ),
     (
         ".codeflow/rules/workflow-discipline.md",
-        "Between stages the finder confirms each material fix on the delta plus the affected tests",
+        "After every repair, material or small, the failed probe and the affected tests run again on the repaired revision, naming the repaired commit; a finding that came with no probe still has its affected tests run again. For a small fix this runs with no model turn and not a review round; for a material fix, the finder also confirms the delta once.",
     ),
     (
         ".claude/skills/cf-model-orchestrator/resources/quality/blockers-and-gates.md",
@@ -1474,7 +1474,7 @@ const DOCTRINE_PINS: &[(&str, &str)] = &[
         "smallest evidenced remedy, and verification criterion.",
     ),
     (".codeflow/rules/writing.md", "## Copy guide"),
-    (".codeflow/rules/writing.md", "### Microcopy"),
+    (".codeflow/rules/writing.md", "### Summaries"),
 ];
 
 #[test]
@@ -2127,8 +2127,8 @@ fn a_fresh_standard_project_loads_the_kernel_reaches_a_trigger_and_reports_sizes
 fn a_fresh_standard_project_carries_the_uncertainty_guidance_on_its_trigger() {
     use codeflow_core::reading::{self, Inventory, SkillFiles};
 
-    const INTERIM_RULE: &str = "While an operator question or an unverifiable fact is open, the work that depends on it moves on an interim state";
-    const POINTER: &str = "`autonomy.md` \"While a question is open\" has the rule";
+    const INTERIM_RULE: &str = "- The answer can be undone: go on with your recommendation and mark it where it lands, with what reverses it. - It cannot, or a fact is missing: keep the safe state and say what clears it.";
+    const POINTER: &str = "(`.agents/skills/cf-method/references/autonomy.md`, where installed).";
     const TRIGGER: &str = "Before deciding whether to ask the operator, escalate or stop";
     const SECTION: &str = "## While a question is open";
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2638,8 +2638,8 @@ fn a_refused_push_shows_in_the_ceremony_report_and_a_warned_push_does_not() {
 #[test]
 fn init_and_update_bring_the_plain_writing_rule_at_every_tier() {
     const RULE_LINE: &str =
-        "- **Write plainly.** Write plainly and briefly. Check what readers could take your words to mean.";
-    const LEAD: &str = "**Write plainly.** Everything you write, replies and status updates";
+        "- **Plain words.** Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean. No em or en dashes in prose.";
+    const LEAD: &str = "**Write plainly.** The reader comes from other work and wants to know what";
     const SHORT: &str = "Write the synthesis plainly:";
     for tier in ["--minimal", "--standard", "--full"] {
         let tmp = tempfile::tempdir().unwrap();
