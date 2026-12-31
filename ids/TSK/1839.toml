@@ -1,0 +1,11 @@
+id = "TSK-1839"
+uid = "0b369659-d350-41b2-ae2a-88a77e51061c"
+kind = "TSK"
+title = "Line reminders follow events instead of days, and estimation examples and plan pages use agent hours"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:55Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
