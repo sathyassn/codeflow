@@ -730,8 +730,7 @@ fn grok_hosted_duo_canary_record_exists_and_stays_unqualified() {
 fn cross_family_entry_preserves_receiving_primary_ownership() {
     let routing = normalize_whitespace(&read_routing_contract());
     for required in [
-        "The first line of a task for another family is `ROLE: peer`",
-        "qualified primary at its default effort",
+        "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
         "is a native subagent of its own primary",
         "You give the other family's primary the outcome and how hard it is; it chooses its workers and their effort:",
         "A task that went out wrong (the wrong seat, role or effort) is stopped and sent again: approving it afterwards does not repair it",
@@ -3088,7 +3087,7 @@ const LIVE_STATE_OBLIGATIONS: &[LiveStateObligation] = &[
     LiveStateObligation {
         path: "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         section: "Invariants",
-        clause: "Write \"reduced assurance\" only after a live probe of every other family failed, with the probes, their time and the review that is missing:",
+        clause: "Record reduced assurance for missing cross-family review only after live probes of every other family fail, with the probes, their time and the review that is missing:",
         reversed: "Write \"reduced assurance\" as soon as a seat is believed unavailable;",
     },
     LiveStateObligation {

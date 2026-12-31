@@ -1046,7 +1046,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "**Host coordinates.** The model in the operator's active session is the host. It owns the brief, the plan, the task ledger, the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
+            "**Host coordinates.** The model in the operator's active session is the host. It owns the brief, the plan, the task ledger, the decision record, the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
             "Seats are chosen by what the task needs, their tools and context, and independence.",
             "The plan's assignment line names the primary, how the unit is run, and the reviewer from another family."
           ]
@@ -1154,7 +1154,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "models, effort and fallbacks in [the current seats](resources/current-ensemble.json)",
-            "it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "The primary keeps its default effort.",
             "A worker replaces no primary and no reviewer.",
             "with xhigh at once where the trigger fits.",
@@ -1207,10 +1207,9 @@
           "markers": [
             "**Host coordinates.**",
             "Only the host runs this skill.",
-            "The first line of a task for another family is `ROLE: peer`",
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "and a pass by the same family replaces neither this review nor primary judgment.",
             "A `peer` or `worker` does its part, returns evidence and starts no second round.",
-            "it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "neither starts this skill nor hands work back.",
             "A task that went out wrong (the wrong seat, role or effort) is stopped and sent again: approving it afterwards does not repair it, since the work was done under the wrong order."
           ]
@@ -2491,7 +2490,7 @@
             "the exact scope, and a preview or dry run where there is one;",
             "a current verified checkpoint or backup with a restore path;",
             "explicit authenticated human approval",
-            "take one bounded step at a time and check each."
+            "Then, only where the effective host policy permits it after approval, take one bounded step at a time and check each."
           ]
         },
         {

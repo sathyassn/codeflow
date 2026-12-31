@@ -224,11 +224,12 @@ fn every_cross_harness_dispatch_declares_a_bounded_role() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "ROLE: peer",
-            "qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage",
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "ROLE: worker",
             "native subagent of its own primary",
             "neither starts this skill nor hands work back",
+            "Record missing primary judgment and its resulting reduction in assurance even when another family reviewed the work.",
+            "It owns the brief, the plan, the task ledger, the decision record, the assignments,",
         ],
     );
 }

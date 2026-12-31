@@ -1404,6 +1404,32 @@ fn standing_rules_require_direct_operator_authority_in_every_tier() {
     }
 }
 
+/// The short recovery gate states the same condition as "Match the gate":
+/// a current checkpoint or a backup, verified, with a restore path.
+#[test]
+fn recovery_gate_names_a_current_checkpoint_or_backup_in_every_tier() {
+    let condition = "a current verified checkpoint or backup with a restore path";
+    let kernel = Kernel::shipped();
+    for tier in [Tier::Minimal, Tier::Standard, Tier::Full] {
+        let moments = kernel.moments_for(tier);
+        let secret = moments
+            .iter()
+            .find(|moment| moment.key == "secret")
+            .unwrap();
+        assert!(
+            secret.action.contains(condition),
+            "{tier}: secret row lost {condition}"
+        );
+    }
+    for path in [
+        "assets/base/rules/workflow-discipline.md",
+        "assets/base/claude/skills/cf-method/references/autonomy.md",
+    ] {
+        let text = normalized(&read(&repo_root().join(path)));
+        assert!(text.contains(condition), "{path} lost {condition}");
+    }
+}
+
 /// An editable worktree record cannot grant standing rules or delegated authority.
 #[test]
 fn recorded_authority_requires_landed_approval_and_the_right_person() {
