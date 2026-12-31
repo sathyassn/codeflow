@@ -322,7 +322,10 @@ defaults to blocking in new projects while existing projects keep theirs.
 - **Known in 4.4.0, planned for 4.4.1.** `codeflow goal show --json` and
   `codeflow goal check --json` print invalid JSON when a text they show holds
   an invisible character, such as the joiner in some emoji. The board
-  counts a complete, clean full run that recorded no result per target. The
+  counts a complete, clean full run that recorded no result per target. When
+  the task's own record holds an approving review of the newest commit, the
+  board can still show the task as ready to merge although a reviewer on
+  GitHub asks for changes; the request on GitHub is what counts. The
   board parts of cf-ui show Done or Merged for a merge whose commit or time is
   not valid, and do not check the source it names. A question of cf-ui on a
   live page shows Saved before the service has confirmed the answer. When a
