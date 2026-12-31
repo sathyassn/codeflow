@@ -319,6 +319,23 @@ defaults to blocking in new projects while existing projects keep theirs.
   folder when it has files to move aside.
 
 <!-- codeflow:release-impact patch -->
+- **Known in 4.4.0, planned for 4.4.1.** `codeflow goal show --json` and
+  `codeflow goal check --json` print invalid JSON when a text they show holds
+  an invisible character, such as the joiner in some emoji. The board parts
+  of cf-ui show Done for a merge whose commit or time is not valid. When a
+  page made with cf-ui opens at an address with a broken fragment, such as
+  `#50%`, its filters and buttons do not work. A review sent while any unsent
+  draft of its page is saved can pass the storage limit of the project, also
+  when that draft holds other words. In a review page, a text you deleted can
+  come back when the save failed and you reload. `bundle.py` and
+  `theme_css.py --out` of cf-ui write over an existing output file. When two
+  commands change the same record in the same moment, one change can be lost.
+  A file saved in the last moment before `codeflow work release` or
+  `codeflow integrate` resets a worktree can be overwritten, and
+  `codeflow integrate` can overwrite an ignored file whose name begins with a
+  line break. These last three are the same in 4.3.1.
+
+<!-- codeflow:release-impact patch -->
 - **Before changing a name, guide or skill, find the tests that refer to it.**
   Run them before merging the change into another branch. If a build is
   unavailable, list the tests in the handover and wait for them to pass.
@@ -532,6 +549,20 @@ defaults to blocking in new projects while existing projects keep theirs.
   cannot remove, and dropping a file whose `.new` proposal is still open keeps
   your file and the proposal, named in the output, instead of stopping the
   update.
+
+<!-- codeflow:release-impact patch -->
+- **Last repairs before 4.4.0.** From the records and local test runs, the
+  board counts only an approving review and a full test of a clean folder; a
+  rejected review or a test with uncommitted changes no longer leads to
+  `ready_to_merge: yes`. A task stays open when GitHub gives no answer about
+  its pull request. `codeflow ci` without a range keeps a declared line as its
+  base while that line has commits that the default branch does not hold. In
+  a review page, form answers are kept only in the private draft of the review
+  and not in the storage of the browser; an answer that is being sent stays in
+  the draft until its own receipt arrives; what you type in a form while the
+  saved draft is loading is kept. The page check of cf-ui also looks at style
+  attributes, and `bundle.py` refuses a file from outside the folders of the
+  page and of the look.
 
 ### Security
 
