@@ -1237,7 +1237,7 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     ));
 
     for required in [
-        "Start here before research or edits, and when unsure too.",
+        "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too.",
         "## Choose the outcome",
         "| Research or analysis |",
         "| Plan or design |",
@@ -1911,7 +1911,7 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     }
     let orchestrator = normalize_whitespace(&read(TSK131_ORCHESTRATOR));
     for required in [
-        "Start here before research or edits, and when unsure too.",
+        "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too.",
         "Planning ends when Claude and the challenging seat approve the same version, or stops for the operator. An open item that can be undone may be settled as `SETTLED_DISSENT` by the rule in the quality contract's plan part",
         "When review findings are acted on, they get one repair and one check ([findings](resources/quality/findings.md)).",
         "Any issue to fix now returns to its responsible primary, in the same open pull request, as [findings](resources/quality/findings.md) says;",

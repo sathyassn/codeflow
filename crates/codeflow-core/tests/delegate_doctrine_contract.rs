@@ -273,7 +273,7 @@ fn generic_claude_relay_never_counts_as_codex() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "Nobody reviews their own unit, and a pass by the same family does not replace this review.",
+            "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
             "A worker replaces no primary and no reviewer.",
         ],
     );

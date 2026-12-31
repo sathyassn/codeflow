@@ -481,7 +481,7 @@ fn referenced_doctrine_keeps_every_moved_duty() {
             ),
             (
                 "materiality",
-                "Look for everything, then act by consequence: what happens to whom if it stays, how likely, how far.",
+                "Look for everything (strategic, architectural, structural, correctness, security, robustness, operational and edge-case faults), then act by consequence: what happens to whom if it stays, how likely, how far.",
             ),
             (
                 "durable implementation quality",

@@ -39,7 +39,7 @@ const SEAT_START_CLAUSES: &[SeatStartClause] = &[
         reversed: "Run `ps` and `pgrep` during seat start, orientation, and live seat probes to inspect running seats.",
     },
     SeatStartClause {
-        clause: "Use `codeflow orient`, the doctor (`codeflow doctor --builder-write-probe` inside a Codex seat), `command -v`, version commands, configuration and a real answer in the interactive session.",
+        clause: "Use only `codeflow orient`, the doctor (`codeflow doctor --builder-write-probe` inside a Codex seat), `command -v`, version commands, configuration and environment reads, and a real answer in the signed-in interactive session.",
         reversed: "Check readiness with `ps -ef` and `pgrep codex` before running `codeflow doctor --preflight`.",
     },
     SeatStartClause {
