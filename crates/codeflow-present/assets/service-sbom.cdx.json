@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-LQU32344.js.br",
-      "name": "service/app-LQU32344.js.br",
+      "bom-ref": "service/app-DAX2WSCX.js.br",
+      "name": "service/app-DAX2WSCX.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "dc45826d9879dd2da289c93328f3dc1550fabb3b245ec059893f661919281d62"
+          "content": "19cb152650f8cbaafeb6163a6a793ed40023965d1570366e4c1cdbdae99914f6"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-LQU32344.js.gz",
-      "name": "service/app-LQU32344.js.gz",
+      "bom-ref": "service/app-DAX2WSCX.js.gz",
+      "name": "service/app-DAX2WSCX.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8e49360e75bf132ecf8b0fd7d46f6d6e308cf7ccfe3762e41043b68b4376e210"
+          "content": "e0330f226b296147d374e6fb6d4b82de25e5a4c1bbc1156aa5e57fd52db49202"
         }
       ]
     },

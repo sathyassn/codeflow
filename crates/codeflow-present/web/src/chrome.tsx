@@ -223,10 +223,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         ? saved.attempt.eventId : null,
       (state) => {
         setSaveState(state);
-        // The service has every word: the tab's copy is no longer newer.
+        // The service has every word: the tab's copy is no longer newer, and
+        // goes when the session closed while this save was on its way (B6).
         if (state === "saved") {
           localDirtyRef.current = false;
-          markTabSaved(config.session_id);
+          (closedRef.current ? clearDraft : markTabSaved)(config.session_id);
         }
         if (state === "failed") announceNotice("Your draft is not saved. Keep this window open; it tries again with your next change.");
         else if (state === "too_large") announceNotice("Your draft is too large to save. Send the review, or remove a picture.");
@@ -3241,7 +3242,7 @@ function withoutAgain(text: string): string {
   return text === VERDICT_AGAIN.trim() ? "" : text.replace(VERDICT_AGAIN, "");
 }
 
-function draftNotice(draft: Draft | null, revision: number): string | null {
+export function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
   // A draft that names no revision counts as older.
   const older = draft.revision !== revision;
@@ -3249,14 +3250,8 @@ function draftNotice(draft: Draft | null, revision: number): string | null {
   const again = (older && draft.verdict) || draft.verdictCleared ? VERDICT_AGAIN : "";
   // A draft may have been sent with its receipt lost: the words say "your
   // draft", never that it was not sent.
-  const restored = draft.notes.length || draft.instruction.trim() || draft.editor || (draft.verdict && !older);
-  if (!restored) {
-    if (again) return again.trim();
-    if (!Object.keys(draft.forms ?? {}).length && (draft.removed?.length ?? 0) > 0) {
-      return "Removed notes can still be brought back with Undo.";
-    }
-    return null;
-  }
+  const restored = draft.notes.length || draft.instruction.trim() || draft.editor || (draft.verdict && !older) || Object.keys(draft.forms ?? {}).length;
+  if (!restored) return again.trim() || (draft.removed?.length ? "Removed notes can still be brought back with Undo." : null);
   if (!draft.notes.length) return `Restored your draft${from}.${again}`;
   const count = `${draft.notes.length} ${draft.notes.length === 1 ? "note" : "notes"} from your draft`;
   return older
