@@ -5,10 +5,9 @@ description: Implements a planned feature or change through a build → review �
 
 # cf-develop: build, review, verify
 
-Drive the planned implementation stage to done. For routed work this skill
-supports `cf-model-orchestrator`; it runs alone only after orchestrator preflight
-records every other-family interactive seat unavailable and the reduced
-assurance.
+For routed work this skill supports `cf-model-orchestrator`; it runs alone
+only after orchestrator preflight records every other-family interactive seat
+unavailable and the reduced assurance.
 
 1. Locate the work and its acceptance criteria (epic, task, spec, or the user's
    prompt). No stated criteria → stop and run the clarity gate from `cf-plan`
@@ -79,10 +78,12 @@ assurance.
    c. On `changes_requested`, act on the findings as
       `cf-model-orchestrator/resources/quality/findings.md` sets out: one
       batch, fixed in this PR, each material fix confirmed by its finder on
-      the delta. That is one review, one repair and one check of the repair.
-      If the check still finds a material fault, cut the work smaller or let
-      it go out with an owner, a date and a follow-up task for the repair; privacy, security
-      and loss of data still hold the merge. Surface an operator-owned
+      the delta. After the repair, a finding's failed probe and the affected
+      tests run again on the repaired revision. That is one review, one
+      repair and one check of the repair. If the check still finds a
+      material fault, cut the work smaller or let it go out with an owner, a
+      date and a follow-up task for the repair; privacy, security and loss of
+      data still hold the merge. Surface an operator-owned
       decision. If the workspace has the `hill-climbing` skill installed,
       follow its producer contract inside that one repair and keep earlier
       fixes covered by regression tests.

@@ -16,6 +16,7 @@ touched file, the acceptance criteria, and linked capabilities and ADRs.
 Keep fixes, amendments, and gate repairs with the implementer.
 
 Use more than 1,500 changed lines or more than 15 files as guidance for adding a second independent pass, such as a cross-family pair or a surface-focused second pass.
+Additional readers join the same holistic review.
 At least one pass must cover the whole unit at one revision. Cover every changed file and every review layer before issuing a verdict.
 Set a time limit for test probes and prefer targeted probes over unbounded full-suite runs.
 
@@ -193,9 +194,11 @@ conditions. An in-contract failure is a finding. An untested boundary belongs
 in `not_verified`.
 
 Use the standalone canonical `hill-climbing` skill installed by the team or
-host when available. Reproduce each material failure, hand it to the implementer,
-and rerun the failed probe plus affected neighbors on the repaired revision
-until the remaining claims have evidence. Record if the skill is unavailable.
+host when available, and record if it is unavailable. Reproduce each material
+failure and hand it to the implementer even when `hill-climbing` is
+unavailable. Rerun failed probes and affected tests and neighbors on the
+repaired revision within the single repair check. If a material fault
+remains, follow "Review verdicts".
 
 If no other model family is available after the prescribed recovery, record
 reduced assurance and the missing review in `attack_log` and `not_verified`.
@@ -238,7 +241,9 @@ user, a program or a contract relies on changes) is a remark in Follow-up and
 never stops a merge; every other check before a merge stays. For each, state
 its `axis: standards` or `axis: spec` (or both),
 trigger, consequence, priority rationale, smallest evidenced remedy, and
-verification criterion. Include the security checklist's finding metadata
+verification criterion. When the remedy is uncertain, give the required
+outcome and a bounded diagnostic next step; for an operator decision or a
+design question, give the options instead. Include the security checklist's finding metadata
 when it applies. Effort never lowers severity.
 
 ### Worth-asking
