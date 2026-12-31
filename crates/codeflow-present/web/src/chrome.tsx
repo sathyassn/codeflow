@@ -195,6 +195,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // What this window showed and had not saved when Edit here loaded the
   // saved draft (2): kept with the draft until the reviewer closes it.
   const [notSaved, setNotSaved] = useState(draft?.notSaved ?? "");
+  const [notSavedForms, setNotSavedForms] = useState(draft?.notSavedForms ?? "");
+  const notSavedBlock = joined([notSaved, notSavedForms]);
   // End review stopped because the block could not be saved (F1).
   const [endBlocked, setEndBlocked] = useState(false);
   // Whether the service has given this page its draft, so the page saves to
@@ -218,7 +220,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       // still exactly that review's: the service then drops the whole draft
       // once the review is stored, so a draft that also holds other words
       // (an open editor, form answers, the block of unsaved words) names none.
-      (saved) => saved?.attempt && saved.verdict && !saved.editor && !Object.keys(saved.forms ?? {}).length && !saved.notSaved
+      (saved) => saved?.attempt && saved.verdict && !saved.editor && !Object.keys(saved.forms ?? {}).length && !saved.notSaved && !saved.notSavedForms
         && saved.attempt.fingerprint === reviewFingerprint(config.revision, saved.verdict, saved.instruction, saved.notes)
         ? saved.attempt.eventId : null,
       (state) => {
@@ -589,7 +591,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed, ...(notSaved ? { notSaved } : {}), ...(verdictCleared ? { verdictCleared } : {}) };
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed, notSaved, notSavedForms, ...(verdictCleared ? { verdictCleared } : {}) };
     const sync = syncRef.current!;
     shownDraftRef.current = next;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
@@ -601,7 +603,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
     }
     skipSaveRef.current = false;
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed, notSaved, verdictCleared]);
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed, notSaved, notSavedForms, verdictCleared]);
   // A failed first load is tried again until the service answers (R2).
   // Nothing is merged: when only one side holds words, those are the draft;
   // when both do, this window shows its own words read-only, and Edit here
@@ -687,6 +689,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     notesCountRef.current = notesRef.current.length;
     setNotes(saved?.notes ?? []);
     setNotSaved(saved?.notSaved ?? "");
+    setNotSavedForms(saved?.notSavedForms ?? "");
     const nextVerdict = (saved?.revision === config.revision && saved.verdict) || "";
     const nextCleared = Boolean(saved?.verdictCleared) || (Boolean(saved?.verdict) && saved?.revision !== config.revision);
     setVerdict(nextVerdict);
@@ -716,17 +719,17 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       return;
     }
     const saved = usableDraft(load.stored.draft);
-    const aside = notInSaved(shownDraftRef.current!, saved);
+    const { words, answers, notes: whole } = notInSaved(shownDraftRef.current!, saved);
     syncRef.current!.claim(load.stored);
     serviceRef.current = true;
     setServiceReady(true);
     applyDraft(saved);
     // A note comes back whole, with its place and picture, through Undo.
-    setRemoved([...(saved?.removed ?? []), ...aside.notes]);
-    const kept = [...new Set([saved?.notSaved, notSaved, aside.text])].filter(Boolean).join("\n");
-    setNotSaved(kept);
+    setRemoved([...(saved?.removed ?? []), ...whole]);
+    setNotSaved(words);
+    setNotSavedForms(answers);
     // The block is saved with the draft at once, so a reload keeps it.
-    localDirtyRef.current = aside.notes.length > 0 || kept !== (saved?.notSaved ?? "");
+    localDirtyRef.current = whole.length > 0 || words !== (saved?.notSaved ?? "") || answers !== (saved?.notSavedForms ?? "");
     skipSaveRef.current = !localDirtyRef.current;
     setReadOnly(false);
     setStaleCopy(false);
@@ -1868,7 +1871,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       }
       // Only what was sent is cleared, and the notes in Undo; those that Edit
       // here kept aside stay as long as their block does.
-      dropSent({ notes: sentNotes, instruction: sentInstruction, verdict: chosen, attempt: { fingerprint, eventId }, removed: notSaved ? [] : removed });
+      dropSent({ notes: sentNotes, instruction: sentInstruction, verdict: chosen, attempt: { fingerprint, eventId }, removed: notSavedBlock ? [] : removed });
       // What was sent leaves the stored draft at once, not after the pause,
       // so a review opened again never shows a note that was just sent.
       void sync.flush();
@@ -1949,8 +1952,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // "End without this text" drops only the block it stands beside: when
     // anything else is unsent by then, the usual question comes first.
     const otherUnsent = sending || unsentForms.length > 0 || sendingForms.length > 0 || goneForms.length > 0;
+    const keepBlock = Boolean(notSavedBlock) && !withoutBlock;
     if ((!withoutBlock || otherUnsent)
-      && !window.confirm(endQuestion(queued, instruction.trim() !== "", verdict, verdictCleared, unsentForms, sendingForms, goneForms, Boolean(notSaved) && !withoutBlock))) return;
+      && !window.confirm(endQuestion(queued, instruction.trim() !== "", verdict, verdictCleared, unsentForms, sendingForms, goneForms, keepBlock))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
@@ -1959,9 +1963,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       // saved from this window" stays with the review until it is closed:
       // `present show` opens the review again with it.
       const sync = syncRef.current!;
-      const keepBlock = Boolean(notSaved) && !withoutBlock;
       if (serviceRef.current && (unsentForms.length || goneForms.length)) {
-        sync.schedule(keepBlock ? { revision: config.revision, notes: [], verdict: "", instruction: "", notSaved, removed } : null);
+        sync.schedule(keepBlock ? { revision: config.revision, notes: [], verdict: "", instruction: "", notSaved, notSavedForms, removed } : null);
       }
       if (serviceRef.current) await sync.flush();
       // The block must be in the service before the browser goes: once the
@@ -2568,17 +2571,17 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
           words stay to read and copy; Edit here loads the saved draft. */}
       {/* What this window had not saved when Edit here loaded the saved
           draft (2): it stays, also over a reload, until it is closed. */}
-      {notSaved ? <div class="cf-undo cf-not-saved" role="region" aria-labelledby="cf-not-saved-title" data-testid="not-saved-here">
+      {notSavedBlock ? <div class="cf-undo cf-not-saved" role="region" aria-labelledby="cf-not-saved-title" data-testid="not-saved-here">
         <strong id="cf-not-saved-title">Not saved from this window</strong>
         {endBlocked ? <p role="alert" data-testid="end-blocked">{END_BLOCKED_TEXT} Copy it, or end without it.</p> : null}
-        <pre class="cf-not-saved__text" tabIndex={0}>{notSaved}</pre>
+        <pre class="cf-not-saved__text" tabIndex={0}>{notSavedBlock}</pre>
         <button type="button" data-testid="not-saved-copy" onClick={() => {
-          void navigator.clipboard.writeText(notSaved).then(
+          void navigator.clipboard.writeText(notSavedBlock).then(
             () => setStatus("Copied."),
             () => setStatus("Copying did not work. Select the text and copy it."),
           );
         }}>Copy</button>
-        <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => { setNotSaved(""); setEndBlocked(false); }}>Close</button>
+        <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => { setNotSaved(""); setNotSavedForms(""); setEndBlocked(false); }}>Close</button>
         {endBlocked ? <button type="button" data-testid="end-without-text" disabled={locked} onClick={() => { void endReview(true); }}>End without this text</button> : null}
       </div> : null}
       {readOnly ? <div class="cf-undo cf-other-window" data-testid="other-window">
@@ -3003,6 +3006,8 @@ interface Draft {
   readonly removed?: readonly RemovedNote[];
   /** What a window had not saved when Edit here loaded the saved draft (2). */
   readonly notSaved?: string;
+  /** The form answers of that block, apart from the words: the tab's copy never holds them. */
+  readonly notSavedForms?: string;
   /** A verdict for an earlier revision was cleared and none chosen since; never the old verdict. */
   readonly verdictCleared?: boolean;
 }
@@ -3020,9 +3025,9 @@ function reviewFingerprint(revision: number, verdict: ReviewVerdict, instruction
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor, forms, removed, notSaved, verdictCleared }: Draft): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor)
-    || Object.keys(forms ?? {}).length > 0 || (removed?.length ?? 0) > 0 || Boolean(notSaved) || Boolean(verdictCleared);
+function hasDraft({ notes, verdict, instruction, editor, forms, removed, notSaved, notSavedForms, verdictCleared }: Draft): boolean {
+  return Boolean(notes.length || verdict || instruction.trim() || editor
+    || Object.keys(forms ?? {}).length || removed?.length || notSaved || notSavedForms || verdictCleared);
 }
 
 /** Whether `kept` is this very note with the same words and place, and with its picture if it has one. */
@@ -3052,14 +3057,22 @@ export function withoutSent(shown: Draft, sent: Draft): Draft {
   };
 }
 
+/** The parts that hold something, each once, on lines of their own. */
+function joined(parts: readonly (string | undefined)[]): string {
+  return [...new Set(parts)].filter(Boolean).join("\n");
+}
+
 /**
- * What a window shows that the saved draft does not hold. `text` has it as
- * plain lines to read and copy: notes, removed notes still in Undo, the note
- * being written, the summary and form answers. `notes` has each of those
- * notes whole, matched by its own identity and never by its text alone.
+ * The block "Not saved from this window" after Edit here: what the saved
+ * draft's block and this window's block hold, then what this window shows
+ * and the saved draft does not. `words` has it as plain lines to read and
+ * copy: notes, removed notes still in Undo, the note being written and the
+ * summary. `answers` has the form answers. `notes` has each of those notes
+ * whole, matched by its own identity and never by its text alone.
  */
-export function notInSaved(shown: Draft, saved: Draft | null): { readonly text: string; readonly notes: readonly RemovedNote[] } {
-  const lines: string[] = [];
+export function notInSaved(shown: Draft, saved: Draft | null): { readonly words: string; readonly answers: string; readonly notes: readonly RemovedNote[] } {
+  const lines = [saved?.notSaved, shown.notSaved];
+  const answers = [saved?.notSavedForms, shown.notSavedForms];
   const notes: RemovedNote[] = [];
   const kept = everyNote(saved);
   const keep = (label: string, note: PendingFeedback, index: number): void => {
@@ -3075,9 +3088,9 @@ export function notInSaved(shown: Draft, saved: Draft | null): { readonly text: 
   const summary = shown.instruction.trim();
   if (summary && summary !== (saved?.instruction ?? "").trim()) lines.push(`Summary: ${summary}`);
   for (const [key, form] of Object.entries(shown.forms ?? {})) {
-    if (JSON.stringify(form.lines) !== JSON.stringify(saved?.forms?.[key]?.lines)) lines.push(`Answer to "${form.label}": ${form.lines.join("; ")}`);
+    if (JSON.stringify(form.lines) !== JSON.stringify(saved?.forms?.[key]?.lines)) answers.push(`Answer to "${form.label}": ${form.lines.join("; ")}`);
   }
-  return { text: lines.join("\n"), notes };
+  return { words: joined(lines), answers: joined(answers), notes };
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -3114,6 +3127,7 @@ function draftContentKey(draft: Draft): string {
     forms: draft.forms ?? {},
     removed: (draft.removed ?? []).map(({ note, index }) => ({ note: withoutPicture(note), index })),
     notSaved: draft.notSaved ?? "",
+    notSavedForms: draft.notSavedForms ?? "",
     verdictCleared: Boolean(draft.verdictCleared),
   });
 }
@@ -3160,7 +3174,7 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
       notes: local.notes.map((note) => (note.excerpt?.image ? note
         : kept.notes.find((saved) => saved.excerpt?.image && saved.client_id === note.client_id && saved.body === note.body) ?? note)),
       ...((local.forms ?? kept.forms) ? { forms: local.forms ?? kept.forms } : {}),
-      ...((local.notSaved ?? "") === withoutAnswers(kept).notSaved ? { notSaved: kept.notSaved ?? "" } : {}),
+      notSavedForms: kept.notSavedForms!,
     },
     readOnly: false,
     staleCopy: false,
@@ -3180,16 +3194,9 @@ function readDraft(sessionId: string): Draft | null {
   }
 }
 
-/**
- * A draft without any form answer: neither the answers themselves nor those
- * that Edit here listed in the block of unsaved words, which is cut at the
- * first of them.
- */
-function withoutAnswers(draft: Draft): Draft {
-  const { forms: _answers, ...rest } = draft;
-  const text = draft.notSaved ?? "";
-  const at = text.search(/^Answer to "/mu);
-  return { ...rest, notSaved: at < 0 ? text : text.slice(0, at).trimEnd() };
+/** A draft without any form answer: neither the answers themselves nor those in the block of unsaved words. */
+function withoutAnswers({ forms: _answers, notSavedForms: _listed, ...rest }: Draft): Draft {
+  return rest;
 }
 
 // The tab's copy keeps the reviewer's words and anchors, so a reload after a
