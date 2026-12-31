@@ -1,0 +1,11 @@
+id = "ADR-0107"
+uid = "6af84766-6c33-4530-b5d5-2004c3f19ddd"
+kind = "ADR"
+title = "Task closure reports hosted results"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:14:30Z"
+target = "none"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
