@@ -10,10 +10,9 @@ use std::path::{Path, PathBuf};
 
 use super::super::state::{interruption, InstalledManifest, ProjectState, PROJECT_TOML};
 use super::super::{DirSource, ScaffoldError, Shown, Tier};
-use super::{
-    update, Action, Report, UpdateOptions, FOUND_NOTE, KEPT_NOT_A_FILE_ORPHAN,
-    KEPT_PREEXISTING_ORPHAN,
-};
+#[cfg(unix)]
+use super::KEPT_NOT_A_FILE_ORPHAN;
+use super::{update, Action, Report, UpdateOptions, FOUND_NOTE, KEPT_PREEXISTING_ORPHAN};
 
 const KEEP: &str = "keep.md";
 const ONE: &str = "ui/one.md";
@@ -513,7 +512,10 @@ fn update_keeps_pr_one_task_standing_notes_without_softening_block() {
         (Some("warn"), ""),
         (None, "\"pr_one_task\": \"block\""),
     ] {
-        let root = dir.path().join(format!("policy-{level:?}"));
+        // Windows allows no quotes in a folder name, so not `{level:?}`.
+        let root = dir
+            .path()
+            .join(format!("policy-{}", level.unwrap_or("unset")));
         project(&root, "4.3.0", None);
         policy(&root, level);
         let report = run(&source, &root).unwrap();
