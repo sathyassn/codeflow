@@ -1,6 +1,6 @@
 ---
 name: cf-model-orchestrator
-description: Two model families work on one change, so that each finds what the other misses. Claude leads design and the final judgment; Codex or another family challenges the plan and reviews. Use for a change to a product, instructions, hooks, policy, CI or shared formats, for research or analysis that leads to one, and for any plan, design, security or irreversible work (also when the result is only a decision); when unsure, use it. Runs in Claude Code, Codex or Grok Build with interactive sessions, never headless.
+description: Two model families work on one change, so that each finds what the other misses. Claude leads design and the final judgment; Codex or another family challenges the plan and reviews. Use for a change to a product, instructions, hooks, policy, CI, shipped templates, watched contracts or shared formats (decided by the paths it touches), for research or analysis that leads to one, and for any plan, design, security or irreversible work (also when the result is only a decision); when unsure, use it. Runs in Claude Code, Codex or Grok Build with interactive sessions, never headless.
 ---
 
 # cf-model-orchestrator: two families, one change
@@ -8,8 +8,9 @@ description: Two model families work on one change, so that each finds what the 
 **The result:** a change whose plan and code a second model family has tried to
 break, with evidence for each criterion. One family alone tends to miss the
 same thing twice. Start here before
-research or edits, and when unsure too. Only talk and one obvious local check
-go without. Harness choice changes transport and coordinator, not duties or
+inspection, research or edits, decided by the paths a change touches, and when
+unsure too. Only talk and one obvious local check go without; a change being
+small or trivial does not exempt a routed path. Harness choice changes transport and coordinator, not duties or
 quality.
 
 **What good looks like**
@@ -43,7 +44,9 @@ These hold the detail; read each when you reach it:
 | Before you start or assign a seat | [capability routing](resources/capability-routing.md); models, effort and fallbacks in [the current seats](resources/current-ensemble.json), further families in [the routing policy](resources/routing-policy.json) |
 | After independent discovery, before you compare or approve anything; once per session | [quality contract](resources/quality-contract.md): its parts for every task; the others when their trigger fits |
 
-If `.codeflow/model-selection.json` contains project overrides, read
+Markdown resources govern duties and assignments; JSON records govern
+selectors, effort, internal workers and escalation. Before preflight, if
+`.codeflow/model-selection.json` contains project overrides, read
 [project model overrides](references/model-overrides.md).
 For a multi-task plan or a possible dependency/decision change, read
 [the task graph](resources/task-graph.md).
@@ -61,9 +64,11 @@ belongs to the operator" in `cf-method/references/autonomy.md`.
 
 ## Invariants
 
-- **Host coordinates.** The model in the operator's active session holds the
-  brief, the assignments, the evidence and the decisions. Only the host runs
-  this skill. A `peer` or `worker` does its part, returns evidence and starts
+- **Host coordinates.** The model in the operator's active session is the
+  host. It owns the brief, the plan, the task ledger, the assignments, bounded
+  reconciliation, integration, durable evidence, escalation, degradation and
+  completion. Every invoked session declares its role, and the current session
+  is `host`. Only the host runs this skill. A `peer` or `worker` does its part, returns evidence and starts
   no second round.
 - **Both think independently.** Claude and Codex each return their findings
   before they see the other's.
@@ -75,9 +80,13 @@ belongs to the operator" in `cf-method/references/autonomy.md`.
   a missing Claude seat is no such permission. A route on trial does design
   work only on throwaway examples; one qualified for a narrow job does that job
   and decides neither direction nor faithfulness.
-- **Review is author-relative.** The family that did not write a unit reviews
+- **Review is author-relative.** The actual executor first verifies its own
+  unit; the responsible primary inspects, integrates and accepts it without
+  doing it again. The family that did not write a unit reviews
   it, whoever is accountable for it. Nobody reviews their own unit, and
-  a pass by the same family does not replace this review. For mixed authors see
+  a pass by the same family replaces neither this review nor primary judgment.
+  A missing judgment primary and the reduced assurance it brings are recorded
+  apart from a missing cross-family review. For mixed authors see
   the quality contract's review part.
 - **Any other family is cross-family.** Codex comes first; when it is not
   available, another family takes the challenge or review as a recorded
@@ -120,10 +129,15 @@ belongs to the operator" in `cf-method/references/autonomy.md`.
 - **Native interactive sessions only.** Every model runs in its own vendor's
   tool. Never `codex exec`, `claude -p` / `--print`, `grok -p` / `--single` or
   another headless run of a peer.
-- **Degrade legibly, never silently.** A seat that is missing: take another
-  qualified one, then the recorded fallback of the same family, then the solo
-  fallback (with its fresh-context independent review). A seat that fails in
-  the middle gets one retry with a diagnosis, then its work moves on; what it
+- **Degrade legibly, never silently.** Before approval, replace an
+  unavailable seat, route or required tool with another qualified assignment;
+  exhaust the qualified routes, then the recorded fallback of the same family,
+  before the solo fallback (with its fresh-context independent review:
+  `cf-reviewer` where available, else a separate read-only pass; self-review is
+  not review). A seat
+  lost in the middle gets one retry with a diagnosis; then its work moves to
+  that participant's next eligible alternative, the reassignment is recorded
+  where the assignment lives, and the lost seat is marked unavailable. What it
   said before stays, and nobody waits for it or counts it as approving. Write
   "reduced assurance" only after a live probe of every other family failed,
   with the probes, their time and the review that is missing: never faked,
@@ -157,7 +171,8 @@ Detect capabilities, not model identity.
 - **UI work:** Claude builds and checks it, Codex tests it as an independent
   user. More in [design routing](resources/routing/design.md) when a task has product, UX, UI, interaction, or visual design work.
 - **Roles.** The first line of a task for another family is `ROLE: peer`; it
-  goes to that family's qualified primary at its default effort. `ROLE: worker`
+  goes to that family's qualified primary at its default effort, and the prompt
+  forbids starting this skill or delegating back to the host lineage. `ROLE: worker`
   is a native subagent of its own primary, never a separate CLI session or
   Herdr tab. It stays inside its assignment, approves nothing, and neither
   starts this skill nor hands work back. A generic same-lineage subagent never
@@ -184,8 +199,8 @@ Detect capabilities, not model identity.
 
 ## Preflight
 
-In full when a lane starts, and again when a tool, permission or model
-selection changes. Whether a seat is available is looked up live before every
+In full when a lane starts, and again after any binding change: a tool,
+permission, model selection or assignment. Whether a seat is available is looked up live before every
 assignment, review and fallback. Check state that can change live
 (`.codeflow/rules/workflow-discipline.md` "Check changeable state live").
 
@@ -194,7 +209,8 @@ assignment, review and fallback. Check state that can change live
    criteria and non-goals. Find facts yourself, use the six points of
    `cf-method` "Planning an epic", and ask the operator only what
    `cf-method/references/autonomy.md` reserves to them. A task of an approved
-   epic starts from the epic's plan after a short check that it still holds.
+   epic starts from the epic's plan after a short check of its currency,
+   acceptance, dependencies and planning anchors.
 2. **`codeflow doctor --preflight`** shows seats, sandbox and tools, each marked
    configured, observed or unavailable, and whether a Codex builder can start
    and write its gate lock and commits. Exit 1: one of these failed. "Builder
@@ -207,7 +223,8 @@ assignment, review and fallback. Check state that can change live
    version commands, configuration and a real answer in the interactive
    session. If the sandbox refuses a probe, write `unknown` and go on;
    `unknown` is never "ready".
-4. **Each seat of the chosen lane:** program there, signed in and answering
+4. **Each seat of the chosen lane** (identify the active host and the lane
+   it needs from the seat table first): program there, signed in and answering
    interactively, its tools, the exact model and effort. A signed-in session
    that works counts more than a status command. A default that nobody looked
    at is no evidence. Use only the ensemble's recorded same-family fallback
@@ -264,12 +281,14 @@ A solo `/cf-develop` run follows [solo fallback](references/solo-fallback.md).
 ## Workflow
 
 1. **Look independently,** once per brief or epic. Both seats get the same
-   brief and return: evidence from code and documentation, assumptions checked
-   and open, edge, error and security cases, performance and concurrency, and
-   risks to compatibility, data, users and operation. Keep both, with their
-   disagreements.
+   immutable brief; its scope is where each starts. Each returns: evidence from
+   code and documentation, assumptions checked and open, edge, error and
+   security cases, performance, scale, concurrency and resource risks, and
+   risks to compatibility, data, users and operation. Keep each return, with
+   their disagreements.
 2. **One plan, challenged once.** Claude drafts it with the options and a
-   recommendation. The other family tests it against its own findings: can it
+   recommendation, once the six points of `cf-method` "Planning an epic" are
+   clear. The other family tests it against its own findings: can it
    be done, how does it fail, is it safe and testable, is it operable, does it
    fit the existing code (what it extends, reuses and leaves, and why), one
    failure where two of its mechanisms meet, can a criterion pass while the
@@ -278,9 +297,11 @@ A solo `/cf-develop` run follows [solo fallback](references/solo-fallback.md).
    new version is needed only when the outcome, an interface between tasks, the
    dependency graph or a safety limit changes. Both seats approve it before
    work that depends on it goes on; an old approval does not carry over.
+   For multi-task work the approval covers the canonical task graph.
    Ordinary steps and bounded implementation choices inside an approved node
    stay in the ledger.
-3. **Write it down once.** Multi-task plans use `resources/task-graph.md`.
+3. **Write it down once.** Multi-task plans use `resources/task-graph.md`, and
+   the records reproduce its approved direct dependencies.
    For independent parallel tasks, add the graph in
    [parallel tasks](references/parallel-tasks.md). `/cf-plan` creates the
    records; building starts from `task/TSK-NNN-<slug>` after `codeflow work
@@ -290,8 +311,9 @@ A solo `/cf-develop` run follows [solo fallback](references/solo-fallback.md).
 4. **Build and check** with `/cf-develop`, each unit in its worktree. Start
    every task whose dependencies are met, up to what the host carries; with
    the time profile, read each lane's time against its band at every sweep and
-   act on any task past its band top. The accountable primary looks at what
-   came back and accepts it, without doing it again. A Codex-produced or
+   act on any task past its band top. The actual executor first verifies its
+   unit; the accountable primary inspects, integrates and accepts what came
+   back, without doing it again. A Codex-produced or
    Codex-reviewed unit runs in the Codex seat that cross-family transport
    names, at the primary's selector and default effort; a persistent task
    resumes the same seat. Each unit stays in its assigned worktree with its
@@ -309,7 +331,8 @@ A solo `/cf-develop` run follows [solo fallback](references/solo-fallback.md).
    and what follows. Research or plans: Claude checks the result and its
    sources. A Codex host runs this test-running review as
    [Codex host](references/codex-host.md) says. If that Claude seat is not
-   available, record the fallback; never report that it reviewed.
+   available, record the fallback and the reduced assurance of the missing
+   primary judgment; never report that it reviewed.
 6. **Finish.** The acceptance block and the pull request body are the
    completion record under the quality contract's completion section;
    observed-model provenance for each return stays in the PR's review rows.

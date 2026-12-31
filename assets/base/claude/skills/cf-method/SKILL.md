@@ -25,7 +25,7 @@ carry the work.
 
 | Work | Form |
 |---|---|
-| Talk, a trivial change | Answer or edit, done |
+| Talk, a trivial change on a path that is not routed | Answer or edit, done |
 | Routed work | `/cf-model-orchestrator` with the stages the outcome needs. Make the weight call inside the orchestrator and materialize durable planning with `cf-plan`, not mid-build. Research or planning alone ends with its result. Solo is only a recorded degradation after an interactive seat is unavailable; `/cf-develop` used alone is the recorded solo fallback |
 | One outcome | A standalone task: record and code in one reviewed pull request |
 | Several tasks for one outcome | An epic on an integration line, see "Managing a body of work" |
@@ -34,7 +34,8 @@ carry the work.
 **Settled work is not opened again.** Check quickly that the records are still
 current, then go on at the next stage. Go back to planning only when outcome,
 scope, authority, a criterion or interface, the dependency or decision graph,
-a security limit or something that cannot be undone changes.
+a security limit or something that cannot be undone changes. A changed
+authority boundary goes to its decision owner even when the task graph stays.
 
 ## Planning an epic
 
@@ -42,8 +43,8 @@ An epic exists to answer one question before code is written: what does done
 look like, and how does one see it? Warrant an epic only when the work fails
 the standalone test in the work lifecycle reference; otherwise it is a single
 task with acceptance criteria and no epic, and an epic never gates a single
-task. Do not write records, for an epic or a single task, before you can state
-all six:
+task. Do not draft the plan or its records, for an epic or a single task,
+until all six answers are clear:
 
 1. **Problem and audience.** What hurts, for whom.
 2. **Outcome.** What users notice afterwards, as one line under `## Outcome` of
@@ -97,8 +98,10 @@ Sort a set of tasks by outcome and real dependency first. A batch can become
 several epics, single tasks, or both. A multi-task epic collects its tasks on
 an integration line and reaches `main` through one pull request that a person
 reviews. A line never collects tasks that have nothing to do with each other.
-You choose this shape without asking; another one needs its reason in the
-approved plan. If the operator asks for another shape, that counts, but it
+Once the outcome, acceptance boundaries and dependency graph are clear, you
+choose this shape without asking; another one needs its reason recorded in the
+approved plan before tasks are allocated, and the line is created before
+allocation. If the operator asks for another shape, that counts, but it
 cannot waive the clarity, safety, review or protected-branch conditions. A task
 that goes to `main` first: `.codeflow/rules/worktrees.md` "Where a branch
 starts".
@@ -182,7 +185,8 @@ Write one when the decision is made, for:
 - **a new dependency:** package, service or outside tool;
 - **a changed schema:** a stored format, configuration or API contract means
   something else;
-- **a moved boundary:** responsibility goes to another module, layer or system.
+- **a moved boundary:** responsibility goes to another module, layer or system,
+  or is split, merged or re-owned.
 
 Not for a name, an internal refactoring or a plain fix. In doubt: would
 somebody in six months need to know why? Many small ADRs bury the few that
@@ -225,13 +229,14 @@ Grow when it hurts, not before. Each step only adds.
 | Work and planning outlive a session | `codeflow init --full` |
 | About 15 capabilities | `docs/capabilities/CAP-*.md`, with the old file as index |
 | A section of `docs/architecture.md` outgrows a screen | `docs/architecture/<area>.md`, with one line left behind |
-| A small tool becomes a code project | `codeflow init --standard` over `--minimal` |
+| A documentation set or small tool becomes a code project | `codeflow init --standard` over `--minimal` |
 
 Going back means that CodeFlow stops managing files, not that it deletes them.
 
 ## Anti-patterns
 
 - A plan heavier than the work, or progress notes nobody reads.
+- Duplicate changelogs, or a task tracker mirrored by hand.
 - A status page kept by hand. `codeflow status` computes it.
 - Docs "in a later pass". They change with the code that made them untrue.
   Standalone documentation, planning records, draft ADRs and contemporaneous

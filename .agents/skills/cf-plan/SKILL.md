@@ -23,7 +23,7 @@ names the family that is missing.
   for what is missing. An ADR counts only while it is in force: see its
   `status`, `superseded_by` and `docs/decision-map.md` where there is one.
 - **The six points** in `/cf-method` "Planning an epic" say what must be clear
-  before a record is written.
+  before the plan or a record is drafted.
 - **Questions:** Ask the operator only what
   `cf-method/references/autonomy.md` reserves to them, all open ones in one
   round. Do not ask again about what the plan has settled. When the brief names
@@ -35,7 +35,8 @@ names the family that is missing.
   CodeFlow records and no claim that a CodeFlow gate was passed. Records nobody
   asked for look like a decision nobody made.
 - **Nothing new on the way:** the records say what was approved. A new idea goes
-  back to the plan.
+  back to the plan. Before you create the records, compare each outcome,
+  deliverable and home with the approved plan.
 - When work spans areas/teams, crosses a source, build, runtime, release, data
   or trust boundary, or belongs to another method, read
   `cf-method/references/project-organization.md`. If another method owns the
@@ -95,7 +96,7 @@ forms.
 
 | What | How it lands |
 |---|---|
-| Epic with tasks | One planning pull request from a `plan/` branch: the epic, every task with its criteria, and `depends_on`. The tasks name the line `integration/<epic-id>-<slug>` (`--into`). This is the normal shape; another one needs its reason in the approved plan. A task that goes to `main` first: `.codeflow/rules/worktrees.md` "Where a branch starts" |
+| Epic with tasks | One planning pull request from a `plan/` branch: the epic, every task with its criteria, and `depends_on`. The tasks name the line `integration/<epic-id>-<slug>` (`--into`). This is the normal shape, chosen without asking the operator once outcome, acceptance boundaries and dependency graph are clear; another one needs its reason in the approved plan before tasks are allocated, and the line is created before allocation. A task that goes to `main` first: `.codeflow/rules/worktrees.md` "Where a branch starts" |
 | Standalone task | `codeflow task new --standalone-reason "<why>"` on the task branch. Record and code land in one pull request |
 | Later changes to other tasks of an epic | Collected in one amendment on a `plan/` branch, reviewed once by another model family. A task's change to its own criteria rides in its own pull request |
 | New target for records already on the default branch | One planning pull request on the line. `codeflow ci` lists records whose target differs from the default branch. A move to the default branch itself lands there |
@@ -116,9 +117,10 @@ block follow at breakdown from the shipped templates: the rubric grade, the
 band frozen with the profile revision, and a move of one step at most with its
 reason. Split a Very Hard task before allocation.
 
-If the project has `.codeflow/review-notes.md` (its own invariants, pitfalls
-and checks, about 30 lines, at most 50, never overwritten by an update), read
-it and link the checks to the criteria they prove.
+Keep CodeFlow core generic: project-specific invariants, pitfalls and checks
+belong in the project's `.codeflow/review-notes.md` (about 30 lines, at most
+50, never overwritten by an update). Where it exists, read it and link the
+checks to the criteria they prove.
 
 ## Done
 
