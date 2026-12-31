@@ -327,7 +327,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   `#50%`, its filters and buttons do not work. A review sent while any unsent
   draft of its page is saved can pass the storage limit of the project, also
   when that draft holds other words. In a review page, a text you deleted can
-  come back when the save failed and you reload. `bundle.py` and
+  come back when the save failed and you reload. Leaving a form field after
+  typing starts a second save that is not needed; if the review closes at that
+  moment, the page may say that the draft is not saved although the service
+  has every word. `bundle.py` and
   `theme_css.py --out` of cf-ui write over an existing output file. When two
   commands change the same record in the same moment, one change can be lost.
   A file saved in the last moment before `codeflow work release` or
@@ -565,7 +568,9 @@ defaults to blocking in new projects while existing projects keep theirs.
   them are cleared; a summary or note written since then stays. `Edit here`
   keeps every unsaved note with its place, and with its picture while the
   window still holds it, also when another note has the same text; Undo brings
-  it back. The page check of cf-ui also looks at style attributes, and
+  it back. After a reload the page says that your draft was restored also when
+  it holds only form answers, and names an answer whose question has changed.
+  The page check of cf-ui also looks at style attributes, and
   `bundle.py` refuses a file from outside the folders of the page and of the
   look.
 
