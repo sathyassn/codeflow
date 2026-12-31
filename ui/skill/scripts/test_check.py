@@ -68,6 +68,34 @@ def main():
             tell(bool(check.hints(p)), 'warns about: ' + line)
         open(p, 'w', encoding='utf8').write('<h2>Failed checks</h2><p>The writer repairs finding 1 by 27 December.</p>')
         tell(not check.hints(p), 'says nothing about plain lines')
+    # one file holds nothing from outside the folder of the page and the folder of the look
+    with tempfile.TemporaryDirectory() as t:
+        shutil.copytree(check.ASSETS, os.path.join(t, 'look'))
+        for f in ('page', 'private'):
+            os.mkdir(os.path.join(t, f))
+        secret, page = os.path.join(t, 'private', 'secret.png'), os.path.join(t, 'page', 'page.html')
+        for p in (secret, os.path.join(t, 'page', 'own.png'), os.path.join(t, 'look', 'own.png')):
+            open(p, 'wb').write(p.encode())
+        open(os.path.join(t, 'page', 'own.css'), 'w', encoding='utf8').write('.own { background: url(link.png) }')
+        wrong = {'a picture beside the folder of the page': '<img src="../private/secret.png" alt="A boat">'}
+        try:
+            os.symlink(secret, os.path.join(t, 'page', 'link.png'))
+            os.symlink(os.path.join(t, 'private'), os.path.join(t, 'page', 'folder'))
+            wrong |= {'a picture that is a link to a file outside': '<img src="link.png" alt="A boat">', 'a picture in a linked folder': '<img src="folder/secret.png" alt="A boat">', 'a linked picture in a stylesheet': '<link rel="stylesheet" href="own.css">'}
+        except OSError:
+            print('  links cannot be made here, so they are not tested')
+
+        def one_file(add):
+            open(page, 'w', encoding='utf8').write(right.replace('"assets/', '"../look/').replace('</main>', add + '</main>'))
+            try:
+                return bundle.bundle(page), ''
+            except SystemExit as e:
+                return '', str(e)
+        got, said = one_file('<img src="own.png" alt="A boat"><img src="../look/own.png" alt="A boat">')
+        tell(got.count('data:image/png') == 2, 'one file takes pictures of the page and of the look' + (f': {said}' if said else ''))
+        for why, add in wrong.items():
+            got, said = one_file(add)
+            tell(not got and 'outside' in said, f'one file refuses: {why}')
     missing = set(check.RULES) - {c['rule'] for c in cases}
     tell(not missing, 'every rule has a wrong page' + (f', missing: {sorted(missing)}' if missing else ''))
     print(f'\n{"All proven" if not bad else str(bad) + " not as expected"}: {len(cases)} wrong pages, {len(check.RULES)} rules')
