@@ -584,32 +584,19 @@ pub fn closure_checks(
         let reviews_heading =
             crate::hooks::adoption::mapped_sections(&policy.git, &["Reviews".to_string()])
                 .remove(0);
-        answer
-            .data
-            .and_then(|data| data.repository)
-            .and_then(|repo| repo.pull_request)
-            .filter(|pr| {
-                pr.merged
-                    && pr
-                        .merge_commit
-                        .as_ref()
-                        .is_some_and(|oid| oid.oid == landing)
-            })
-            .map(|pr| {
-                let green = verdict(
-                    pr.commits
-                        .nodes
-                        .first()
-                        .filter(|node| node.commit.oid == pr.head_ref_oid)
-                        .and_then(|node| node.commit.status_check_rollup.as_ref()),
-                )
-                .and_then(|answer| {
-                    answer.ok_or_else(|| {
-                        format!("the host shows no {check} test at the request head")
-                    })
-                });
-                closure_request_from_pr(pr, reviews_heading, green)
-            })
+        carrying_request(answer, number, landing)?.map(|pr| {
+            let green = verdict(
+                pr.commits
+                    .nodes
+                    .first()
+                    .filter(|node| node.commit.oid == pr.head_ref_oid)
+                    .and_then(|node| node.commit.status_check_rollup.as_ref()),
+            )
+            .and_then(|answer| {
+                answer.ok_or_else(|| format!("the host shows no {check} test at the request head"))
+            });
+            closure_request_from_pr(pr, reviews_heading, green)
+        })
     } else {
         None
     };
@@ -618,6 +605,32 @@ pub fn closure_checks(
         landing_green,
         request,
     })
+}
+
+/// The request `number` when it carried `landing`; `None` when the host
+/// answers that it did not.
+///
+/// # Errors
+/// The answer does not hold the request, or the commit it was merged as.
+fn carrying_request(
+    answer: Page<ClosureData>,
+    number: u64,
+    landing: &str,
+) -> Result<Option<ClosurePr>, String> {
+    let pr = answer
+        .data
+        .and_then(|data| data.repository)
+        .and_then(|repo| repo.pull_request)
+        .ok_or_else(|| {
+            format!("the host gave no answer about pull request #{number}, so its reviews are not known")
+        })?;
+    if !pr.merged {
+        return Ok(None);
+    }
+    let merged_as = pr.merge_commit.as_ref().ok_or_else(|| {
+        format!("the host does not say as which commit pull request #{number} was merged")
+    })?;
+    Ok((merged_as.oid == landing).then_some(pr))
 }
 
 fn closure_request_from_pr(
@@ -1470,6 +1483,34 @@ mod tests {
             applied.pull_requests.missing.unwrap().key,
             ReasonKey::HostFailed
         );
+    }
+
+    #[test]
+    fn a_missing_answer_about_a_known_request_is_an_error() {
+        let read = |text: &str| carrying_request(parse_answer(text).unwrap(), 7, A);
+        let request = |merged: bool, commit: &str| {
+            format!(
+                r#"{{"data": {{"repository": {{"pullRequest": {{
+                    "merged": {merged}, "mergeCommit": {commit}, "headRefOid": "{B}", "body": "",
+                    "latestReviews": {{"totalCount": 0, "nodes": []}}, "commits": {{"nodes": []}}
+                }}}}}}}}"#
+            )
+        };
+        for missing in [
+            r#"{"data": null, "errors": [{"message": "x"}]}"#.to_string(),
+            r#"{"data": {"repository": null}}"#.to_string(),
+            r#"{"data": {"repository": {"pullRequest": null}}}"#.to_string(),
+            request(true, "null"),
+        ] {
+            let error = read(&missing).err().expect(&missing);
+            assert!(error.contains("#7"), "{error}");
+        }
+        // The host answers, and the request did not carry this landing.
+        assert!(read(&request(false, "null")).unwrap().is_none());
+        let other = format!(r#"{{"oid": "{B}"}}"#);
+        assert!(read(&request(true, &other)).unwrap().is_none());
+        let landed = format!(r#"{{"oid": "{A}"}}"#);
+        assert!(read(&request(true, &landed)).unwrap().is_some());
     }
 
     #[test]
