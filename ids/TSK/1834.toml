@@ -1,0 +1,11 @@
+id = "TSK-1834"
+uid = "e88c3b64-09be-4a2f-b77f-4cd111ad3323"
+kind = "TSK"
+title = "Close tasks from reviewed merges and passing tests"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:14Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
