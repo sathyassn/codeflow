@@ -321,8 +321,11 @@ defaults to blocking in new projects while existing projects keep theirs.
 <!-- codeflow:release-impact patch -->
 - **Known in 4.4.0, planned for 4.4.1.** `codeflow goal show --json` and
   `codeflow goal check --json` print invalid JSON when a text they show holds
-  an invisible character, such as the joiner in some emoji. The board parts
-  of cf-ui show Done for a merge whose commit or time is not valid. When a
+  an invisible character, such as the joiner in some emoji. The board
+  counts a complete, clean full run that recorded no result per target. The
+  board parts of cf-ui show Done or Merged for a merge whose commit or time is
+  not valid, and do not check the source it names. A question of cf-ui on a
+  live page shows Saved before the service has confirmed the answer. When a
   page made with cf-ui opens at an address with a broken fragment, such as
   `#50%`, its filters and buttons do not work. A review sent while any unsent
   draft of its page is saved can pass the storage limit of the project, also
@@ -330,8 +333,12 @@ defaults to blocking in new projects while existing projects keep theirs.
   come back when the save failed and you reload. Leaving a form field after
   typing starts a second save that is not needed; if the review closes at that
   moment, the page may say that the draft is not saved although the service
-  has every word. `bundle.py` and
-  `theme_css.py --out` of cf-ui write over an existing output file. When two
+  has every word. A second window that opens while another one writes
+  says so only when the notes are open, and a press on the document starts no
+  note there and gives no reason.
+  `bundle.py` and `theme_css.py --out` of cf-ui write over an existing output
+  file, and `new.py` can overwrite a file that another program makes in the
+  same moment. When two
   commands change the same record in the same moment, one change can be lost.
   A file saved in the last moment before `codeflow work release` or
   `codeflow integrate` resets a worktree can be overwritten, and
@@ -563,7 +570,8 @@ defaults to blocking in new projects while existing projects keep theirs.
   a review page, form answers are kept only in the private draft of the review
   and not in the storage of the browser; an answer that is being sent stays in
   the draft until its own receipt arrives; what you type in a form while the
-  saved draft is loading is kept. When a review turns out to be stored
+  saved draft is loading is kept, but a field that you typed in and then
+  emptied again can be filled with the older saved value. When a review turns out to be stored
   already, only the words that were sent and the notes that stood in Undo with
   them are cleared; a summary or note written since then stays. `Edit here`
   keeps every unsaved note with its place, and with its picture while the
@@ -571,8 +579,9 @@ defaults to blocking in new projects while existing projects keep theirs.
   it back. After a reload the page says that your draft was restored also when
   it holds only form answers, and names an answer whose question has changed.
   The page check of cf-ui also looks at style attributes, and
-  `bundle.py` refuses a file from outside the folders of the page and of the
-  look.
+  `bundle.py` refuses a file from outside the folder of the page and the look
+  folder. The look folder is the one the script finds itself or the one you
+  give with `--look`, never one that only the page names.
 
 ### Security
 
