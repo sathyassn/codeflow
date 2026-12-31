@@ -1,8 +1,4 @@
 @AGENTS.md
 
-Minimal tier: the four-plane floor, no method machinery.
-
-- `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix a refusal's cause, never bypass it.
-- Use the fail-closed sandbox. Before changing or retrying permissions, read
-  "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
+- `.claude/settings.json` wires orient, summary, git-guard and exec-guard. Git is hook-enforced.
+- Use the fail-closed sandbox: outside it a slip reaches the whole machine. Before you change it or any permission, or retry a failed sandboxed command or a refused permission, read "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.

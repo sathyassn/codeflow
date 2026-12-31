@@ -1,139 +1,138 @@
 # Git rules
 
-The full text behind the git floor in `AGENTS.md`. Managed by
-`codeflow update`.
+The detail behind the git floor in `AGENTS.md`. Managed by `codeflow update`.
+
+Shared history is read by everyone and cannot be repaired once it is wrong.
+Everything here serves that.
 
 ## Enforcement
 
-Four planes provide defense in depth: git hooks; in-session guards
-(`git-guard` and `exec-guard` in `.claude/settings.json`, the `.codex/`
-starter and `.grok/hooks/`), one plane; scaffolded CI; and configured remote
-branch protection. Hooks and CI share `.codeflow/policy.json` and the `codeflow ci` checks
-(CodeFlow ADR-0017). Every tier ships the same armed policy and all five
-git-hook shims: **pre-commit** refuses protected-branch commits, commits at
-the root checkout off its root branch, staged secrets and unresolved
-conflict markers, **commit-msg** checks the commit format, AI attribution
-and emoji, **pre-push** checks branch naming and refuses protected-branch
-pushes, force-pushes and deletes, and
-**pre-merge-commit** and **reference-transaction** are the protected-branch
-merge and ref backstops.
+Four layers check the same rules from `.codeflow/policy.json`: the git hooks;
+the guards inside a session (`git-guard` and `exec-guard` in
+`.claude/settings.json`, the `.codex/` starter and `.grok/hooks/`); CI
+(`codeflow ci`); and the remote's branch protection (configured per repository).
+Every tier ships the same armed policy and all five git-hook shims:
+**pre-commit** (protected-branch commits, commits at the root checkout off its
+root branch, staged secrets, conflict markers), **commit-msg** (commit format,
+AI attribution, emoji), **pre-push** (branch naming; protected-branch pushes,
+force-pushes and deletes), **pre-merge-commit** and **reference-transaction**
+(the protected-branch merge and ref backstops).
 
-**Rules of form warn by default.** A title or commit body that is too long
-or of another shape, a branch name outside the pattern, a missing pull
-request section, a Summary of another shape and work out of its planning
-order each print a note, and the work goes on. Fix the form when it costs
-nothing; never hold work for it. More than one task in a pull request
-(`git.pr_one_task`) is refused in new projects (`block`) and warns in
-existing projects whose policy omits the key (`warn`). The commit type, AI
-attribution, emoji, secrets, protected branches and the test gate still
-refuse. A project that sets one of these keys to `block` in
-`.codeflow/policy.json` refuses it again.
+| Refuses | Only notes, unless the project sets the key to `block` |
+|---|---|
+| commits, merges, pushes, force-pushes and deletes on a protected branch | length and shape of a title or commit body |
+| an agent's commit at the root checkout off its root branch | branch name outside the pattern |
+| staged secrets, unresolved conflict markers | a missing pull request section, the shape of its Summary |
+| a wrong commit type, AI attribution, emoji | work out of its planning order |
+| a failed test gate | |
 
-Installed files do not prove active enforcement: verify hook execution,
-harness trust and event support (interactive Codex needs the one-time
-`/hooks` trust), CI results and the actual remote rules, and report a
-missing plane without relaxing task safety or review. The local planes are
-fast feedback that an agent on the host can edit or skip; required CI and
-remote rules are the server-side boundary, and only where they are
-configured for the actor's permissions. Arm the remote plane with
-`codeflow remote protect` where the host supports it: it requires the
-checks in `git.required_checks` on a branch that is up to date with its
-base. Then read the live rules (`codeflow doctor --check remote-perimeter`)
-before claiming that boundary. An override env (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens) is not
-authentication and creates no boundary. Headless task execution remains
-prohibited (CodeFlow ADR-0018), whether or not a harness runs hooks in that
-mode; that prohibition is instruction-only, and CodeFlow cannot technically
-prevent it. At the standard and full tiers, cf-method's
-"Why the git boundary is remote" gives the full rationale.
+More than one task in a pull request (`git.pr_one_task`) is refused in new
+projects (`block`) and warns in existing projects whose policy omits the key
+(`warn`). Fix a note when it costs nothing; never hold work for it. The commit
+type, AI attribution, emoji, secrets, protected branches and the test gate
+still refuse.
 
-A team may deliberately change specific rules in `.codeflow/policy.json`, but
-first assess their consumers: weakening commit discipline can break a
-commit-driven release process. The consuming project owns its release units,
-version calculator, changelog and publication approval; installing CodeFlow
-does not install its repository release pipeline or make scaffold metadata
-the project's version. Discover that policy before release work; propose
-missing automation for adoption rather than silently enabling publication.
+- **A refusal names the rule and the allowed way.** Fix the cause. Never use
+  `--no-verify`, edit a hook, or set override envs (`CODEFLOW_HUMAN_OVERRIDE`,
+  gate tokens): override envs (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens) are not
+  authentication and create no boundary.
+- **Local layers can be skipped on the host.** Required CI and remote rules
+  are the server-side boundary only where they are configured for and bind the
+  acting account; a rule and green CI alone prove nothing about that account.
+  Before you call a branch protected, read the live rules and check that they
+  bind the account that acts: `codeflow doctor --check remote-perimeter`.
+  `codeflow remote protect` sets them where the host supports it: the checks in
+  `git.required_checks` must pass on a branch that is up to date with its base.
+  Report a missing layer and work as carefully as before.
+- **Installed is not active.** Before you call a guard active, check three
+  things live: that the hook actually runs for this event, the trust of the
+  harness (interactive Codex runs hooks only after the one-time `/hooks` trust,
+  which a person gives), and the remote's real rules and CI results. Report a
+  missing layer without relaxing task safety or review.
+- **No headless task runs** (CodeFlow ADR-0018), whether or not hooks run
+  there. No program enforces this one. At the standard and full tiers,
+  cf-method's "Why the git boundary is remote" gives the full rationale.
+- **Policy** belongs to the project. A weaker commit rule can break a release
+  process that reads commits, so look at who uses it first.
+- **Releases** belong to the project too: its release units, version
+  calculator, changelog and publication approval. Installing CodeFlow does not
+  install its repository release pipeline or make scaffold metadata the
+  project's version. Agents never publish or move tags. Find the project's
+  release policy first; where automation is missing, propose it, and never
+  switch publishing on without being asked.
 
 ## Claude settings
 
-Read this before changing the Claude permission preset or retrying a failed
-sandboxed command. The fail-closed preset in `.claude/settings.json` permits
-sandbox-contained Bash, public web research and local development binding.
-One auto-classified unsandboxed retry is available for a trusted installed
-tool that needs host state, such as Herdr or the official Codex plugin.
-Destructive, privileged and secret boundaries still apply.
+Use the fail-closed sandbox: outside it a slip reaches the whole machine. Read
+this before you change the permission preset or retry a failed sandboxed
+command.
 
-Select auto mode in the active host or user settings and set
-`autoMode.classifyAllShell` at user or CLI scope. Claude ignores repo
-requests for both. Use `/cf-customize` where installed to canary effective
-settings and report the observed mode. Codex uses `.codex/config.toml` and
-Grok Build uses `.grok/hooks/`.
+With the preset in `.claude/settings.json`, Bash runs inside the sandbox, with
+public web research and local development ports. A trusted
+installed tool that needs the host, such as Herdr or the official Codex
+plugin, may get one auto-classified retry outside it. Destructive, privileged
+and secret boundaries still apply.
 
-The shared settings disable `includeCoAuthoredBy` and clear commit and PR
-`attribution`, including session links. The commit-msg hook and git-guard
-enforce the floor if the host ignores those settings.
+Select auto mode in the active host or user settings, and set
+`autoMode.classifyAllShell` at user or CLI scope. Claude ignores a repository's
+request for either, so a value there protects nothing. `/cf-customize`, where
+installed, tests what really applies; report the mode you saw. Codex reads `.codex/config.toml`, Grok Build
+`.grok/hooks/`.
+
+The settings switch off `includeCoAuthoredBy` and clear the commit and PR
+`attribution`, session links included. The hooks hold the rule if a host
+ignores that.
 
 ## The rules
 
-- **Branches:** `{prefix}/{kebab-name}`. Prefixes: `feat/ fix/ docs/ refactor/
-  test/ chore/ ci/ hotfix/ plan/ task/ spike/ experiment/ integration/`.
-  Durable implementation uses `task/TSK-NNN-<slug>`; pick the others by work
-  intent. `hotfix/` lands a marked shortcut under the discipline rules'
-  shortcut rule, never an unmarked one.
-- **Commits:** conventional format `type(scope): description` (scope
-  optional), imperative mood, lower-case type from the policy whitelist, no
-  trailing period; the description at most 50 chars and the whole subject
-  line at most 72. A body, when present, is **only** `-` bullets, at most 3,
-  each a single line of at most 72 chars, optionally followed by a
-  `BREAKING CHANGE:` footer; no prose paragraphs. One logical change per
-  commit. Other git-trailer footers (`Refs:`, `Signed-off-by:` and the like)
-  are reported unless the project opts them in: a team can allow specific
-  trailers, require a ticket reference, or require `Signed-off-by` (DCO) via
-  `policy.json`.
-- **Breaking changes require compatibility judgment, every commit.** Assess
-  API, CLI flags, config, formats, defaults and managed instructions against
-  their accepted contract. An incompatible change requires `type!:` and a
-  `BREAKING CHANGE:` migration footer; a compatible addition does not become
-  breaking merely because it touches an interface. Follow the project's one
-  release-impact input and version calculator. `breaking_watch_paths` warns
-  about touched surfaces, not proven breaks; independent review checks
-  meaning.
-- **No AI attribution, ever:** no `Co-Authored-By` AI trailers, no
-  "Generated with" lines, no robot emoji, in commit messages and PR bodies.
-  This is project policy and overrides any harness default that injects
-  attribution.
-- **No emoji** in commit subjects or PR bodies.
-- **Written content policy** (ADR-0067): see `writing.md` in this directory.
-- **Secrets:** never stage credentials, API keys, tokens, or `.env` files.
-  The pre-commit secret scan (and the CI secret-scan job) block them, and it
-  is the one gate never relaxed, not even during bootstrap grace.
-- **One push at ready:** with a remote configured, push the working branch
-  once, when the unit is ready for review, and again only for a later change
-  to it, so the pre-push gate runs once per tree; use
-  `git push --force-with-lease` (never bare `--force`) after a rewrite. A
-  push is backup, not a merge: the secret scan and every merge gate still
+- **Branches:** `{prefix}/{kebab-name}`, prefix one of `feat/ fix/ docs/
+  refactor/ test/ chore/ ci/ hotfix/ plan/ task/ spike/ experiment/
+  integration/`. Tracked work uses `task/TSK-NNN-<slug>`; pick the others by
+  work intent. `hotfix/` lands a marked shortcut (`workflow-discipline.md`,
+  "Write only what earns its keep"), never an unmarked one.
+- **Commits:** `type(scope): description`, imperative, lower-case type from
+  the policy's list, description up to 50 characters, subject line up to 72,
+  no full stop. A body, when present, is only `-` bullets, up to three of one
+  line (72 characters), optionally followed by a `BREAKING CHANGE:` footer; no
+  prose paragraphs. One logical change for each commit. Other git-trailer
+  footers (`Refs:`, `Signed-off-by:`) are reported unless `policy.json` opts
+  them in (allowed trailers, a required ticket reference or `Signed-off-by`
+  DCO). The subject says what changed, so that whoever looks for a fault in a
+  year finds it.
+- **Breaking changes.** Judge it for every commit: someone relies on the API,
+  flags, config, formats, defaults and these instructions. A change that
+  breaks them carries `type!:` and a `BREAKING CHANGE:` footer that says how
+  to migrate. Follow the project's one release-impact input and version
+  calculator. An addition that fits is not breaking, even when it touches an
+  interface; the warning about `breaking_watch_paths` marks a place to look,
+  not a break, and independent review checks meaning.
+- **No AI attribution:** no AI `Co-Authored-By`, no "Generated with", no robot
+  emoji, in commits and pull requests. This overrides a harness that adds it.
+  No other emoji in commit subjects and pull request bodies.
+- **Secrets:** never stage credentials, API keys, tokens or `.env` files. The
+  secret scan is never relaxed, also not in a new repository's grace period.
+- **One push at ready.** Push the working branch when it is ready for review,
+  and again only for a later change, so that each state is checked once.
+  After a rewrite of your own branch use `git push --force-with-lease`, never
+  bare `--force`; a project can forbid it with `git.force_push_unprotected`.
+  A push is a backup, not a merge: the secret scan and every merge gate still
   stand.
-  Forbid it with `git.force_push_unprotected` in `policy.json` (default
-  allow).
-- When a gate blocks you, fix the cause; never bypass (`--no-verify`,
-  editing hooks, exporting gate tokens). Gates exist only where mistakes are
-  irreversible or invisible. A guard's refusal names the policy rule it
-  applied and the sanctioned path.
+- **Text in commits and docs:** `writing.md`, "Written content policy".
 
 ## Protected branches
 
-**Protected branches** (`main`/`master` plus policy globs): never commit,
-merge, push, force-push, delete, or hard-reset on them. Work lands by
-exactly two paths: a PR with evidenced-green checks merged by a human, or
-`codeflow integrate <branch> --into <target>`. A check is evidence only for
-the base it ran against, so a PR is ready to merge when its required checks
-ran on the current target tip; where the host does not require up-to-date
-branches, merge the target into the branch and wait for the fresh run
-before reporting the PR ready. Never set override envs
-(`CODEFLOW_HUMAN_OVERRIDE`, gate tokens), which is laundering, and never
-`gh pr merge --delete-branch` (it can corrupt the root repo). The pushed
-branch is deleted later, in cleanup after merge proof (`worktrees.md`
-"Cleanup").
+`main`, `master` and the patterns in the policy. Agents never commit, merge,
+push, force-push, delete or hard-reset there. Work gets there in two ways:
+
+- a pull request with evidenced-green checks, merged by a person; or
+- `codeflow integrate <branch> --into <target>`.
+
+A check proves something only for the base it ran on. A pull request is ready
+when its required checks ran on the target's current tip; where the host does
+not ask for that, merge the target in and wait for the new run.
+
+Never `gh pr merge --delete-branch`: it can damage the root checkout. The
+branch goes later, after proof of the merge (`worktrees.md` "Cleanup").
 
 **Root checkout:** task work happens in a linked worktree; the root
 checkout stays on its root branch (`git.root_branch`, by default the
@@ -142,86 +141,90 @@ is refused; a human at their own terminal is warned. See `worktrees.md`.
 
 ## Bodies of work
 
-The candidate, the combined version itself, is checked before the line
-moves: `codeflow integrate` runs every target on it, and a pull request
-into the line runs the project's hosted pull-request checks on it (in the
-shipped CI the short tests, the secret scan, the security review and the
-policy checks). Before a landing on an integration line, targeted tests and
-`codeflow test --mode quick` with those candidate checks are enough; before a
-merge to `main`, the full test is always run (locally or by manual CI start)
-on exactly the version merged, and the long suites run at night
-(`workflow-discipline.md` "Tests and time"). Each member's own tests and
-review do not replace that check. The
-project's adopted gate policy sets the rest. Reopen whole-unit
-review after hand-resolving a product hunk. Advance the line to the
-candidate's tree. Reviewed work that becomes ready later joins the next candidate.
+An epic with several tasks collects them on a non-protected
+`integration/<epic>` branch, where agents may merge, and reaches `main`
+through one pull request that a person has reviewed and the operator merges.
+An open upkeep epic sends each ready batch from its line in a separate pull
+request to `main`, also merged by the operator. A single task goes to `main`
+before its epic only in the two cases in `worktrees.md`, "Where a branch
+starts".
 
+- Every reviewed task that is ready when the line lands goes on one candidate,
+  one candidate for each line at a time (see `worktrees.md`, "Parallel work
+  and integration"). What is ready later joins the next one. A pull request on
+  its own is its own candidate.
+- The candidate, the combined version itself, is checked before the line
+  moves: `codeflow integrate` runs every target on it, and a pull request into
+  the line runs the project's hosted pull-request checks on it (in the shipped
+  CI the short tests, the secret scan, the security review and the policy
+  checks). Each member's own tests and review do not replace that check.
+  Before a landing on an integration line, targeted tests and `codeflow test
+  --mode quick` with those candidate checks are enough; before a merge to
+  `main`, the full test is always run (locally or by manual CI start) on
+  exactly the version merged, and the long suites run at night
+  (`workflow-discipline.md` "Tests and time"). The project's adopted gate
+  policy sets the rest. Advance the line to the candidate's tree.
+- A red candidate: a task leaves it, with those that depend on it, only when
+  evidence shows that it caused the failure.
+- A conflict resolved by hand in product code sends that task back to a review
+  of its whole change.
 
-**Bodies of work:** a multi-task epic lands on a non-protected
-`integration/<epic>` branch (agents merge there) in batches: every
-reviewed task head ready when the line lands goes on one candidate, one candidate per line at a time (see `worktrees.md`, "Parallel work
-and integration"). When a candidate is red, a member and its dependents leave
-it only when evidence attributes the failure to it. The finished body
-reaches `main` via one human-reviewed PR that the operator merges. An open
-upkeep epic sends each ready batch from its line in a separate PR to
-`main` for the operator to merge. A single
-task goes to `main` before it only in the two cases `worktrees.md` "Where a
-branch starts" names. See cf-method, "Managing a body of work" (standard and
-full tiers).
+`/cf-method`, "Managing a body of work", has the steps (standard and full
+tiers).
 
-Direct commits on an epic line are refused at push. `codeflow ci` refuses
-them on a landing candidate before its gate when run with `--line-tip
-integration/EPC-NNN-<slug>`, which judges the candidate from the line's
-fetched tip. Move an unpushed one
-into a pull request: keep it on a task or planning branch, run
-`git reset --keep origin/integration/EPC-NNN-<slug>` on the line (the
-default target on its first push), then open the pull request to the line.
-A direct commit already on the remote is adopted by an entry in the epic
-record's `line_adoptions` list: its full 40-hex `commit`, a `reason` and
-the `review` where it was reviewed. The entry lands on the line by a
-reviewed planning pull request that names the epic, or is already on the
-target, and CI prints each adoption on the line's class line.
-A landed adoption also preserves the acceptance binding of tasks landed
-before it, provided the adopted commit leaves their acceptance blocks
-unchanged. An unlanded entry or unreadable adoption history does not
-authorize the binding.
+**Commits made directly on an epic line** are refused at push, and on a
+landing candidate before its gate by `codeflow ci --line-tip
+integration/EPC-NNN-<slug>`, which judges the candidate from the line's fetched
+tip.
+
+- Not pushed yet: keep the commit on a task or planning branch, run `git reset
+  --keep origin/integration/EPC-NNN-<slug>` on the line (before its first
+  push: the default target), and open a pull request to the line.
+- Already on the remote: the epic record takes an entry in `line_adoptions`
+  with the full 40-hex `commit`, the `reason` and the `review`, a reference to
+  where the commit was reviewed. CI refuses an entry in which one of the three
+  is missing or empty. It lands by a reviewed planning pull request that names the epic, or
+  is already on the target. CI prints each adoption.
+- An adoption that has landed keeps the acceptance of tasks that landed before
+  it, as long as the commit left their acceptance blocks unchanged. One that
+  has not landed, or cannot be read, proves nothing.
 
 ## PR bodies
 
-Each unit's PR carries code, tests, docs and criteria changes with a reason
-for each removal. Checks follow effects. Update stale documentation and record
-task acceptance last where work records are used. Include the standing reviews
-identified by `codeflow models resolve` where model routing is installed.
+The body tells a reader without background what changes for whom, and shows
+the evidence. Follow the template for the kind of change your pull request
+makes; where `cf-ship` is installed it holds the format in full. `codeflow ci`
+checks:
 
+- **One `Task:` line.** With records in `project-management/`: `Task: TSK-NNN`,
+  or `Task: EPC-NNN` for a breakdown and for the pull request to `main`; a
+  planning amendment names every epic it changes, `Task: EPC-001, EPC-002`.
+  Without records: any name of the work. A second or different line is
+  refused when `git.pr_one_task` is `block` (the default for new projects)
+  and noted when `warn` (when omitted in an existing project); the checks go
+  by the task the branch carries, else by the first one named
+  (`git.pr_one_task`). With records, a pull request that
+  names none, on a branch that names none, is refused.
+- **`## Summary`:** one short paragraph (result, why it matters, where it
+  stands), then a list or table, then at most one closing paragraph.
+- **`## Changes`:** one bullet for each logical change.
+- **`## Testing`** for code: the revision tested, the commands with their
+  pasted results (targeted tests and the quick gate from the builder), new
+  tests, and what was not tested. "Tests pass" is a claim, not evidence.
+  A change to documents only names the checks that ran. Evidence counts only
+  for the exact head it ran on; a full gate this pull request owes is cited by
+  run id and revision, with its coverage.
+- **`## Reviews`** for code: one row for each current review with the reviewer,
+  the scope (`whole unit at <commit>`) and the verdict, or "None: <reason>".
+  Include the standing reviews identified by `codeflow models resolve` where
+  model routing is installed.
+- **`## Release impact`** on a pull request into a protected branch or with a
+  breaking commit. It agrees with the project's authoritative release input and
+  is not a second calculator.
 
-**PR bodies:** follow the template and the sections `codeflow ci` requires
-for the PR's class (`cf-ship` owns the format where installed). Every PR
-names its work on one `Task:` line. Under durable tracking (work records in
-`project-management/`), it names the task, `Task: TSK-NNN`, or, for the
-breakdown PR and the PR to `main`, the epic, `Task: EPC-NNN`; a planning
-amendment names every epic it changes, `Task: EPC-001, EPC-002`. Elsewhere
-it names the harness's tracked unit, any non-empty name. A repeated or
-mismatched `Task:` line is refused when `git.pr_one_task` is `block` (the
-default for new projects) and noted when `warn` (when omitted in an existing
-project), judging the PR by the task its branch carries, else by the first one
-named (`git.pr_one_task`). Under
-durable tracking a PR that names no task or epic, on a branch that carries
-none, is refused; there is no unrecorded form.
-
-The Summary anchors a reader with no context in a few lines: the result, why
-it matters and where it stands; a key file name or number belongs there when
-it is part of that context, and the details follow as bullets or a table
-(the shape `codeflow ci` checks: `writing.md` "Summaries"). Write the
-body plainly: simple, straightforward and clear, no mannered prose (see
-`.codeflow/rules/writing.md`). Match presentation to the shape of the data:
-tables for matrices, fenced blocks for pasted output, one-line bullets for
-the rest, never paragraph walls. A code PR **must** carry real test evidence
-in `## Testing`: the tested revision, the commands and their pasted results
-(targeted tests and the quick gate from the builder), new tests, and what
-was NOT tested; "tests pass" as prose is a claim, not evidence. The full
-gate on the landing candidate, with its coverage, is linked by the primary
-when the batch lands; a standalone PR runs it as its own candidate. The PR
-stays draft until its required evidence exists. Docs-only PRs say so in one
-line plus the doc checks run. A release-impact note is required on a PR into
-a protected branch or one that carries a breaking commit; it agrees with the
-authoritative release input and is not a second calculator.
+Code, tests, docs that became untrue and changed criteria travel in the same
+pull request, with the reason for each criterion that was removed. Checks
+follow effects. Match presentation to the shape of the data: tables for
+matrices, fenced blocks for pasted output, one-line bullets for the rest, never
+paragraph walls. Where the project keeps work records, the acceptance comes
+last. The pull request stays a draft until its evidence is there.
