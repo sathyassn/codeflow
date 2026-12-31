@@ -177,7 +177,7 @@ struct PrNode {
     merged: bool,
     created_at: Option<String>,
     merge_commit: Option<OidNode>,
-    latest_reviews: Nodes<ReviewNode>,
+    latest_reviews: Reviews,
     commits: Nodes<CommitNode>,
 }
 #[derive(Deserialize)]
@@ -188,12 +188,58 @@ struct OidNode {
 struct Nodes<T> {
     nodes: Vec<T>,
 }
+/// Each reviewer's current review of a request, and how many there are.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reviews {
+    #[serde(default)]
+    total_count: Option<usize>,
+    nodes: Vec<ReviewNode>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewNode {
     state: String,
     commit: Option<OidNode>,
+    #[serde(default)]
     submitted_at: Option<String>,
+    #[serde(default)]
+    author: Option<Creator>,
+}
+
+impl Reviews {
+    /// Whether every review was read; a missing count is not complete.
+    fn complete(&self) -> bool {
+        self.total_count == Some(self.nodes.len())
+    }
+
+    /// Whether a reviewer still wants changes, or one not read may.
+    /// `latestReviews` returns each reviewer's current state on the request; an
+    /// unresolved `CHANGES_REQUESTED` on an earlier commit still blocks on the
+    /// host until that reviewer approves or the review is dismissed.
+    fn changes_requested(&self) -> bool {
+        !self.complete()
+            || self
+                .nodes
+                .iter()
+                .any(|review| review.state == "CHANGES_REQUESTED")
+    }
+
+    /// The commit and time of the newest approving review that names a
+    /// commit; `None` while changes are requested.
+    fn approval(&self) -> Option<(String, Option<String>)> {
+        if self.changes_requested() {
+            return None;
+        }
+        self.nodes
+            .iter()
+            .filter(|review| review.state == "APPROVED")
+            .filter_map(|review| {
+                let commit = review.commit.as_ref()?;
+                Some((commit.oid.clone(), review.submitted_at.clone()))
+            })
+            .next_back()
+    }
 }
 #[derive(Deserialize)]
 struct CommitNode {
@@ -403,7 +449,7 @@ struct MainRepo {
     object: Option<RollupHolder>,
 }
 
-const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
+const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { totalCount nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
 
 /// The newest 100 commits of one pull request, with their parent counts.
 const FIX_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit { oid parents { totalCount } } } } } } }";
@@ -516,7 +562,7 @@ struct ClosurePr {
     merge_commit: Option<OidNode>,
     head_ref_oid: String,
     body: String,
-    latest_reviews: ClosureReviews,
+    latest_reviews: Reviews,
     commits: Nodes<ClosureCommitNode>,
 }
 
@@ -530,20 +576,6 @@ struct ClosureCommitNode {
 struct ClosureCommit {
     oid: String,
     status_check_rollup: Option<Rollup>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClosureReviews {
-    total_count: usize,
-    nodes: Vec<ClosureReview>,
-}
-
-#[derive(Deserialize)]
-struct ClosureReview {
-    state: String,
-    commit: Option<OidNode>,
-    author: Option<Creator>,
 }
 
 const CLOSURE_PR_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged mergeCommit { oid } headRefOid body latestReviews(first: 100) { totalCount nodes { state commit { oid } author { login } } } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } } }";
@@ -638,17 +670,8 @@ fn closure_request_from_pr(
     reviews_heading: String,
     green: Result<(), String>,
 ) -> ClosureRequest {
-    let reviews_complete = pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
-    // `latestReviews` returns each reviewer's current state on the request; an
-    // unresolved `CHANGES_REQUESTED` on an earlier commit still blocks on the
-    // host until that reviewer approves or the review is dismissed.
-    let changes_requested = !reviews_complete
-        || pr
-            .latest_reviews
-            .nodes
-            .iter()
-            .any(|review| review.state == "CHANGES_REQUESTED");
-    let approvals = if reviews_complete {
+    let changes_requested = pr.latest_reviews.changes_requested();
+    let approvals = if pr.latest_reviews.complete() {
         pr.latest_reviews
             .nodes
             .into_iter()
@@ -769,18 +792,7 @@ impl BoardHost for GhBoardHost {
                 .ok_or("the host answer has no repository")?;
             answer.repository = repo.name_with_owner;
             for node in repo.pull_requests.nodes {
-                // The newest approving review that names a commit.
-                let approval = node
-                    .latest_reviews
-                    .nodes
-                    .iter()
-                    .filter(|r| r.state == "APPROVED")
-                    .filter_map(|r| {
-                        r.commit
-                            .as_ref()
-                            .map(|c| (c.oid.clone(), r.submitted_at.clone()))
-                    })
-                    .next_back();
+                let approval = node.latest_reviews.approval();
                 let checks = named(
                     node.commits
                         .nodes
@@ -1483,6 +1495,42 @@ mod tests {
             applied.pull_requests.missing.unwrap().key,
             ReasonKey::HostFailed
         );
+    }
+
+    /// The approval the board takes from the reviews `nodes` of a request.
+    fn approval_of(total: &str, nodes: &str) -> Option<(String, Option<String>)> {
+        let reviews: Reviews =
+            serde_json::from_str(&format!(r#"{{{total} "nodes": [{nodes}]}}"#)).unwrap();
+        reviews.approval()
+    }
+
+    const APPROVES: &str = r#"{"state": "APPROVED", "commit": {"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "submittedAt": "2026-12-26T10:00:00Z"}"#;
+
+    #[test]
+    fn a_plain_host_approval_counts() {
+        assert_eq!(
+            approval_of(r#""totalCount": 1,"#, APPROVES),
+            Some((A.to_string(), Some("2026-12-26T10:00:00Z".to_string())))
+        );
+    }
+
+    #[test]
+    fn a_host_approval_beside_requested_changes_does_not_count() {
+        let wants = r#"{"state": "CHANGES_REQUESTED", "commit": null, "submittedAt": null}"#;
+        for nodes in [
+            format!("{wants}, {APPROVES}"),
+            format!("{APPROVES}, {wants}"),
+        ] {
+            assert_eq!(approval_of(r#""totalCount": 2,"#, &nodes), None);
+        }
+    }
+
+    #[test]
+    fn a_host_approval_in_an_incomplete_list_of_reviews_does_not_count() {
+        assert_eq!(approval_of(r#""totalCount": 21,"#, APPROVES), None);
+        // A missing count is not complete, so the query has to ask for it.
+        assert_eq!(approval_of("", APPROVES), None);
+        assert!(PR_QUERY.contains("latestReviews(first: 20) { totalCount nodes"));
     }
 
     #[test]

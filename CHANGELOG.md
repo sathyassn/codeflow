@@ -564,7 +564,9 @@ defaults to blocking in new projects while existing projects keep theirs.
 - **Last repairs before 4.4.0.** From the records and local test runs, the
   board counts only an approving review and a full test of a clean folder; a
   rejected review or a test with uncommitted changes no longer leads to
-  `ready_to_merge: yes`. A task stays open when GitHub gives no answer about
+  `ready_to_merge: yes`. An approval on GitHub does not count while another
+  reviewer still asks for changes, or when GitHub's list of reviews was not
+  read in full. A task stays open when GitHub gives no answer about
   its pull request. `codeflow ci` without a range keeps a declared line as its
   base while that line has commits that the default branch does not hold. In
   a review page, form answers are kept only in the private draft of the review
