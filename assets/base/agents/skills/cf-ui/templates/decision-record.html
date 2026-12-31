@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: decision-record. It answers: What was decided, and why?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>{{Decisions}}</b><span class="cfc-quiet cfc-grow">{{ADR-0000}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<article class="cfc-doc cfc-stack"><div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{The decision, as a sentence}}</h1><p class="cfc-quiet">{{Number, and what it replaces}}</p></div><section class="cfc-card" data-level="up" data-pad><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What holds from now on}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">{{31 Mar}}</span></span></li>
+<li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>{{The fact that decided it}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{source}}</span></span></li>
+<li><i class="cfc-icon" data-icon="calendar" aria-hidden="true"></i><span>{{When we look at it again}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{the measure today}}</span></span></li>
+</ul>
+</section>
+<h2 class="cfc-h3">Options</h2><div class="cfc-options"><div class="cfc-option" data-chosen><h3>{{Chosen way}}<span class="cfc-chip" data-state="approved"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>Chosen</span></h3><dl class="cfc-facts"><dt>Good</dt><dd>{{what it gives}}</dd><dt>Cost</dt><dd>{{what it takes}}</dd><dt>To undo</dt><dd>{{how, how long}}</dd></dl>
+</div><div class="cfc-option" data-not><h3>{{Other way}}<span class="cfc-chip" data-line>Not taken</span></h3><dl class="cfc-facts"><dt>Good</dt><dd>{{what it gives}}</dd><dt>Cost</dt><dd>{{what it takes}}</dd><dt>To undo</dt><dd>{{how, how long}}</dd></dl>
+</div></div><h2 class="cfc-h3">Next steps</h2><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="planned" role="img" aria-label="Planned"></i><span class="cfc-grow"><b>{{What must be done now}}</b><small>{{task}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">{{1 Feb}}</span></span></li>
+</ul>
+</article>
+</main>
+</body>
+</html>

@@ -19,6 +19,9 @@ mod git_child_limit;
 mod host_isolation;
 use host_isolation::{git_command, isolate_clone, isolate_git};
 
+#[path = "hooks_cli/other_checkout_write.rs"]
+mod other_checkout_write;
+
 #[path = "hooks_cli/path_writers.rs"]
 mod path_writers;
 
@@ -42,6 +45,10 @@ mod nested_alias_reader;
 
 #[path = "hooks_cli/script_git_config.rs"]
 mod script_git_config;
+
+#[cfg(unix)]
+#[path = "hooks_cli/process_kill.rs"]
+mod process_kill;
 
 /// TSK-397: under the strict text rule, the default this suite runs in,
 /// once a line's directory is unknown, the exec guard refuses a word filled in at
@@ -4841,7 +4848,11 @@ fn orient_prints_digest_within_budget() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(stdout.contains("# orient —"), "{stdout}");
+    // The command prints the terminal form (TSK-1844): its first line
+    // carries a plain dash, while the hook keeps its digest byte for byte.
+    let first = stdout.lines().next().unwrap_or_default();
+    assert!(first.starts_with("# orient - "), "{stdout}");
+    assert!(!stdout.contains("# orient —"), "{stdout}");
     assert!(stdout.contains("branch: feat/x"), "{stdout}");
     assert!(stdout.lines().count() <= 30, "{stdout}");
 }
@@ -4898,27 +4909,25 @@ fn prompt_payload(prompt: &str) -> String {
 
 /// AC-1: compact, resume and fork add the guidance block after the
 /// unchanged digest; startup and clear print today's digest only. The block
-/// size is printed against its guideline, not capped.
+/// size is printed against its guideline, not capped. The hook's digest is
+/// compared with the hook's own startup output: `codeflow orient` prints the
+/// terminal form (TSK-1844), and the hook keeps its digest byte for byte.
 #[test]
 fn session_orient_adds_the_guidance_block_after_compact_resume_and_fork() {
     for tier in ["minimal", "standard", "full"] {
         let dir = tempfile::tempdir().unwrap();
         init_repo(dir.path(), "feat/x");
         write_tier(dir.path(), tier);
-        let digest = codeflow()
-            .args(["orient"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        let digest = String::from_utf8(digest.stdout).unwrap();
-        assert!(digest.contains("# orient"), "{digest}");
+        let startup = session_orient(dir.path(), &start_payload("startup"));
+        assert_eq!(startup.status.code(), Some(0));
+        let digest = String::from_utf8(startup.stdout).unwrap();
+        assert!(digest.starts_with("# orient — "), "{digest}");
+        assert!(!digest.contains(GUIDANCE_HEADING), "{digest}");
 
-        for source in ["startup", "clear"] {
-            let out = session_orient(dir.path(), &start_payload(source));
-            assert_eq!(out.status.code(), Some(0));
-            let stdout = String::from_utf8(out.stdout).unwrap();
-            assert_eq!(stdout, digest, "{tier} {source}: the digest changed");
-        }
+        let out = session_orient(dir.path(), &start_payload("clear"));
+        assert_eq!(out.status.code(), Some(0));
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(stdout, digest, "{tier} clear: the digest changed");
 
         for source in ["compact", "resume", "fork"] {
             let out = session_orient(dir.path(), &start_payload(source));
@@ -7047,7 +7056,12 @@ const GATE_AT_WARN: &str =
 
 #[test]
 fn a_downgradable_ci_finding_prints_at_the_push_gate_level_warn() {
-    let (_bare, local) = gate_destination(GATE_AT_WARN, false);
+    // A genuinely warn-level rule prints at warn and lets the push go on
+    // when the push gate is warn.
+    let (_bare, local) = gate_destination(
+        r#"{"git": {"protected_branches": ["stable"], "test_gate_on_push": "warn", "commit_format": "warn"}}"#,
+        false,
+    );
     let bad = commit_file(local.path(), "x.txt", "x\n", "Not conventional.");
     let (code, err) = push_hook(local.path(), "dest", &[("feat/x", &bad)]);
     assert_eq!(code, Some(0), "{err}");
@@ -7057,6 +7071,29 @@ fn a_downgradable_ci_finding_prints_at_the_push_gate_level_warn() {
         "{err}"
     );
     assert!(err.contains("codeflow pre-push: push not stopped"), "{err}");
+}
+
+#[test]
+fn an_effective_block_rule_stops_the_push_when_the_push_gate_warns_or_is_off() {
+    // A rule at block by built-in default stays a block at push even when
+    // `git.test_gate_on_push` is `warn` or `off`.
+    for gate in ["warn", "off"] {
+        let policy = format!(
+            r#"{{"git": {{"protected_branches": ["stable"], "test_gate_on_push": "{gate}"}}}}"#
+        );
+        let (_bare, local) = gate_destination(&policy, false);
+        let bad = commit_file(local.path(), "x.txt", "x\n", "Not conventional.");
+        let (code, err) = push_hook(local.path(), "dest", &[("feat/x", &bad)]);
+        assert_eq!(code, Some(1), "gate={gate}: {err}");
+        assert!(
+            err.contains("BLOCKED — policy rule git.commit_format (block)"),
+            "gate={gate}: {err}"
+        );
+        assert!(
+            err.contains("codeflow pre-push: push stopped"),
+            "gate={gate}: {err}"
+        );
+    }
 }
 
 #[test]
@@ -11866,7 +11903,7 @@ fn doctor_reports_where_it_looked_for_gitleaks_and_the_pin() {
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     let found = codeflow_core::hooks::gitleaks::file_sha256(&fake.path().join("gitleaks")).unwrap();
     for expected in [
-        "FAIL  secret-engine",
+        "x Failed  secret-engine",
         &format!("searched {}, /usr/bin, /bin", fake.path().display()),
         &format!("sha256 {found}"),
         "gitleaks 8.30.1 for",
@@ -11880,7 +11917,7 @@ fn doctor_reports_where_it_looked_for_gitleaks_and_the_pin() {
     let out = doctor(dir.path());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("warn  secret-engine"), "{stdout}");
+    assert!(stdout.contains("! Warning  secret-engine"), "{stdout}");
 }
 
 /// Wire the pre-commit and commit-msg hooks to this binary under the

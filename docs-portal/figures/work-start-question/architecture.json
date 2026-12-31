@@ -1,0 +1,354 @@
+{
+  "schema_version": 1,
+  "figure": {
+    "id": "work-start-question-architecture",
+    "family": "flow",
+    "binding": "authored",
+    "question": "What does the question read, and what does it never do?",
+    "idea": "The question reads only what the clone already holds, writes nothing, and answers with one document and an exit code.",
+    "title": "A read-only path to one document",
+    "kicker": "Asking work start",
+    "caption": "With --no-fetch the question uses no network, writes nothing and starts no git process; it prints one work-start/v1 document and exits 0, 1, 2 or 3.",
+    "states": [
+      {
+        "name": "step",
+        "mark": "state",
+        "means": "A step of the question"
+      },
+      {
+        "name": "flows",
+        "mark": "trans",
+        "means": "Leads to"
+      },
+      {
+        "name": "never",
+        "mark": "denied",
+        "means": "What the read-only path never does"
+      }
+    ],
+    "facts": [
+      {
+        "claim": "with --no-fetch there is no network and no write",
+        "source": "docs/work-start-question.md#architecture",
+        "derive": "the first bullet",
+        "check": {
+          "kind": "contains",
+          "text": "With `--no-fetch` there is no network and no write"
+        },
+        "value": true
+      },
+      {
+        "claim": "the whole answer has a time limit of 20 seconds",
+        "source": "docs/work-start-question.md#architecture",
+        "derive": "the time limit bullet",
+        "check": {
+          "kind": "contains",
+          "text": "has a time limit of 20 seconds"
+        },
+        "value": true
+      },
+      {
+        "claim": "--json prints exactly one document on stdout",
+        "source": "docs/work-start-question.md#architecture",
+        "derive": "the document bullet",
+        "check": {
+          "kind": "contains",
+          "text": "prints exactly one document on stdout in every case"
+        },
+        "value": true
+      }
+    ],
+    "wide": {
+      "width": 720,
+      "height": 188,
+      "draw": [
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 10,
+          "y": 60,
+          "w": 110,
+          "h": 36,
+          "rx": 8,
+          "id": "p"
+        },
+        {
+          "text": "program",
+          "x": 65,
+          "y": 83,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "p"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M122 78H168",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 170,
+          "y": 60,
+          "w": 150,
+          "h": 36,
+          "rx": 8,
+          "id": "q"
+        },
+        {
+          "text": "read-only path",
+          "x": 245,
+          "y": 83,
+          "anchor": "middle",
+          "for": [
+            "q"
+          ]
+        },
+        {
+          "text": "reads the refs this clone holds",
+          "x": 245,
+          "y": 40,
+          "anchor": "middle",
+          "style": "mute",
+          "for": [
+            "q"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M322 78H368",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 370,
+          "y": 60,
+          "w": 200,
+          "h": 36,
+          "rx": 8,
+          "id": "d"
+        },
+        {
+          "text": "one work-start/v1 document",
+          "x": 470,
+          "y": 83,
+          "anchor": "middle",
+          "for": [
+            "d"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M572 78H618",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 620,
+          "y": 60,
+          "w": 90,
+          "h": 36,
+          "rx": 8,
+          "id": "e"
+        },
+        {
+          "text": "exit 0-3",
+          "x": 665,
+          "y": 83,
+          "anchor": "middle",
+          "for": [
+            "e"
+          ]
+        },
+        {
+          "state": "never",
+          "shape": "rect",
+          "x": 120,
+          "y": 128,
+          "w": 250,
+          "h": 36,
+          "rx": 8,
+          "id": "n"
+        },
+        {
+          "text": "never: network, git, writes",
+          "x": 245,
+          "y": 151,
+          "anchor": "middle",
+          "for": [
+            "n"
+          ]
+        }
+      ]
+    },
+    "narrow": {
+      "recompose": "rotate",
+      "drops": [],
+      "marks": "same",
+      "width": 360,
+      "height": 300,
+      "draw": [
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 8,
+          "y": 8,
+          "w": 230,
+          "h": 32,
+          "rx": 8,
+          "id": "p"
+        },
+        {
+          "text": "program",
+          "x": 123,
+          "y": 29,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "p"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M123 40V58",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 8,
+          "y": 60,
+          "w": 230,
+          "h": 32,
+          "rx": 8,
+          "id": "q"
+        },
+        {
+          "text": "read-only path",
+          "x": 123,
+          "y": 81,
+          "anchor": "middle",
+          "for": [
+            "q"
+          ]
+        },
+        {
+          "state": "never",
+          "shape": "rect",
+          "x": 8,
+          "y": 104,
+          "w": 230,
+          "h": 32,
+          "rx": 8,
+          "id": "n"
+        },
+        {
+          "text": "never: network, git, writes",
+          "x": 123,
+          "y": 125,
+          "anchor": "middle",
+          "for": [
+            "n"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M250 76H270V196H240",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 8,
+          "y": 180,
+          "w": 230,
+          "h": 32,
+          "rx": 8,
+          "id": "d"
+        },
+        {
+          "text": "one work-start/v1 document",
+          "x": 123,
+          "y": 201,
+          "anchor": "middle",
+          "for": [
+            "d"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M123 212V230",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "step",
+          "shape": "rect",
+          "x": 8,
+          "y": 232,
+          "w": 230,
+          "h": 32,
+          "rx": 8,
+          "id": "e"
+        },
+        {
+          "text": "exit 0-3",
+          "x": 123,
+          "y": 253,
+          "anchor": "middle",
+          "for": [
+            "e"
+          ]
+        },
+        {
+          "text": "reads the clone's refs",
+          "x": 8,
+          "y": 288,
+          "style": "mute",
+          "for": [
+            "q"
+          ]
+        }
+      ]
+    },
+    "twin": {
+      "columns": [
+        "Step",
+        "What happens"
+      ],
+      "rows": [
+        [
+          "program",
+          "asks codeflow work start <TASK_ID> --no-fetch --json"
+        ],
+        [
+          "read-only path",
+          "reads the refs this clone holds, their reflogs and FETCH_HEAD, project.toml, the policy and the task records; never the network, a git process or a write"
+        ],
+        [
+          "document",
+          "one work-start/v1 document on stdout, within a time limit of 20 seconds"
+        ],
+        [
+          "exit",
+          "0 ready, 1 refused, 2 error, 3 unknown"
+        ]
+      ]
+    }
+  }
+}

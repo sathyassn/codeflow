@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { isFeedbackSnapshot, isRecord, type ChromeConfig, type FeedbackAnchor, type FeedbackSnapshot } from "./contracts";
-import { postJson } from "./http";
+import { currentWriter } from "./draft-store";
+import { isOtherWindow, postJson } from "./http";
 
 export const THREAD_EVENT = "cf-present-thread";
 interface Transition { target: string; note_id?: string; revision: number; at_unix: number }
@@ -61,12 +62,13 @@ export function ThreadRail({config, documentRoot, expanded, onToggle, onWithdraw
     if (!hold(true)) return;
     try {
       await postJson(`/app/api/${remove ? "notes/tombstone" : "threads/reopen"}`, {
-        session_id:config.session_id,revision:config.revision,target,...(note ? {note_id:note} : {}),
+        // The service takes the change only from the window that writes (3).
+        session_id:config.session_id,revision:config.revision,target,...(note ? {note_id:note} : {}),writer:currentWriter(),
       });
       if (remove) onWithdrawn(target);
       // Not awaited: a slow list must not hold the review.
       void refresh();
-    } catch(e) { setError(e instanceof Error ? e.message : "The thread was not changed"); }
+    } catch(e) { setError(isOtherWindow(e) ? "This review is open in another window. Nothing was changed." : e instanceof Error ? e.message : "The thread was not changed"); }
     finally { hold(false); }
   }
   const replies = (target: string,note?: string) => data.replies.filter(r => matches(r,target,note)).map(r => (

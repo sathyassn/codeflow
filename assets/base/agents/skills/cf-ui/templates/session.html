@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: session. It answers: What does this session do, and what was said?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="lanes" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">{{Agents / task}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">{{Tool}}, {{Agents / task}}</h1>
+<div class="cfc-cols" data-cols="wide-side" data-align="start"><ol class="cfc-talk"><li data-me><div>{{What you wrote}}</div><small>you, {{12:31}}</small></li>
+<li><div>{{What it answered}}</div><small>{{role, 12:38}}</small></li>
+</ol>
+<div class="cfc-stack"><section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">Status</h2></div><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span>{{What it does at this moment}}</span></li>
+</ul>
+</div></section>
+<section class="cfc-card" data-pad><dl class="cfc-facts"><dt>Task</dt><dd>{{number}}</dd><dt>Branch</dt><dd><code>{{name}}</code></dd><dt>Waiting for you</dt><dd>{{no}}</dd></dl>
+</section>
+</div></div>
+</main>
+</body>
+</html>

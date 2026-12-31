@@ -41,8 +41,8 @@ fn rules_where(policy: &Value, holds: impl Fn(Option<&Value>) -> bool) -> Vec<Ru
 }
 
 /// What `codeflow update` says about the rules of form, from the policy file
-/// as the run leaves it. Nothing for a project whose policy file is
-/// absent or does not read: the sync of that file reports it.
+/// as the run leaves it. Nothing for a project whose policy file is absent or
+/// does not read: the sync of that file reports it.
 pub(super) fn notes(root: &Path) -> Vec<Shown> {
     let Some(policy) = read_beneath_root(root, POLICY)
         .ok()

@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowserProfile } from "./browser-start.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,9 +69,8 @@ try {
   if (!sessionId || !bootstrap) throw new Error(`could not parse present open output: ${opened}`);
   const port = JSON.parse(run(["present", "list"]))[0]?.service_port;
 
-  context = await chromium.launchPersistentContext(join(root, "profile"), {
+  context = await startBrowserProfile(chromium, join(root, "profile"), {
     executablePath: await findBrowser(),
-    headless: true,
     hasTouch: true,
     viewport: VIEWPORT,
     args: ["--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-sync", "--no-default-browser-check", "--no-first-run"],

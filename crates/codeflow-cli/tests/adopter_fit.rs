@@ -914,6 +914,11 @@ fn project_that_refuses(dir: &Path) -> String {
     for key in SHIPPED_RULES_OF_FORM {
         old["git"][key] = "block".into();
     }
+    // Pre-4.3.0 policies omitted `pr_one_task`, so `update` leaves it unset
+    // (keeping `warn`) and names it with the opt-in `"pr_one_task": "block"` line.
+    if let Some(git_obj) = old["git"].as_object_mut() {
+        git_obj.remove("pr_one_task");
+    }
     let old = serde_json::to_string_pretty(&old).unwrap();
     std::fs::write(dir.join(".codeflow/.baseline/.codeflow/policy.json"), &old).unwrap();
     let own = format!("{}\n\n", old.replace("\"git\": {", "\"git\":   {"));
@@ -980,7 +985,11 @@ fn the_lighter_rules_command_moves_only_the_named_keys_once() {
             "{key}: {all}"
         );
     }
-    assert!(expected.contains("\"commit_format\": \"block\""));
+    assert!(
+        expected.contains("\"commit_format\": \"block\""),
+        "{expected}"
+    );
+    assert!(!all.contains("moved git.commit_format"), "{all}");
     // Which policy judges: a pull request may target another branch.
     assert!(
         all.contains("judges a pull request by the policy of its target branch"),

@@ -41,6 +41,7 @@ fn git_out(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(args)
         .current_dir(dir)
+        .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env_remove("GIT_DIR")
@@ -543,6 +544,334 @@ fn status_complete(root: &Path, id: &str) -> (i32, String) {
     )
 }
 
+#[test]
+fn a_reason_only_waiver_and_unshown_journey_block_in_status_and_ci() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &[
+            "AC-1: waived | the external service was retired",
+            "AC-2: verified | unit cases",
+        ],
+        "not shown | needs a live account; follow-up TSK-002",
+        "TSK-002",
+    );
+    let needles = [
+        "AC-1 is waived without the planning amendment commit",
+        "the record has a journey criterion; `journey` must be `verified | <path exercised>`",
+    ];
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "todo", OWN_JOURNEY, &closeout),
+    );
+    assert_blocks(
+        &status_complete(root, "TSK-001"),
+        "status with a reason-only waiver and unshown journey",
+        &needles,
+    );
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "CI with a reason-only waiver and unshown journey",
+        &needles,
+    );
+}
+
+#[test]
+fn required_criteria_cannot_close_with_a_waiver_or_unshown_journey() {
+    let criteria = OWN_JOURNEY
+        .replace("AC-1 When", "AC-1 (must) When")
+        .replace("AC-2 (journey)", "AC-2 (must) (journey)");
+    let dir = repo(&[("TSK-001", &criteria)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &[
+            "AC-1: waived | the external service was retired",
+            "AC-2: verified | unit cases",
+        ],
+        "not shown | needs a live account; follow-up TSK-002",
+        "TSK-002",
+    );
+    let needles = [
+        "AC-1 is waived without the planning amendment commit",
+        "the record has a journey criterion; `journey` must be `verified | <path exercised>`",
+    ];
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "todo", &criteria, &closeout),
+    );
+    assert_blocks(
+        &status_complete(root, "TSK-001"),
+        "required evidence in status",
+        &needles,
+    );
+    complete(root, "TSK-001", &criteria, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "required evidence in CI",
+        &needles,
+    );
+}
+
+#[test]
+fn record_form_and_illegal_transition_both_block_in_ci() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let branch = "feat/record-shape";
+    let reviewed = code_change(root, branch, "pub fn work() {}\n");
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "blocked", OWN_JOURNEY, "Pending."),
+    );
+    commit(root, "docs(records): mark the task blocked");
+    assert_blocks(
+        &ci_push(root, branch),
+        "blocked task without Blocker prose",
+        &["needs a `## Blocker`"],
+    );
+
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci_push(root, branch),
+        "closing a blocked task directly",
+        &["blocked -> complete"],
+    );
+}
+
+#[test]
+fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
+    let ids: Vec<String> = (1..=19).map(|id| format!("TSK-{id:03}")).collect();
+    let tasks: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), OWN_JOURNEY)).collect();
+    let dir = repo(&tasks, "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    for id in &ids {
+        complete(root, id, OWN_JOURNEY, &closeout);
+    }
+    let result = ci(root, BRANCH, "TSK-001");
+    assert_blocks(
+        &result,
+        "the request packages work for several tasks",
+        &["also completes TSK-002"],
+    );
+    assert!(
+        !result.1.contains("between the reviewed commit"),
+        "record-only closeouts must keep the review current: {}",
+        result.1
+    );
+    write(root, "src/lib.rs", "pub fn after_review() {}\n");
+    commit(root, "fix: edit product code after review");
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "the next code change makes the reviews stale",
+        &["between the reviewed commit", "first: src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_task_request_with_two_tasks_on_the_task_line_is_refused_at_pr_one_task_block() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    code_change(root, BRANCH, "pub fn work() {}\n");
+    assert_blocks(
+        &ci_with(root, BRANCH, "Task: TSK-001, TSK-002"),
+        "two tasks on the Task line are refused when pr_one_task blocks",
+        &["work.classification", "not a list of distinct epics"],
+    );
+}
+
+#[test]
+fn a_sibling_closeout_warns_when_own_task_stays_open_and_blocks_when_own_task_completes() {
+    let dir = repo(
+        &[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)],
+        ", \"work_records\": \"block\"",
+    );
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-002", OWN_JOURNEY, &closeout);
+    let open_own = ci(root, BRANCH, "TSK-001");
+    assert_blocks(
+        &open_own,
+        "modifying another existing task still triggers work.criteria_frozen while work.one_task stays at warn",
+        &[
+            "work.criteria_frozen",
+            "warning — lifecycle invariant work.one_task (warn)",
+            "also completes TSK-002",
+        ],
+    );
+    assert!(
+        !open_own
+            .1
+            .contains("BLOCKED — lifecycle invariant work.one_task"),
+        "a sibling closeout while the own task stays open leaves work.one_task at warn: {}",
+        open_own.1
+    );
+
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "completing both the own task and a sibling blocks on work.one_task at work_records block",
+        &[
+            "BLOCKED — lifecycle invariant work.one_task (block)",
+            "also completes TSK-002",
+        ],
+    );
+}
+
+#[test]
+fn a_task_request_refuses_finished_work_for_an_existing_sibling() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let first = code_change(root, BRANCH, "pub fn first() {}\n");
+    let results = ["AC-1: verified | unit", "AC-2: verified | local path"];
+    let closeout = |reviewed| {
+        block(
+            reviewed,
+            &results,
+            "verified | local path",
+            "none: nothing deferred",
+        )
+    };
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout(&first));
+    assert_passes(&ci(root, BRANCH, "TSK-001"), "the named task on its own");
+
+    write(root, "src/second.rs", "pub fn second() {}\n");
+    let both = commit(root, "feat: implement the sibling task");
+    let reviewed = closeout(&both);
+    complete(root, "TSK-001", OWN_JOURNEY, &reviewed);
+    complete(root, "TSK-002", OWN_JOURNEY, &reviewed);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "a single-task request includes a second finished task",
+        &[
+            "also completes TSK-002",
+            "a pull request of its own",
+            "the epic's integration line",
+        ],
+    );
+}
+
+#[test]
+fn a_task_request_does_not_complete_a_sibling_reopened_on_main() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/sibling.rs", "pub fn sibling() {}\n");
+    let reviewed = commit(root, "feat: implement the sibling task");
+    let old = valid_block(&reviewed);
+    complete(root, "TSK-002", OWN_JOURNEY, &old);
+
+    code_change(root, BRANCH, "pub fn work() {}\n");
+    assert_passes(&ci(root, BRANCH, "TSK-001"), "the code-only request");
+    git(root, &["switch", "main"]);
+    let archived = old.replace(
+        "acceptance:\n",
+        "acceptance_superseded:\n  reason: regression\n",
+    );
+    write(
+        root,
+        &record_path("TSK-002"),
+        &task("TSK-002", "todo", OWN_JOURNEY, &archived),
+    );
+    commit(root, "docs(records): reopen the sibling task on main");
+    git(root, &["switch", BRANCH]);
+    assert_eq!(
+        git_out(root, &["diff", "--name-only", "main...HEAD"]),
+        "src/lib.rs"
+    );
+    assert_passes(
+        &ci(root, BRANCH, "TSK-001"),
+        "main reopened the sibling after the request forked",
+    );
+}
+
+#[test]
+fn a_task_request_refuses_a_sibling_recompleted_in_the_range() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/sibling.rs", "pub fn first_version() {}\n");
+    let initial = commit(root, "feat: implement the sibling task");
+    let old = valid_block(&initial);
+    complete(root, "TSK-002", OWN_JOURNEY, &old);
+
+    git(root, &["switch", "-c", BRANCH, "main"]);
+    let archived = old.replace(
+        "acceptance:\n",
+        "acceptance_superseded:\n  reason: regression\n",
+    );
+    write(
+        root,
+        &record_path("TSK-002"),
+        &task("TSK-002", "todo", OWN_JOURNEY, &archived),
+    );
+    commit(root, "docs(records): reopen the sibling task");
+    write(root, "src/lib.rs", "pub fn work() {}\n");
+    write(root, "src/sibling.rs", "pub fn fixed() {}\n");
+    let reviewed = commit(root, "fix: repair the sibling and implement the task");
+    let closeout = valid_block(&reviewed);
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    complete(
+        root,
+        "TSK-002",
+        OWN_JOURNEY,
+        &format!("{archived}{closeout}"),
+    );
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "the request recompletes a sibling that was already complete on main",
+        &[
+            "also completes TSK-002",
+            "a pull request of its own",
+            "the epic's integration line",
+        ],
+    );
+}
+
+#[test]
+fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    let different_criteria = OWN_JOURNEY.replace("shall work.", "shall work on Linux.");
+    complete(root, "TSK-002", &different_criteria, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "a sibling closeout that also changes criteria",
+        &["first: project-management/tasks/TSK-002.md"],
+    );
+}
+
 /// AC-1, AC-6: `task status complete` applies the same binding before it
 /// writes; `warn` completes with a warning.
 #[test]
@@ -584,6 +913,47 @@ fn task_status_complete_binds_the_block() {
         } else {
             assert_eq!(result.0, 0, "warn level completes: {}", result.1);
             assert!(record.contains("status: complete"), "{record}");
+        }
+    }
+}
+
+/// 4.3.1 compatibility: under `work_records = "warn"`, `codeflow ci` only
+/// warns on a stale review and exits 0; under default `"block"`, it refuses.
+#[test]
+fn stale_review_warns_in_ci_when_work_records_is_warn() {
+    for (policy, blocks) in [("", true), (", \"work_records\": \"warn\"", false)] {
+        let dir = repo(&[("TSK-001", OWN_JOURNEY)], policy);
+        let root = dir.path();
+        let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+        write(root, "src/lib.rs", "pub fn later() {}\n");
+        commit(root, "feat: change after review");
+        let closeout = block(
+            &reviewed,
+            &[
+                "AC-1: verified | cargo test | 3 passed",
+                "AC-2: verified | journey ran",
+            ],
+            "verified | tests/journey.rs",
+            "none: nothing deferred",
+        );
+        complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+        let result = ci(root, BRANCH, "TSK-001");
+        assert!(
+            result.1.contains("work.acceptance_binding")
+                && result
+                    .1
+                    .contains("1 path changed between the reviewed commit"),
+            "{policy}: {}",
+            result.1
+        );
+        if blocks {
+            assert_blocks(
+                &result,
+                "stale review blocks at default",
+                &["first: src/lib.rs"],
+            );
+        } else {
+            assert_passes(&result, "stale review warns at work_records warn");
         }
     }
 }
@@ -980,6 +1350,244 @@ fn write_done(root: &Path, id: &str, status: &str, reviewed: &str) {
     );
 }
 
+fn edit_record_after_its_line_is_removed(change: Option<(&str, &str)>) -> (i32, String) {
+    let dir = line_repo(&["TSK-001"]);
+    let root = dir.path();
+    let branch = "task/TSK-001-work";
+    let reviewed = build(root, branch, "src/one.rs");
+    write_done(root, "TSK-001", "complete", &reviewed);
+    commit(root, "docs(records): complete the task");
+    land(root, branch);
+    git(root, &["switch", "main"]);
+    git(
+        root,
+        &["merge", "--no-ff", "-m", "chore: deliver the epic", LINE],
+    );
+    let _remote = with_origin(root, "main");
+    git(root, &["branch", "-d", LINE]);
+
+    let path = record_path("TSK-001");
+    let landed = std::fs::read_to_string(root.join(&path)).unwrap();
+    let mut edited = landed.replace("Work.\n", "Work in the repository.\n");
+    assert_ne!(edited, landed);
+    if let Some((from, to)) = change {
+        assert!(edited.contains(from), "missing fixture text: {from}");
+        edited = edited.replace(from, to);
+    }
+    git(root, &["switch", "-c", "plan/edit-record", "main"]);
+    write(root, &path, &edited);
+    commit(root, "docs(records): edit the old record");
+    let view = "plan/repair-record";
+    git(root, &["switch", "-c", view, "main"]);
+    git(
+        root,
+        &[
+            "merge",
+            "--no-ff",
+            "-m",
+            "docs(records): repair the old record",
+            "plan/edit-record",
+        ],
+    );
+    ci_on(root, "main", view, "")
+}
+
+#[test]
+fn prose_edit_to_a_completed_record_passes_after_its_line_is_removed() {
+    let result = edit_record_after_its_line_is_removed(None);
+    assert_passes(&result, "prose repair of the published record");
+}
+
+fn stale_landing(tasks: &[(&str, &str)]) -> (tempfile::TempDir, String, String, String) {
+    let dir = repo(tasks, "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn reviewed() {}\n");
+    write(root, "src/lib.rs", "pub fn changed_after_review() {}\n");
+    let task_head = commit(root, "fix: change the result after review");
+    git(root, &["switch", "main"]);
+    git(
+        root,
+        &["merge", "--no-ff", "-m", "chore: deliver the task", BRANCH],
+    );
+    let landing = head(root);
+    (dir, reviewed, task_head, landing)
+}
+
+fn repair_task_description(root: &Path, id: &str) {
+    let path = record_path(id);
+    let old = std::fs::read_to_string(root.join(&path)).unwrap();
+    let edited = old.replace("Work.\n", "Work in the repository.\n");
+    assert_ne!(edited, old);
+    write(root, &path, &edited);
+    commit(root, "docs(records): repair the description");
+}
+
+#[test]
+fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    let _remote = with_origin(root, "main");
+
+    let closing = "plan/close-task";
+    git(root, &["switch", "-c", closing, "main"]);
+    complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let rejected = ci_on(root, &landing, closing, "");
+    assert_blocks(
+        &rejected,
+        "a newly submitted completion must bind to the result that landed",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+            "review the result that landed",
+        ],
+    );
+
+    git(root, &["switch", "main"]);
+    git(root, &["merge", "--ff-only", closing]);
+    git(root, &["push", "-q", "origin", "main:main"]);
+    git(root, &["fetch", "-q", "origin"]);
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+    assert_passes(
+        &ci_on(root, &landing, repair, ""),
+        "the published completion stays settled during a prose repair",
+    );
+}
+
+#[test]
+fn a_prose_repair_into_a_line_without_the_completion_still_checks_its_binding() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    git(root, &["branch", LINE, &landing]);
+    complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let _remote = with_origin(root, LINE);
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+
+    assert_blocks(
+        &ci_on(root, LINE, repair, ""),
+        "a prose repair still introduces the completion to its receiving line",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+        ],
+    );
+}
+
+#[test]
+fn a_prose_repair_does_not_rebind_an_untouched_completion_on_main() {
+    let (dir, reviewed, _, landing) =
+        stale_landing(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)]);
+    let root = dir.path();
+    let closeout = valid_block(&reviewed);
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    complete(root, "TSK-002", OWN_JOURNEY, &closeout);
+    let _remote = with_origin(root, "main");
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+
+    assert_passes(
+        &ci_on(root, &landing, repair, ""),
+        "neither published completion is new to the receiving branch",
+    );
+}
+
+#[test]
+fn a_prose_repair_uses_the_pinned_destination_instead_of_a_newer_tracking_ref() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    let completed = complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let _remote = with_origin(root, "main");
+    assert_eq!(git_out(root, &["rev-parse", "origin/main"]), completed);
+
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+    let body = with_reviews(
+        root,
+        "HEAD",
+        "## Summary\nRepair the task description.\n\nTask: EPC-001\n\n## Changes\n- Correct the description.\n\n## Testing\n- Inspect the record.\n",
+    );
+    let output = codeflow()
+        .args([
+            "ci",
+            "--base",
+            &landing,
+            "--into",
+            "main",
+            "--head",
+            "HEAD",
+            "--branch",
+            repair,
+            "--pr-body",
+            &body,
+        ])
+        .env("BITBUCKET_PR_DESTINATION_COMMIT", &landing)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let result = (
+        output.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    );
+    assert_blocks(
+        &result,
+        "the pinned destination does not hold the closeout",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+        ],
+    );
+}
+
+#[test]
+fn a_prose_repair_requires_a_published_closeout_when_a_remote_exists() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    let _remote = with_origin(root, "main");
+    git(root, &["update-ref", "-d", "refs/remotes/origin/main"]);
+    complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+    assert_blocks(
+        &ci_on(root, &landing, repair, ""),
+        "the closeout is only on local main in a repository with a remote",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+        ],
+    );
+
+    git(root, &["remote", "remove", "origin"]);
+    assert_passes(
+        &ci_on(root, &landing, repair, ""),
+        "local main is the destination in a repository without a remote",
+    );
+}
+
+#[test]
+fn criteria_and_results_still_need_authority_after_the_line_is_removed() {
+    for (from, to) in [
+        ("the system shall work.", "the system shall work on Linux."),
+        ("verdict: approved", "verdict: changes_requested"),
+    ] {
+        assert_blocks(
+            &edit_record_after_its_line_is_removed(Some((from, to))),
+            to,
+            &["work.import_authority", "TSK-001", "is unavailable"],
+        );
+    }
+}
+
 /// The binding findings of a result, as its needle list sees them.
 fn binding_lines(result: &(i32, String)) -> Vec<&str> {
     result
@@ -1034,6 +1642,68 @@ fn the_line_into_main_binds_each_completion_where_it_was_made() {
     assert!(result.1.contains(SCOPE), "{}", result.1);
 }
 
+#[test]
+fn an_open_upkeep_line_delivers_again_after_merging_or_squashing() {
+    for squash in [false, true] {
+        let dir = line_repo(&["TSK-001", "TSK-002", "TSK-003"]);
+        let root = dir.path();
+        let epic = "project-management/epics/EPC-001.md";
+        let open = EPIC.replace("status: planning", "status: in_progress");
+        write(root, epic, &open);
+        let planned = commit(root, "docs(records): start the upkeep epic");
+        git(root, &["switch", LINE]);
+        git(root, &["merge", "--ff-only", "main"]);
+
+        for (id, branch, file) in [
+            ("TSK-001", "task/TSK-001-one", "src/one.rs"),
+            ("TSK-002", "task/TSK-002-two", "src/two.rs"),
+        ] {
+            let reviewed = build(root, branch, file);
+            write_done(root, id, "complete", &reviewed);
+            commit(root, "docs(records): complete an upkeep task");
+            land(root, branch);
+        }
+        assert_passes(&ci_on(root, "main", LINE, ""), "the first upkeep request");
+        git(root, &["switch", "main"]);
+        if squash {
+            git(root, &["merge", "--squash", LINE]);
+            commit(root, "chore: deliver the first upkeep batch");
+            assert_eq!(git_out(root, &["merge-base", "main", LINE]), planned);
+            git(root, &["switch", LINE]);
+            git(
+                root,
+                &["merge", "--no-ff", "main", "-m", "chore: sync main"],
+            );
+        } else {
+            git(
+                root,
+                &["merge", "--no-ff", LINE, "-m", "chore: deliver upkeep"],
+            );
+            git(root, &["switch", LINE]);
+            git(root, &["merge", "--ff-only", "main"]);
+        }
+        assert_eq!(
+            git_out(root, &["merge-base", "main", LINE]),
+            git_out(root, &["rev-parse", "main"])
+        );
+        assert_eq!(std::fs::read_to_string(root.join(epic)).unwrap(), open);
+
+        let third = "task/TSK-003-three";
+        let reviewed = build(root, third, "src/three.rs");
+        write_done(root, "TSK-003", "complete", &reviewed);
+        commit(root, "docs(records): complete the third upkeep task");
+        land(root, third);
+        assert_passes(
+            &ci_on(root, "main", LINE, ""),
+            if squash {
+                "the second request after a squash"
+            } else {
+                "the second request after a merge"
+            },
+        );
+    }
+}
+
 /// A task landed without its completion is completed by a planning pull
 /// request with `reviewed` at the landed head, after a planning merge, a
 /// planning amendment of the record itself, or an unrelated code merge on
@@ -1085,6 +1755,85 @@ fn a_late_completion_binds_to_the_landing_merge() {
         assert_passes(&result, what);
         assert!(binding_lines(&result).is_empty(), "{what}: {}", result.1);
     }
+}
+
+#[test]
+fn task_close_writes_all_passing_closeouts_and_reports_a_stale_one() {
+    let dir = line_repo_with(
+        &["TSK-001", "TSK-002", "TSK-003", "TSK-004"],
+        ", \"work_records\": \"block\"",
+    );
+    let root = dir.path();
+    let first = build(root, "task/TSK-001-work", "src/first.rs");
+    land(root, "task/TSK-001-work");
+    let second = build(root, "task/TSK-002-work", "src/second.rs");
+    land(root, "task/TSK-002-work");
+    git(root, &["switch", "-C", "plan/close-reviewed", LINE]);
+    write_done(root, "TSK-001", "todo", &first);
+    write_done(root, "TSK-002", "todo", &second);
+    write_done(root, "TSK-003", "todo", &"b".repeat(40));
+    commit(root, "docs(records): prepare the closeouts");
+
+    let close = || {
+        codeflow()
+            .current_dir(root)
+            .args(["task", "close"])
+            .output()
+            .expect("task close runs")
+    };
+    let result = close();
+    let out = String::from_utf8_lossy(&result.stdout);
+    let err = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{out}\n{err}");
+    assert!(
+        out.contains("Completed 2 tasks. 1 refused."),
+        "{out}\n{err}"
+    );
+    assert!(err.contains("TSK-003"), "{err}");
+    for (id, status) in [
+        ("TSK-001", "complete"),
+        ("TSK-002", "complete"),
+        ("TSK-003", "todo"),
+        ("TSK-004", "todo"),
+    ] {
+        let record = std::fs::read_to_string(root.join(record_path(id))).unwrap();
+        assert!(record.contains(&format!("status: {status}\n")), "{record}");
+    }
+    let retry = close();
+    let out = String::from_utf8_lossy(&retry.stdout);
+    assert!(out.contains("Completed 0 tasks. 1 refused."), "{out}");
+}
+
+#[test]
+fn a_squash_without_trusted_evidence_remains_open() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/lib.rs", "pub fn landed() {}\n");
+    commit(root, "fix(work): make the update (TSK-001)");
+
+    for (args, expected) in [
+        (
+            ["status", "--closures"],
+            "TSK-001: the project does not name a hosted test",
+        ),
+        (["task", "close"], "Completed 0 tasks. 0 refused."),
+    ] {
+        let output = codeflow().current_dir(root).args(args).output().unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(out.contains(expected), "{args:?}: {out}");
+    }
+    let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
+    assert!(record.contains("status: todo\n"), "{record}");
+
+    git(root, &["switch", "-c", "plan/close-reviewed"]);
+    complete(root, "TSK-001", OWN_JOURNEY, "Pending.");
+    let result = ci(root, "plan/close-reviewed", "TSK-001");
+    assert_ne!(result.0, 0, "{}", result.1);
+    assert!(
+        result.1.contains("needs an acceptance block"),
+        "{}",
+        result.1
+    );
 }
 
 fn write_adoption(root: &Path, commit: &str) {
@@ -5109,7 +5858,9 @@ fn a_line_carries_merges_only_for_the_tasks_that_target_it() {
                     "work.acceptance_binding",
                     "TSK-001",
                     "changed between the reviewed commit",
-                    "first: project-management/tasks/TSK-002.md",
+                    // TSK-002's status and Closeout may move on after the
+                    // review (TSK-1859 AC-11); the line's code still counts.
+                    "first: src/side.rs",
                     "not on the first-parent line of the target tip",
                 ],
             );

@@ -54,6 +54,13 @@ pub struct VerbOutcome {
     pub warnings: Vec<crate::remedy::Finding>,
 }
 
+/// One task considered by the repository-wide closing command.
+#[derive(Debug)]
+pub struct TaskCloseout {
+    pub id: String,
+    pub result: Result<VerbOutcome, VerbError>,
+}
+
 /// Why a verb wrote nothing.
 #[derive(Debug, Error)]
 pub enum VerbError {
@@ -127,6 +134,44 @@ pub fn set_status(
     id: &str,
     change: &StatusChange,
 ) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, None)
+}
+
+/// The record file a caller read and decided from: its path from the
+/// repository root and the SHA-256 digest of its bytes.
+#[derive(Debug, Clone, Copy)]
+pub struct Expected<'a> {
+    /// The record's path from the repository root.
+    pub path: &'a str,
+    /// The digest of the bytes the caller read.
+    pub digest: &'a [u8],
+}
+
+/// [`set_status`], only when the record the verb reads is the file the
+/// caller read and decided from (TSK-1859): the same path and the same
+/// bytes. Otherwise nothing is written.
+///
+/// # Errors
+///
+/// [`VerbError::Concurrent`] when the record read is not `expected`; else
+/// as [`set_status`].
+pub fn set_status_expecting(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: &Expected<'_>,
+) -> Result<VerbOutcome, VerbError> {
+    change_status(repo_root, kind, id, change, Some(expected))
+}
+
+fn change_status(
+    repo_root: &Path,
+    kind: RecordKind,
+    id: &str,
+    change: &StatusChange,
+    expected: Option<&Expected<'_>>,
+) -> Result<VerbOutcome, VerbError> {
     let (verb, allowed, allowed_text) = vocabulary(kind);
     let vocabulary_error = || VerbError::Vocabulary {
         verb,
@@ -148,11 +193,28 @@ pub fn set_status(
         .get(id)
         .filter(|record| record.kind == kind)
         .ok_or_else(|| VerbError::NotFound(id.to_string()))?;
-    let path = repo_root.join(&record.path);
-    let digest = Sha256::digest(record.content.as_bytes());
+    if expected.is_some_and(|e| {
+        e.path != record.path || e.digest != Sha256::digest(record.content.as_bytes()).as_slice()
+    }) {
+        return Err(VerbError::Concurrent(repo_root.join(&record.path)));
+    }
+    let (proposed, warnings) = prepare_status(repo_root, &graph, record, change)?;
+    if !written {
+        return Err(vocabulary_error());
+    }
+    write_status(repo_root, record, change, &proposed, warnings)
+}
+
+fn prepare_status(
+    repo_root: &Path,
+    graph: &Graph,
+    record: &RecordView,
+    change: &StatusChange,
+) -> Result<(String, Vec<crate::remedy::Finding>), VerbError> {
+    let kind = record.kind;
     if record.status == change.target {
         return Err(VerbError::NoChange {
-            id: id.to_string(),
+            id: record.id.clone(),
             status: record.status.clone(),
         });
     }
@@ -182,20 +244,73 @@ pub fn set_status(
     if !verdict.is_clean() {
         return Err(VerbError::Refused(verdict.errors));
     }
-    if !written {
-        return Err(vocabulary_error());
-    }
     let mut warnings = verdict.warnings;
+    warnings.extend(ended_mark_warning(record, &change.target));
     if change.target == "complete" {
-        bind_completion_of(repo_root, kind, &graph, &after, change, &mut warnings)?;
+        bind_completion_of(repo_root, kind, graph, &after, change, &mut warnings)?;
     }
-    replace_if_unchanged(repo_root, &record.path, digest.as_slice(), &proposed)?;
+    Ok((proposed, warnings))
+}
+
+fn write_status(
+    repo_root: &Path,
+    record: &RecordView,
+    change: &StatusChange,
+    content: &str,
+    warnings: Vec<crate::remedy::Finding>,
+) -> Result<VerbOutcome, VerbError> {
+    replace_if_unchanged(
+        repo_root,
+        &record.path,
+        Sha256::digest(record.content.as_bytes()).as_slice(),
+        content,
+    )?;
     Ok(VerbOutcome {
-        path,
+        path: repo_root.join(&record.path),
         from: record.status.clone(),
         to: change.target.clone(),
         warnings,
     })
+}
+
+/// Complete each task whose existing Closeout passes the status verb's
+/// current completion rules. Judge the whole batch before writing a record.
+///
+/// # Errors
+/// Returns an error if the repository's records cannot be read. Individual
+/// completion refusals or write errors are reported beside their task ids.
+pub fn close_reviewed_tasks(
+    repo_root: &Path,
+    base: Option<String>,
+    into: Option<String>,
+) -> Result<Vec<TaskCloseout>, VerbError> {
+    let graph = Graph::from_worktree(repo_root).map_err(|error| VerbError::Refused(vec![error]))?;
+    let change = StatusChange {
+        target: "complete".into(),
+        base,
+        into,
+        ..StatusChange::default()
+    };
+    let pending: Vec<_> = graph
+        .records
+        .values()
+        .filter(|record| {
+            record.kind == RecordKind::Task
+                && matches!(record.status.as_str(), "todo" | "in_progress")
+                && !record.active_blocks().is_empty()
+        })
+        .map(|record| (record, prepare_status(repo_root, &graph, record, &change)))
+        .collect();
+
+    Ok(pending
+        .into_iter()
+        .map(|(record, prepared)| TaskCloseout {
+            id: record.id.clone(),
+            result: prepared.and_then(|(content, warnings)| {
+                write_status(repo_root, record, &change, &content, warnings)
+            }),
+        })
+        .collect())
 }
 
 /// Replace only a task's acceptance and criteria wording, keeping its results.
@@ -811,11 +926,25 @@ pub fn replace_if_unchanged(
 ) -> Result<(), VerbError> {
     let path = repo_root.join(relative);
     let tree = crate::contained::Tree::open(repo_root).map_err(io(&path))?;
-    let current = tree.read(relative, u64::MAX).map_err(io(&path))?;
-    if Sha256::digest(&current).as_slice() != expected {
-        return Err(VerbError::Concurrent(path));
+    // The file is compared once the new bytes are on disk, directly before
+    // the rename (TSK-1859): an edit made while they were written is seen.
+    let changed = std::cell::Cell::new(false);
+    let written = tree.write_checked(relative, content.as_bytes(), || {
+        let current = tree.read(relative, u64::MAX)?;
+        if Sha256::digest(&current).as_slice() == expected {
+            Ok(())
+        } else {
+            changed.set(true);
+            Err(std::io::Error::other(
+                "the record changed since it was read",
+            ))
+        }
+    });
+    match written {
+        Ok(()) => Ok(()),
+        Err(_) if changed.get() => Err(VerbError::Concurrent(path)),
+        Err(error) => Err(io(&path)(error)),
     }
-    tree.write(relative, content.as_bytes()).map_err(io(&path))
 }
 
 fn required<'a>(value: Option<&'a String>, flag: &str, why: &str) -> Result<&'a str, String> {
@@ -847,6 +976,18 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
         (RecordKind::Task, "todo") => {
             if from == "blocked" {
                 content = remove_section(&content, "## Blocker");
+            }
+            if super::first_mark::is_closed(from) {
+                // A mark ended with its task; reopening does not revive it.
+                // The stripped text is read back and compared field by field
+                // first: a mark this line edit cannot take out, or any other
+                // field it would touch, refuses the reopen (TSK-1838).
+                let stripped =
+                    super::first_mark::without_field(&content, super::first_mark::FIRST_FIELD)?;
+                if stripped != content || super::first_mark::holds_mark(&content) {
+                    super::first_mark::checked_change(&record.id, &content, &stripped, None)?;
+                }
+                content = stripped;
             }
             if from == "complete" {
                 let reason = required(change.reason.as_ref(), "--reason", "reopening")?;
@@ -885,6 +1026,27 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
         _ => {}
     }
     set_frontmatter_value(&content, "status", &change.target)
+}
+
+/// The note that reopening a closed task takes its ended `first` mark away
+/// (TSK-1838), when the record holds one.
+fn ended_mark_warning(record: &RecordView, target: &str) -> Option<crate::remedy::Finding> {
+    let holds_mark = super::first_mark::holds_mark(&record.content);
+    (record.kind == RecordKind::Task
+        && target == "todo"
+        && super::first_mark::is_closed(&record.status)
+        && holds_mark)
+        .then(|| {
+            crate::remedy::Finding::new(
+                format!(
+                    "{}: the first mark ended when the task closed and is taken away on reopening",
+                    record.id
+                ),
+                crate::remedy::Remedy::sanctioned(
+                    "mark the task again with `codeflow work first` if it should still go first",
+                ),
+            )
+        })
 }
 
 /// Set one top-level frontmatter scalar, keeping an inline comment in its
@@ -1134,6 +1296,59 @@ mod tests {
         let created =
             append_to_section("---\nid: EPC-001\n---\n\n## Summary\n", "## Closeout", "x");
         assert!(created.ends_with("## Summary\n\n## Closeout\n\nx\n"));
+    }
+
+    /// Review point 6: reopening a closed task takes its ended mark away and
+    /// says so; reopening a task without a mark says nothing.
+    #[test]
+    fn reopening_a_closed_task_takes_its_ended_mark_away_and_says_so() {
+        let record = |status: &str, mark: &str| {
+            let content = format!(
+                "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\ntitle: work\nstatus: {status}\nwork_type: feat\n{mark}depends_on: []\n---\n\n# TSK-001\n\n## Closeout\n\n- cancelled: x\n- scope: dropped\n"
+            );
+            RecordView::parse(
+                RecordKind::Task,
+                "project-management/tasks/TSK-001.md",
+                &content,
+            )
+            .unwrap()
+        };
+        let mark = "first: {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n";
+        let change = StatusChange {
+            target: "todo".into(),
+            reason: Some("regression".into()),
+            ..StatusChange::default()
+        };
+        let quoted = "\"first\": {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n  # a note that stays\n";
+        let marked = record("complete", quoted);
+        let proposed = propose(&marked, &change).unwrap();
+        assert!(!proposed.contains("\"first\""), "{proposed}");
+        assert!(proposed.contains("\n  # a note that stays\n"), "{proposed}");
+        assert!(ended_mark_warning(&marked, "todo").is_some());
+        for status in ["cancelled", "complete"] {
+            let marked = record(status, mark);
+            let proposed = propose(&marked, &change).unwrap();
+            assert!(!proposed.contains("first:"), "{status}: {proposed}");
+            let warning = ended_mark_warning(&marked, "todo").expect(status);
+            assert!(
+                warning.text.contains("first mark ended"),
+                "{}",
+                warning.text
+            );
+            assert!(ended_mark_warning(&record(status, ""), "todo").is_none());
+        }
+        assert!(ended_mark_warning(&record("todo", mark), "blocked").is_none());
+
+        // Outside read point 6: a mark the line edit cannot take out, here an
+        // explicit `? first` key, or one whose anchor another field uses,
+        // refuses the reopen; nothing is proposed, so nothing is written.
+        let explicit = "? first\n: {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n";
+        let error = propose(&record("complete", explicit), &change).unwrap_err();
+        assert!(error.contains("still in the record"), "{error}");
+        let anchored =
+            "first: &m {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\nnote: *m\n";
+        let error = propose(&record("cancelled", anchored), &change).unwrap_err();
+        assert!(error.contains("would not read back"), "{error}");
     }
 
     #[test]

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: diff. It answers: What changed, line by line?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/cp-diff.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Change}}</b><span class="cfc-quiet cfc-grow">{{file}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-row"><h1 class="cfc-h4">{{src/file.ts}}</h1><span class="cfc-quiet cfc-small">{{3 lines added, 2 removed}}</span></div>
+<div class="cfc-cols" data-cols="wide-side" data-align="start"><div class="cfc-diff" tabindex="0" role="group" aria-label="Change, line by line"><div><span>45</span><span aria-hidden="true"> </span><span>{{line that stays}}</span></div><div data-kind="del"><span>46</span><span aria-hidden="true">-</span><span><span class="cfc-vh">removed </span>{{line that goes}}</span></div><div data-kind="add"><span>46</span><span aria-hidden="true">+</span><span><span class="cfc-vh">added </span>{{line that comes}}</span></div></div><div class="cfc-stack"><div class="cfc-note"><span class="cfc-n" data-open>1</span><div><b class="cfc-strong">{{Line 46: the question}}</b><div class="cfc-quiet">{{the answer, or who must give it}}</div></div></div></div></div>
+</main>
+</body>
+</html>

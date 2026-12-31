@@ -91,3 +91,12 @@ Adding one requires an adapter or runtime change and an ADR.
   stays escaped, so a figure enters a page only through its declaration.
 - A present document carries the declaration in a `figure` block, which the
   client draws with the same grammar module.
+
+### Terminal signs and colour
+
+Human-facing CLI commands (`status`, `work next`, `orient`, `doctor`, `test`, `validate`, `ci`, `pr preflight`, `ids check`, `policy show`, `follow list`, `feedback list`, `remote protect`, `integrate`, `init`, `update`, `estimate outcomes`, `report ceremony`) render state words and verdicts using the shared `cf-ui` terminal signs and `ansi16` colours from `ui/look/terminal.json` and `ui/look/states.json`.
+
+- **Colour terminal:** when the target stream (stdout or stderr independently) is a TTY and `NO_COLOR` is unset or empty, each fixed contract sign is drawn in Unicode with its contract `ansi16` colour beside its word. Counts of `0` omit colour so zero counts never look like a fault.
+- **No colour or pipe:** when `NO_COLOR` is set to a non-empty value or the stream is piped or redirected, each sign falls back to its plain ASCII form beside its word and zero `0x1b` escape bytes are emitted. When the plain sign matches the word ignoring case (such as `done` / `Done`), the word is printed once (`Done`).
+- **Unchanged machine and hook surfaces:** `--json`, Markdown (`--md`, `follow snapshot`, `feedback list --write`), record files, exit codes, and agent hook/guard responses (`codeflow hook ...`, `codeflow git-hook ...`) emit no terminal signs or ANSI escapes.
+- **Untrusted text:** branch names, record titles, paths, and remote text are always escaped under the TSK-388 terminal sink rules before any styled token is assembled.

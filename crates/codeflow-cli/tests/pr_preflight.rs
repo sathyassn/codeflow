@@ -96,7 +96,7 @@ fn clean_branch_passes_in_both_modes_at_the_size_limits() {
         "outcomes-and-failure-boundaries",
         "diff-size",
     ] {
-        assert!(shadow.contains(&format!("PASS {check} |")), "{shadow}");
+        assert!(shadow.contains(&format!("ok Passed {check} |")), "{shadow}");
     }
     assert!(
         shadow.contains("15 changed file(s), 1500 added or removed line(s)"),
@@ -112,7 +112,7 @@ fn strict_passes_without_optional_review_notes() {
     std::fs::remove_file(dir.path().join(".codeflow/review-notes.md")).unwrap();
     commit(&repo, "chore: remove optional review notes");
     let strict = run(dir.path(), &["--spec", "task.md", "--strict"], 0);
-    assert!(strict.contains("PASS review-notes |"), "{strict}");
+    assert!(strict.contains("ok Passed review-notes |"), "{strict}");
     assert!(strict.contains("STRICT findings | 0"), "{strict}");
 }
 
@@ -145,10 +145,10 @@ fn shadow_warns_and_strict_fails_for_the_same_findings() {
         "diff-size",
     ] {
         assert!(
-            shadow.contains(&format!("SHADOW warning {check} |")),
+            shadow.contains(&format!("! Shadow warning {check} |")),
             "{shadow}"
         );
-        assert!(strict.contains(&format!("FAIL {check} |")), "{strict}");
+        assert!(strict.contains(&format!("x Failed {check} |")), "{strict}");
     }
     assert!(shadow.contains("1 of 2 commit(s)"), "{shadow}");
     assert!(shadow.contains("Use two-pass review"), "{shadow}");
@@ -163,12 +163,12 @@ fn reports_file_count_and_missing_inputs() {
     commit(&repo, "feat: add parts");
     std::fs::remove_file(dir.path().join(".codeflow/review-notes.md")).unwrap();
     let shadow = run(dir.path(), &["--base", "main"], 0);
-    assert!(shadow.contains("PASS review-notes |"), "{shadow}");
+    assert!(shadow.contains("ok Passed review-notes |"), "{shadow}");
     assert!(
-        shadow.contains("SHADOW warning outcomes-and-failure-boundaries |"),
+        shadow.contains("! Shadow warning outcomes-and-failure-boundaries |"),
         "{shadow}"
     );
-    assert!(shadow.contains("SHADOW warning diff-size |"), "{shadow}");
+    assert!(shadow.contains("! Shadow warning diff-size |"), "{shadow}");
     assert!(
         shadow.contains("16 changed file(s), 16 added or removed line(s)"),
         "{shadow}"

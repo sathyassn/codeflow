@@ -14,15 +14,16 @@
 
 use std::path::Path;
 
-use super::assets::read_text;
+use super::assets::{read_bytes, read_text};
 use super::detect::{self, CODEFLOW_HOOKS_PATH};
 use super::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest, Tier};
 use super::region::{self, BlockOutcome};
 use super::report::{Action, Report};
 use super::settings_merge::merge_settings;
 use super::state::{
-    guard_beneath_root, set_exec, write_file, Baseline, InstalledFile, InstalledManifest,
-    ProjectState, SyncBatch, GIT_HOOKS_UNWIRED, GIT_HOOKS_WIRED, PROJECT_TOML,
+    guard_beneath_root, read_bytes_beneath_root, set_exec, write_file, Baseline, InstalledFile,
+    InstalledManifest, ProjectState, SyncBatch, UiConfig, GIT_HOOKS_UNWIRED, GIT_HOOKS_WIRED,
+    PROJECT_TOML,
 };
 use super::template::TemplateContext;
 use super::version::check_write_version;
@@ -89,6 +90,7 @@ fn init_writes(
     if let Some(state) = &previous {
         check_write_version(&state.scaffold_version, &opts.binary_version, "init")?;
     }
+    let (ui, ui_warning) = UiConfig::for_sync(root)?;
 
     let first_setup = changelog::is_first_setup(root, previous.as_ref())?;
 
@@ -143,6 +145,7 @@ fn init_writes(
         "codeflow init ({} tier)",
         Shown::fixed(tier.as_str())
     ));
+    report.warnings.extend(ui_warning);
     if was_empty {
         report.notes.push(Shown::fixed(
             "empty directory: bootstrapped a fresh repository",
@@ -217,7 +220,7 @@ fn init_writes(
         .flatten();
     let mut written: Vec<String> = vec![PROJECT_TOML.to_string()];
     for entry in &manifest.entries {
-        if !entry.applies(tier, &preset) {
+        if !entry.applies_to(tier, &preset, &ui) {
             continue;
         }
         if should_skip_initial_stack_adr(root, &entry.dest)? {
@@ -443,17 +446,23 @@ pub(crate) fn build_context(
     ctx
 }
 
-/// Renders an entry's asset: read, UTF-8 check, optional template
-/// substitution. `None` (with a report line) when the asset is missing —
-/// parallel asset authoring must not break init.
-pub(crate) fn render_entry(
+/// A rendered manifest asset: UTF-8 text or raw binary bytes.
+pub(crate) enum RenderedAsset {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
+/// Renders an entry's asset as either text or binary bytes. `None` (with a
+/// report line) when the asset is missing — parallel asset authoring must not
+/// break init or update.
+pub(crate) fn render_entry_asset(
     source: &dyn super::AssetSource,
     entry: &ManifestEntry,
     ctx: &TemplateContext,
     report: &mut Report,
-) -> Result<Option<String>, ScaffoldError> {
-    let asset_path = format!("base/{}", entry.src);
-    let Some(text) = read_text(source, &asset_path)? else {
+) -> Result<Option<RenderedAsset>, ScaffoldError> {
+    let asset_path = entry.asset_path();
+    let Some(bytes) = read_bytes(source, &asset_path)? else {
         report.file_with_notes(
             &entry.dest,
             Action::MissingAsset,
@@ -469,18 +478,50 @@ pub(crate) fn render_entry(
         ));
         return Ok(None);
     };
+    if entry.binary
+        || (entry.ownership == Ownership::Managed
+            && !entry.template
+            && entry.dest != POLICY_DEST
+            && !super::update::is_plain_text(&bytes))
+    {
+        return Ok(Some(RenderedAsset::Binary(bytes)));
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        ScaffoldError::invalid(
+            shown!("asset {}", Shown::path(&asset_path)),
+            Shown::fixed("not valid UTF-8"),
+        )
+    })?;
     let rendered = if entry.template {
         ctx.substitute(&text)
     } else {
         text
     };
     if entry.dest == POLICY_DEST {
-        return Ok(Some(with_stack_product_paths(
+        return Ok(Some(RenderedAsset::Text(with_stack_product_paths(
             &rendered,
             ctx.get("STACK").unwrap_or_default(),
-        )));
+        ))));
     }
-    Ok(Some(rendered))
+    Ok(Some(RenderedAsset::Text(rendered)))
+}
+
+/// Renders a text entry's asset (used by tests that inspect text templates).
+#[cfg(test)]
+pub(crate) fn render_entry(
+    source: &dyn super::AssetSource,
+    entry: &ManifestEntry,
+    ctx: &TemplateContext,
+    report: &mut Report,
+) -> Result<Option<String>, ScaffoldError> {
+    match render_entry_asset(source, entry, ctx, report)? {
+        Some(RenderedAsset::Text(text)) => Ok(Some(text)),
+        Some(RenderedAsset::Binary(_)) => Err(ScaffoldError::invalid(
+            Shown::fixed("binary asset"),
+            Shown::fixed("expected text asset"),
+        )),
+        None => Ok(None),
+    }
 }
 
 const POLICY_DEST: &str = ".codeflow/policy.json";
@@ -523,10 +564,18 @@ fn record(installed: &mut InstalledManifest, entry: &ManifestEntry, sha256: Stri
 }
 
 fn write_dest(root: &Path, entry: &ManifestEntry, content: &str) -> Result<(), ScaffoldError> {
+    write_dest_bytes(root, entry, content.as_bytes())
+}
+
+fn write_dest_bytes(
+    root: &Path,
+    entry: &ManifestEntry,
+    content: &[u8],
+) -> Result<(), ScaffoldError> {
     // Beneath-root, no-follow: refuses a leaf or ancestor symlink so init never
     // writes (or sets exec) through a link pre-planted in the target directory.
     let path = guard_beneath_root(root, Path::new(&entry.dest))?;
-    write_file(&path, content.as_bytes())?;
+    write_file(&path, content)?;
     if entry.exec {
         set_exec(&path, true)?;
     }
@@ -552,7 +601,7 @@ fn install_entry(
         report.file_with_notes(&entry.dest, Action::Skipped, vec![Shown::from(&e)]);
         return Ok(());
     }
-    let Some(rendered) = render_entry(source, entry, ctx, report)? else {
+    let Some(asset) = render_entry_asset(source, entry, ctx, report)? else {
         return Ok(());
     };
     let dest_path = root.join(&entry.dest);
@@ -561,10 +610,20 @@ fn install_entry(
 
     match entry.ownership {
         Ownership::Managed | Ownership::UserOwned => {
+            let rendered_bytes: &[u8] = match &asset {
+                RenderedAsset::Text(text) => text.as_bytes(),
+                RenderedAsset::Binary(bytes) => bytes.as_slice(),
+            };
+            let keep_baseline = entry.ownership == Ownership::UserOwned
+                || (entry.uses_three_way_merge() && matches!(asset, RenderedAsset::Text(_)));
             if !exists || force {
-                write_dest(root, entry, &rendered)?;
-                record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
-                Baseline::write(root, &entry.dest, &rendered)?;
+                write_dest_bytes(root, entry, rendered_bytes)?;
+                record(installed, entry, hash::sha256_hex(rendered_bytes));
+                if keep_baseline {
+                    Baseline::write_bytes(root, &entry.dest, rendered_bytes)?;
+                } else {
+                    Baseline::remove(root, &entry.dest)?;
+                }
                 written.push(entry.dest.clone());
                 report.file(
                     &entry.dest,
@@ -577,32 +636,35 @@ fn install_entry(
                 return Ok(());
             }
             // Exists, no force: never overwrite. Report precisely why.
-            let current = std::fs::read_to_string(&dest_path)
-                .map_err(|error| ScaffoldError::io(&dest_path, error))?;
+            let current = read_bytes_beneath_root(root, &entry.dest)?.unwrap_or_default();
             let recorded = installed.files.get(&entry.dest);
             let note = match (entry.ownership, recorded) {
                 (Ownership::UserOwned, _) => {
                     // Make sure update has a shipped-default baseline to diff.
-                    if Baseline::read(root, &entry.dest)?.is_none() {
-                        Baseline::write(root, &entry.dest, &rendered)?;
+                    if Baseline::read_bytes(root, &entry.dest)?.is_none() {
+                        Baseline::write_bytes(root, &entry.dest, rendered_bytes)?;
                     }
                     if recorded.is_none() {
-                        record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
+                        record(installed, entry, hash::sha256_hex(rendered_bytes));
                     }
                     Shown::fixed("user-owned: existing file left untouched")
                 }
-                (_, Some(rec)) if rec.sha256 == hash::sha256_hex(current.as_bytes()) => {
-                    if current == rendered {
+                (_, Some(rec)) if rec.sha256 == hash::sha256_hex(&current) => {
+                    if current == rendered_bytes {
                         report.file(&entry.dest, Action::Unchanged);
                         return Ok(());
                     }
                     Shown::fixed("newer shipped version available — run `codeflow update`")
                 }
                 (_, Some(_)) => {
-                    Shown::fixed("locally modified — run `codeflow update` to 3-way merge")
+                    if keep_baseline {
+                        Shown::fixed("locally modified — run `codeflow update` to 3-way merge")
+                    } else {
+                        Shown::fixed("locally modified — run `codeflow update`")
+                    }
                 }
                 (_, None) => {
-                    if current == rendered {
+                    if current == rendered_bytes {
                         // Identical content, no installed record. Two distinct
                         // cases, told apart by the baseline (only codeflow
                         // writes `.codeflow/.baseline/`): a matching baseline
@@ -611,10 +673,15 @@ fn install_entry(
                         // NOT pre-exist as a user file, so this run completes
                         // its creation. No baseline means a genuinely
                         // pre-existing user file: adopt it as managed.
-                        let written_by_codeflow =
-                            Baseline::read(root, &entry.dest)?.is_some_and(|b| b == rendered);
-                        record(installed, entry, hash::sha256_hex(current.as_bytes()));
-                        Baseline::write(root, &entry.dest, &rendered)?;
+                        let written_by_codeflow = keep_baseline
+                            && Baseline::read_bytes(root, &entry.dest)?
+                                .is_some_and(|b| b == rendered_bytes);
+                        record(installed, entry, hash::sha256_hex(&current));
+                        if keep_baseline {
+                            Baseline::write_bytes(root, &entry.dest, rendered_bytes)?;
+                        } else {
+                            Baseline::remove(root, &entry.dest)?;
+                        }
                         if written_by_codeflow {
                             written.push(entry.dest.clone());
                             report.file_with_notes(
@@ -625,6 +692,9 @@ fn install_entry(
                                 )],
                             );
                         } else {
+                            // Init did not write it, so no later update
+                            // deletes it when it is no longer shipped.
+                            installed.preexisting.insert(entry.dest.clone());
                             report.file_with_notes(
                                 &entry.dest,
                                 Action::Unchanged,
@@ -638,90 +708,97 @@ fn install_entry(
             };
             report.file_with_notes(&entry.dest, Action::Skipped, vec![note]);
         }
-        Ownership::ManagedRegion => match entry.region.unwrap_or(RegionFormat::Markdown) {
-            RegionFormat::Json => {
-                if !exists || force {
-                    write_dest(root, entry, &rendered)?;
+        Ownership::ManagedRegion => {
+            let RenderedAsset::Text(rendered) = asset else {
+                return Err(ScaffoldError::ManifestInvalid(Shown::fixed(
+                    "binary entry cannot use managed-region ownership",
+                )));
+            };
+            match entry.region.unwrap_or(RegionFormat::Markdown) {
+                RegionFormat::Json => {
+                    if !exists || force {
+                        write_dest(root, entry, &rendered)?;
+                        record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
+                        Baseline::write(root, &entry.dest, &rendered)?;
+                        written.push(entry.dest.clone());
+                        report.file(
+                            &entry.dest,
+                            if exists {
+                                Action::Forced
+                            } else {
+                                Action::Created
+                            },
+                        );
+                        return Ok(());
+                    }
+                    let current = std::fs::read_to_string(&dest_path)
+                        .map_err(|e| ScaffoldError::io(&dest_path, e))?;
+                    let mut lines = vec![];
+                    let merged = merge_settings(&current, &rendered, &mut lines)?;
                     record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
                     Baseline::write(root, &entry.dest, &rendered)?;
-                    written.push(entry.dest.clone());
-                    report.file(
-                        &entry.dest,
-                        if exists {
-                            Action::Forced
-                        } else {
-                            Action::Created
-                        },
-                    );
-                    return Ok(());
-                }
-                let current = std::fs::read_to_string(&dest_path)
-                    .map_err(|e| ScaffoldError::io(&dest_path, e))?;
-                let mut lines = vec![];
-                let merged = merge_settings(&current, &rendered, &mut lines)?;
-                record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
-                Baseline::write(root, &entry.dest, &rendered)?;
-                if merged == current {
-                    report.file(&entry.dest, Action::Unchanged);
-                } else {
-                    write_dest(root, entry, &merged)?;
-                    written.push(entry.dest.clone());
-                    report.file_with_notes(&entry.dest, Action::Merged, lines);
-                }
-            }
-            format @ (RegionFormat::Markdown | RegionFormat::Hash) => {
-                let block = region::extract_block(&rendered, format)
-                    .unwrap_or_else(|| region::wrap_block(&rendered, format, version));
-                record(installed, entry, hash::sha256_hex(block.as_bytes()));
-                Baseline::write(root, &entry.dest, &block)?;
-                if !exists || force {
-                    // Fresh file: ship the full rendered asset when it carries
-                    // its own markers, else just the wrapped block.
-                    let content = if region::extract_block(&rendered, format).is_some() {
-                        rendered.clone()
+                    if merged == current {
+                        report.file(&entry.dest, Action::Unchanged);
                     } else {
-                        format!("{block}\n")
-                    };
-                    write_dest(root, entry, &content)?;
-                    written.push(entry.dest.clone());
-                    report.file(
-                        &entry.dest,
-                        if exists {
-                            Action::Forced
-                        } else {
-                            Action::Created
-                        },
-                    );
-                    return Ok(());
-                }
-                let current = std::fs::read_to_string(&dest_path)
-                    .map_err(|e| ScaffoldError::io(&dest_path, e))?;
-                let (next, outcome) = region::upsert_block(&current, &block, format);
-                match outcome {
-                    BlockOutcome::Unchanged => report.file(&entry.dest, Action::Unchanged),
-                    BlockOutcome::Replaced => {
-                        write_dest(root, entry, &next)?;
+                        write_dest(root, entry, &merged)?;
                         written.push(entry.dest.clone());
-                        report.file_with_notes(
-                            &entry.dest,
-                            Action::Changed,
-                            vec![Shown::fixed(
-                                "managed block updated; content outside markers untouched",
-                            )],
-                        );
+                        report.file_with_notes(&entry.dest, Action::Merged, lines);
                     }
-                    BlockOutcome::Appended => {
-                        write_dest(root, entry, &next)?;
+                }
+                format @ (RegionFormat::Markdown | RegionFormat::Hash) => {
+                    let block = region::extract_block(&rendered, format)
+                        .unwrap_or_else(|| region::wrap_block(&rendered, format, version));
+                    record(installed, entry, hash::sha256_hex(block.as_bytes()));
+                    Baseline::write(root, &entry.dest, &block)?;
+                    if !exists || force {
+                        // Fresh file: ship the full rendered asset when it carries
+                        // its own markers, else just the wrapped block.
+                        let content = if region::extract_block(&rendered, format).is_some() {
+                            rendered.clone()
+                        } else {
+                            format!("{block}\n")
+                        };
+                        write_dest(root, entry, &content)?;
                         written.push(entry.dest.clone());
-                        report.file_with_notes(
+                        report.file(
                             &entry.dest,
-                            Action::Merged,
-                            vec![Shown::fixed("codeflow block appended to existing file")],
+                            if exists {
+                                Action::Forced
+                            } else {
+                                Action::Created
+                            },
                         );
+                        return Ok(());
+                    }
+                    let current = std::fs::read_to_string(&dest_path)
+                        .map_err(|e| ScaffoldError::io(&dest_path, e))?;
+                    let (next, outcome) = region::upsert_block(&current, &block, format);
+                    match outcome {
+                        BlockOutcome::Unchanged => report.file(&entry.dest, Action::Unchanged),
+                        BlockOutcome::Replaced => {
+                            write_dest(root, entry, &next)?;
+                            written.push(entry.dest.clone());
+                            report.file_with_notes(
+                                &entry.dest,
+                                Action::Changed,
+                                vec![Shown::fixed(
+                                    "managed block updated; content outside markers untouched",
+                                )],
+                            );
+                        }
+                        BlockOutcome::Appended => {
+                            write_dest(root, entry, &next)?;
+                            written.push(entry.dest.clone());
+                            report.file_with_notes(
+                                &entry.dest,
+                                Action::Merged,
+                                vec![Shown::fixed("codeflow block appended to existing file")],
+                            );
+                        }
                     }
                 }
             }
-        },
+        }
     }
     Ok(())
 }

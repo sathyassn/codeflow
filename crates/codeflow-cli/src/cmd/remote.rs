@@ -142,7 +142,7 @@ pub fn run(args: &RemoteArgs) -> anyhow::Result<()> {
         adapter.apply(&plan)
     };
 
-    print_block!(report.render());
+    print_styled!(report.render_styled(codeflow_core::terminal::stdout_style()));
     let registry = codeflow_core::ids::REGISTRY_BRANCH;
     if tracked
         && !*dry_run

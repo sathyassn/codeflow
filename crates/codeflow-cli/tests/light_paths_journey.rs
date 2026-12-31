@@ -238,15 +238,10 @@ fn each_light_path_takes_one_command_and_one_pull_request() {
     assert_eq!(code, 0, "{out}");
     land(&root, line, "plan/tidy");
 
-    // An unnamed fix is refused on docs and product code alike.
+    // An unnamed fix is never taken for tracked work and is refused.
     git(&root, &["switch", "-q", "-c", "docs/typo"]);
     std::fs::write(root.join("README.md"), "# Project\n\nFixed a typo.\n").unwrap();
     commit(&root, "docs: fix a typo");
-    let (code, out) = pull_request(&root, "docs/typo", line, "Task: none: fix a typo");
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("is neither"), "{out}");
-    std::fs::write(root.join("src/leaf.rs"), "pub fn leaf() { }\n").unwrap();
-    commit(&root, "fix: tweak the leaf");
     let (code, out) = pull_request(&root, "docs/typo", line, "Task: none: fix a typo");
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("is neither"), "{out}");

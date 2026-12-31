@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { stopChild, withSignalAwareChildLifecycle } from "./child-lifecycle.mjs";
+import { SITE_SEARCH } from "./lib.mjs";
 import { hardenedChildEnvironment } from "./process-environment.mjs";
-import { assertToolOutputRoots, withWorkflowLease } from "./publication.mjs";
+import { assertSearchIndex, assertToolOutputRoots, collectBuiltArtifacts, withWorkflowLease } from "./publication.mjs";
 import { lockDigestFailure } from "./runtime-scripts.mjs";
 
 // A writer leads its own process group where the platform has one, so the
@@ -10,36 +14,104 @@ import { lockDigestFailure } from "./runtime-scripts.mjs";
 const GROUPS = process.platform !== "win32";
 let windowsNoticeGiven = false;
 
-const workflow = process.argv[2];
-if (!["build", "check", "dev", "preview", "verify"].includes(workflow)) throw new Error("workflow must be build, check, dev, preview, or verify");
-const root = process.cwd();
-await withSignalAwareChildLifecycle(async (lifecycle) => {
-  await withWorkflowLease(root, async (writers) => {
-    await assertToolOutputRoots(root, ["dist", ".astro", "node_modules/.astro", "node_modules/.vite"]);
-      // The suites that need a browser engine run under `browser:verify`.
-    if (workflow === "check") {
-      const stale = await lockDigestFailure(root);
-      if (stale !== null) throw new Error(stale);
-      await run(lifecycle, writers, process.execPath, ["--test", "tests/adapter.test.mjs", "tests/composition.test.mjs", "tests/chrome.test.mjs", "tests/site-server.test.mjs"]);
-    }
-    if (workflow !== "preview") await run(lifecycle, writers, process.execPath, ["scripts/adapter.mjs"]);
-    const astro = path.join("node_modules", "astro", "bin", "astro.mjs");
-    for (const stage of workflow === "verify" ? ["check", "build"] : [workflow]) {
-      await run(lifecycle, writers, process.execPath, [astro, stage]);
-    }
-    if (workflow === "build" || workflow === "verify") await run(lifecycle, writers, process.execPath, ["scripts/evidence.mjs"]);
-  });
-});
+const SEARCH_INDEX_INCOMPLETE = /^the search index is not usable: (dist\/pagefind\/[^\s]+) (is missing|is empty)(?:[.,]|$)/;
 
-function run(lifecycle, writers, command, args) {
-  return new Promise((resolve, reject) => {
-    // The lease marks a writer as starting before it exists, so a coordinator
-    // killed anywhere between the spawn and the record is never read as idle.
-    writers.beginWriter().then(() => start(lifecycle, writers, command, args, resolve, reject), reject);
+export function searchIndexIncomplete(error) {
+  const match = SEARCH_INDEX_INCOMPLETE.exec(String(error?.message ?? ""));
+  if (!match) return null;
+  return { file: match[1], reason: match[2] };
+}
+
+export async function runBuildWithSearchIndexCheck({
+  root,
+  search = SITE_SEARCH,
+  runBuild,
+  checkSearchIndex,
+  cleanDist,
+  isInterrupted = () => false,
+  log = (line) => process.stderr.write(`${line}\n`),
+}) {
+  const dist = path.join(root, "dist");
+  const check = checkSearchIndex ?? (async () => {
+    const artifacts = await collectBuiltArtifacts(dist);
+    await assertSearchIndex(dist, artifacts, search);
+  });
+  const clean = cleanDist ?? (async () => {
+    await assertToolOutputRoots(root, ["dist"]);
+    await rm(dist, { recursive: true, force: true });
+  });
+  await runBuild();
+  if (!search || isInterrupted()) return;
+  try {
+    await check();
+    return;
+  } catch (error) {
+    const problem = searchIndexIncomplete(error);
+    if (!problem) throw error;
+    log(`portal: search index incomplete (${problem.file} ${problem.reason}); rebuilding once from a clean dist`);
+  }
+  if (isInterrupted()) return;
+  await clean();
+  if (isInterrupted()) return;
+  await runBuild();
+  if (isInterrupted()) return;
+  await check();
+}
+
+function isMain(metaUrl) {
+  if (!process.argv[1]) return false;
+  let entry;
+  try { entry = realpathSync(process.argv[1]); }
+  catch { entry = path.resolve(process.argv[1]); }
+  let self;
+  try { self = realpathSync(fileURLToPath(metaUrl)); }
+  catch { self = fileURLToPath(metaUrl); }
+  return entry === self;
+}
+
+async function main() {
+  const workflow = process.argv[2];
+  if (!["build", "check", "dev", "preview", "verify"].includes(workflow)) throw new Error("workflow must be build, check, dev, preview, or verify");
+  const root = process.cwd();
+  await withSignalAwareChildLifecycle(async (lifecycle) => {
+    await withWorkflowLease(root, async (writers) => {
+      await assertToolOutputRoots(root, ["dist", ".astro", "node_modules/.astro", "node_modules/.vite"]);
+      // The suites that need a browser engine run under `browser:verify`.
+      if (workflow === "check") {
+        const stale = await lockDigestFailure(root);
+        if (stale !== null) throw new Error(stale);
+        await run(lifecycle, writers, root, process.execPath, ["--test", "tests/adapter.test.mjs", "tests/composition.test.mjs", "tests/chrome.test.mjs", "tests/site-server.test.mjs"]);
+      }
+      if (workflow !== "preview") await run(lifecycle, writers, root, process.execPath, ["scripts/adapter.mjs"]);
+      const astro = path.join("node_modules", "astro", "bin", "astro.mjs");
+      for (const stage of workflow === "verify" ? ["check", "build"] : [workflow]) {
+        if (stage === "build") {
+          await runBuildWithSearchIndexCheck({
+            root,
+            search: SITE_SEARCH,
+            isInterrupted: () => lifecycle.interruptedBy !== null,
+            runBuild: () => run(lifecycle, writers, root, process.execPath, [astro, "build"]),
+          });
+        } else {
+          await run(lifecycle, writers, root, process.execPath, [astro, stage]);
+        }
+      }
+      if (workflow === "build" || workflow === "verify") await run(lifecycle, writers, root, process.execPath, ["scripts/evidence.mjs"]);
+    });
   });
 }
 
-function start(lifecycle, writers, command, args, resolve, reject) {
+if (isMain(import.meta.url)) await main();
+
+function run(lifecycle, writers, root, command, args) {
+  return new Promise((resolve, reject) => {
+    // The lease marks a writer as starting before it exists, so a coordinator
+    // killed anywhere between the spawn and the record is never read as idle.
+    writers.beginWriter().then(() => start(lifecycle, writers, root, command, args, resolve, reject), reject);
+  });
+}
+
+function start(lifecycle, writers, root, command, args, resolve, reject) {
   let child;
   try {
     child = spawn(command, args, {

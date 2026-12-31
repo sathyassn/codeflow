@@ -247,7 +247,7 @@ rules. Add a trusted profile per bot to `git.automation_profiles` in
 | What it skips | Branch naming, the commit message shape rules and the pull request (PR) Summary shape (`git.pr_summary`), since the bot writes its body to its own format |
 | What still runs | Tests, the secret scan, AI attribution, emoji, the dash rule, the release declaration, and PR sections at their configured level; `sections` only supplies the headings the bot body leaves out |
 | Trusted actor | Only in a GitHub Actions pull request event from the same repository, and only as that event's own actor. In a local run, in another CI and on a fork pull request, the actor is `unknown` whatever `--actor` says, and no profile applies |
-| `task` | Names the unit the bot's pull requests are. Every pull request needs a `Task:` line and a bot names no task record, so `codeflow ci` puts the profile's unit on that line when the bot body has none. A profile without `task` leaves every bot pull request with a finding for the missing line, a warning by default (`git.pr_one_task`). This works where durable work tracking is off (the standard and minimal tiers), where any non-empty unit name is accepted |
+| `task` | Names the unit the bot's pull requests are. Every pull request needs a `Task:` line and a bot names no task record, so `codeflow ci` puts the profile's unit on that line when the bot body has none. A profile without `task` leaves every bot pull request with a finding for the missing line (`git.pr_one_task`: `block` for new projects, `warn` for existing projects whose policy omits the key). This works where durable work tracking is off (the standard and minimal tiers), where any non-empty unit name is accepted |
 | Bots at the full tier | The `Task:` line must name a `TSK-NNN` or `EPC-NNN` record, or every epic a planning amendment changes (`EPC-001, EPC-002`), so a bot's unit name is refused there. A dependency update lands through a task of its own, opened by a person or an agent, whose pull request carries the bump. The bot's pull request is closed once that task lands |
 
 **A PR template you already have.**
@@ -333,19 +333,21 @@ the table below gives the commands.
 
 ### Update
 
-Upgrade the binary once, then run `codeflow update` in each repository.
-
 | Motion | How | Effect |
 |---|---|---|
 | Upgrade the binary | Re-run an install path: the `curl \| sh` installer again, or `git pull` then `cargo install --locked --path crates/codeflow-cli`, or download the newer archive (see Install). There is no self-updater (`install-updater = false`) | Improves every repo at once, because hooks call `codeflow` from `PATH` |
 | `codeflow update` per repo | Run it in the repository | Refreshes scaffold files. Until you do, every command prints a version-skew warning |
 
-1. Upgrade the `codeflow` on `PATH` first. The hooks run that binary. A binary
+1. Upgrade the `codeflow` on `PATH` first. A binary
    older than a [new policy key](policy-reference.md#where-a-new-key-goes)
    rejects the policy file, which blocks every commit until you upgrade.
-2. Run `codeflow update` in the repository. Add `--diff <FILE>` to export the
+2. Run `codeflow update --plan` to see which files the update would add, change,
+   delete or keep because you changed them. It writes nothing, so an agent
+   session can run it. It plans only its own version and names the binary to
+   use for any other.
+3. Run `codeflow update` in the repository. Add `--diff <FILE>` to export the
    changes without project values (`docs/cli.md`).
-3. Resolve each `<name>.new`, move it over the live file, then rerun `codeflow update`.
+4. Resolve each `<name>.new`, move it over the live file, then rerun `codeflow update`.
 
 | Case | What `update` does |
 |---|---|
@@ -360,6 +362,8 @@ Upgrade the binary once, then run `codeflow update` in each repository.
 | Unreadable pending record, or baseline or manifest hash outside the recorded old and new shipped versions | Refuses before writes. Restore the inconsistent metadata from a known-good copy and retry |
 | Unmodified managed file the new version no longer ships | Removed with its baseline and manifest record, so it cannot collide with its replacement (ADR-0011), as when `.claude/commands/*` became `.claude/skills/*` |
 | No longer shipped, but could hold your content: a modified managed file, a managed-region file, a user-owned file | Kept and left unmanaged, never deleted |
+| No longer shipped, but codeflow did not write it, or cannot delete it: a file that was already in place with the shipped content when update or init first recorded it, a file with an open `<name>.new` proposal (the proposal stays too), a folder or link in its place, or a file the delete is refused for | Kept and left unmanaged, named once in the update's output. An update cut off before it saved its record leaves nothing a later update cannot clean up |
+| Shared design module `cf-ui` (`[ui] parts` in `.codeflow/project.toml`) | Opt-in; absent `[ui]` installs nothing. Allowed parts are `skill`, `terminal` and `web`, and `init`, `update` and `update --plan` warn about any other value and install nothing; once parts are installed, they refuse it before writes, so a mistake deletes nothing. The shared look lives once under `.codeflow/ui/look/` (32 files for `skill` or `web`; `terminal.json` and `states.json` for `terminal`), web parts and board files under `.codeflow/ui/`, and font and icon licences always travel with them. Files in `.codeflow/ui/` are checksum-only with no `.codeflow/.baseline/` copy and no 3-way merge: local edits stay untouched and upstream updates write `<name>.new`. Removing a part deletes its unmodified files (once no remaining part needs them) and keeps and names modified ones |
 | New `.codeflow/policy.json` key, such as those added in ADR-0007 | Inserted with its shipped default and reported; values you set are untouched |
 | A `--minimal` repository initialized before the full floor moved into minimal | Gains the rest of the enforcement plane |
 
@@ -411,8 +415,6 @@ The other CI templates carry the same pin:
 | Project exception hook | A project that records dependency-audit exceptions in its own reviewed register commits `.codeflow/audit-exceptions.sh`, so the managed step needs no local edit. When the audit finds advisories and the trusted commit holds the hook, the step exports the trusted commit's files to a folder outside the checkout, runs the hook there with `bash` and passes only when the hook accepts every finding. Inputs: `CODEFLOW_AUDIT_FINDINGS`, a file with one finding per line (advisory id, package, version, ecosystem, lockfile, aliases, tab separated), plus `CODEFLOW_TRUSTED_SHA` and `CODEFLOW_TRUSTED_ROOT`. Exit contract: print the accepted findings unchanged, one per line; a failing exit or a line that is no finding accepts nothing, and a scan that logged any error, such as a lockfile it could not read, never reaches the hook. The hook and the register it reads come from the trusted commit, so a pull request cannot accept its own findings; the failure advice names the hook when it exists, and without it the `osv-scanner.toml` route is as before. The hook alone judges the dates in the register: a hook that drops a row at its date still fails the job that day, so change it as the example in the CI guide shows if a passed date shall only open a task. Details: `assets/base/ci/README.md` |
 | `codeflow doctor --check ci-perimeter` | Names the check CI applies on the target (pinned digests or `sha256.sum` alone), a table it would refuse, a table the checkout changes, and the setup hook with its first command |
 
-Details: `assets/base/ci/README.md`.
-
 | Host | Target commit |
 |---|---|
 | GitLab | `CI_MERGE_REQUEST_TARGET_BRANCH_SHA` in a merged results pipeline. An ordinary merge request pipeline leaves it empty, so the job fetches `CI_MERGE_REQUEST_TARGET_BRANCH_NAME` from the merge request's project and fails when it cannot. It never uses `CI_MERGE_REQUEST_DIFF_BASE_SHA`, the diff's base, which stays behind when the target advances |
@@ -447,7 +449,7 @@ project and the work goes on. The keys stand under `git` in
 | Sections of a pull request | `git.pr_sections` | `warn` |
 | Shape of the Summary | `git.pr_summary` | does not list the key, which means `warn` |
 | Planning order | `git.work_planning` | `warn` |
-| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | does not list the key, which means `warn` |
+| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | `block` in a new file from 4.4.0; omitted in an existing file keeps `warn` |
 
 In an existing project:
 
@@ -465,8 +467,16 @@ In an existing project:
 | Somebody saves the policy file while the command runs | The command changes nothing and asks you to run it again. It looks a last time directly before it replaces the file, so only an edit saved in the instant after that look is lost |
 | When the change counts | It is a policy change, so it lands as your project lands those. `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch |
 
-The commit type, AI attribution, emoji, secrets, protected branches and the
-test gate still refuse. For a footer your project requires
+Secrets, protected branches and the test gate still refuse. The commit type,
+AI attribution and emoji refuse by default (`block`), wherever their keys are
+not lowered.
+
+| `git.test_gate_on_push` from 4.4.0 | What happens |
+|---|---|
+| `warn` | Rules at `block` by default stop the push too; setting a rule to `warn` on the destination's default branch lowers it everywhere (commit hook, `codeflow ci` and hosted check), not only at push. |
+| `off` or `allow` | At `off` or `allow`, `codeflow ci` over the pushed range still runs and its rules at `block` refuse; the release preflight does not run then. |
+
+For a footer your project requires
 (`git.commit_required_footers`), this table applies:
 
 | A required footer from 4.3.0 | What happens when it is missing |
@@ -618,8 +628,6 @@ adopted its own workflow changes.
 
 ### The daily flow
 
-Each task follows these steps, and each step has a check.
-
 ```text
   codeflow orient
         |
@@ -675,7 +683,7 @@ Each task follows these steps, and each step has a check.
 
 | Topic | Guide |
 |---|---|
-| How work moves from a request to `main`: one PR per task, batches with one full gate, epic close, and what happens when something changes midway | [how work moves to main](delivery.md) |
+| How work moves from a request to `main`: one PR per task, landing in batches, epic close, and what happens when something changes midway | [how work moves to main](delivery.md) |
 | The opt-in repository guide portal, and reading this guide locally | [opt-in documentation portal](capabilities/CAP-015-opt-in-documentation-portal.md) |
 | Second opinions and edit handoffs to the other model family | [delegation](delegation.md) |
 | Interactive review documents for complex results | [interactive review documents](present-guide.md) |

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: question-sent. It answers: What should we do? As a file, the answer comes by chat
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/cp-decision.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Question}}</b><span class="cfc-quiet cfc-grow">{{subject}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">{{Question}}, {{subject}}</h1>
+<section class="cfc-card cfc-ask" id="question-1" data-level="up" data-pad><div class="cfc-row" data-gap="s"><span class="cfc-chip" data-state="needs-you"><i class="cfc-mark" data-state="needs-you" aria-hidden="true"></i>Waiting for you</span><span class="cfc-date" data-due="today">{{today, 17:00}}</span></div><h2 class="cfc-h3">{{The question, as a question?}}</h2><p class="cfc-about">{{What it is about, in one line}}</p><div class="cfc-options"><div class="cfc-option"><h3>{{Option A}}<span class="cfc-chip" data-line>Recommended</span></h3><dl class="cfc-facts"><dt>Means</dt><dd>{{what changes}}</dd><dt>Work</dt><dd>{{2 days}}</dd><dt>Cost</dt><dd>{{1.4 % a ticket}}</dd><dt>To undo</dt><dd>{{one week}}</dd><dt>Why this one</dt><dd>{{why it is recommended, in one line}}</dd></dl>
+</div><div class="cfc-option"><h3>{{Option B}}</h3><dl class="cfc-facts"><dt>Means</dt><dd>{{what changes}}</dd><dt>Work</dt><dd>{{2 days}}</dd><dt>Cost</dt><dd>{{1.4 % a ticket}}</dd><dt>To undo</dt><dd>{{one week}}</dd></dl>
+</div></div><ul class="cfc-points"><li><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i><span>{{What happens without an answer}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">{{27 Dec}}</span></span></li>
+<li><i class="cfc-mark" data-state="unknown" role="img" aria-label="Unknown"></i><span>{{What our sources do not say about the options}}</span></li>
+</ul>
+<span class="cfc-sample"><i class="cfc-icon" data-icon="message-square" aria-hidden="true"></i>This page sends nothing. Answer {{in the chat where you got it}}: {{two words that are enough}}.</span></section>
+<section class="cfc-card"><div class="cfc-card-h"><h3>Blocked by this question</h3></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="on-hold" role="img" aria-label="On hold"></i><span class="cfc-grow"><b>{{What cannot start before the answer}}</b><small>{{since when}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">{{in 3 days}}</span></span></li>
+</ul>
+</section>
+<details class="cfc-fold" id="why"><summary><b>Sources</b><span class="cfc-count">{{3}}</span></summary><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{A fact and where it was read}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{day}}</span></span></li>
+</ul>
+</div></details>
+</main>
+</body>
+</html>

@@ -22,7 +22,6 @@ pub struct Epic {
     pub status: EpicStatus,
     /// Work intent label from the v2 branch-prefix set (e.g., `feat`).
     pub work_type: String,
-    pub priority: String,
     pub pr_number: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
@@ -46,10 +45,6 @@ impl<'de> Deserialize<'de> for Epic {
             summary: Option<String>,
             status: EpicStatus,
             work_type: String,
-            // Trimmed from the scaffold template; default keeps epics that omit
-            // it parseable (else the store skips them and `status` undercounts).
-            #[serde(default)]
-            priority: String,
             #[serde(default)]
             pr_number: Option<i64>,
             #[serde(alias = "created")]
@@ -68,7 +63,6 @@ impl<'de> Deserialize<'de> for Epic {
             summary: w.summary,
             status: w.status,
             work_type: w.work_type,
-            priority: w.priority,
             pr_number: w.pr_number,
             created_at: w.created_at,
             updated_at,
@@ -88,7 +82,6 @@ mod tests {
             summary: Some("A test epic".to_string()),
             status: EpicStatus::Draft,
             work_type: "feat".to_string(),
-            priority: "high".to_string(),
             pr_number: None,
             created_at: "2026-03-07T00:00:00Z".to_string(),
             updated_at: "2026-03-07T00:00:00Z".to_string(),
@@ -231,6 +224,5 @@ created: 2026-07-05
 ";
         let epic: Epic = serde_yaml::from_str(yaml).expect("trimmed epic must parse");
         assert_eq!(epic.format_id, "EPC-003");
-        assert_eq!(epic.priority, "");
     }
 }

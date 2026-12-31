@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents, Agent Fleet</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<div class="cfc-shell" data-nav="open">
+<nav class="cfc-nav" aria-label="Agent Fleet"><div class="cfc-nav-h"><span class="cfc-tool" data-mark="lanes" data-size="m" aria-hidden="true"></span><b>Agent Fleet</b><button type="button" class="cfc-ib" aria-label="Collapse sidebar" data-tip="Collapse sidebar" data-cf-nav aria-expanded="true" data-size="s" data-tip-side="start"><i class="cfc-icon" data-icon="panel-left" aria-hidden="true"></i></button></div><a href="fl-home.html"><i class="cfc-icon" data-icon="house" aria-hidden="true"></i><span>Home</span><span class="cfc-count">2</span></a><a href="ow-status.html"><i class="cfc-icon" data-icon="file-text" aria-hidden="true"></i><span>Reports</span></a><a href="fl-asks.html"><i class="cfc-icon" data-icon="square-kanban" aria-hidden="true"></i><span>Work</span></a><a href="fl-repo.html"><i class="cfc-icon" data-icon="folder-git-2" aria-hidden="true"></i><span>Repositories</span></a><a href="fl-agents.html" aria-current="page"><i class="cfc-icon" data-icon="bot" aria-hidden="true"></i><span>Agents</span></a><a href="fl-jobs.html"><i class="cfc-icon" data-icon="repeat-2" aria-hidden="true"></i><span>Scheduled jobs</span></a><a href="fl-health.html"><i class="cfc-icon" data-icon="activity" aria-hidden="true"></i><span>Health</span></a><div class="cfc-nav-f"><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-size="s" data-tip-side="start"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button><span>Settings</span></div></nav>
+<div>
+<header class="cfc-bar"><span class="cfc-quiet cfc-grow">Agents</span><span class="cfc-chip" data-state="running"><i class="cfc-mark" data-state="running" aria-hidden="true"></i>3 active</span></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">Agent Fleet, Agents</h1>
+<details class="cfc-fold" id="ma"><summary><b>Two machines</b><span class="cfc-fold-sum"><span><b>5</b> sessions available</span></span></summary><div class="cfc-fold-b cfc-cols"><div class="cfc-gauge"><b class="cfc-strong">Server</b><span>5 of 10 sessions</span><i style="--v:50%;--l:80%" data-limit></i></div><div class="cfc-gauge"><b class="cfc-strong">Office computer</b><span>2 of 5 sessions</span><i style="--v:40%;--l:80%" data-limit></i></div></div></details>
+<div class="cfc-stack"><div class="cfc-row"><span class="cfc-quiet cfc-ui">Group by</span><span class="cfc-seg" role="group" aria-label="Group by" data-size="s"><button type="button" data-cf-group="fa" data-names='{}' data-v="project" aria-pressed="true">Project</button><button type="button" data-cf-group="fa" data-names='{}' data-v="machine" aria-pressed="false">Machine</button><button type="button" data-cf-group="fa" data-names='{}' data-v="model" aria-pressed="false">Model</button><button type="button" data-cf-group="fa" data-names='{"yes":"Active","no":"Idle"}' data-v="work" aria-pressed="false">State</button></span></div><div id="fa" data-group="project"><div class="cfc-folds"><div class="cfc-row"><span><span class="cfc-quiet cfc-ui">7 sessions</span></span><button type="button" class="cfc-btn" data-variant="quiet" data-size="s" data-cf-foldall>Collapse all</button></div><details class="cfc-fold" id="fa-app" open><summary><span class="cfc-tool" data-mark="wave" data-c="1" aria-hidden="true"></span><b>Ferry app</b><span class="cfc-count">3</span><span class="cfc-fold-sum"><span data-cf-sum="work:yes"><b>2</b> active</span><span data-cf-sum="work:no"><b>1</b> idle</span><span>longest <b>1 h 25 min</b></span></span></summary><ul class="cfc-list"><li class="cfc-item" data-cf-row data-id="FER-118" data-project="Ferry app" data-machine="Server" data-model="large" data-work="yes"><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span class="cfc-grow"><b>Pay with a saved card</b></span><span class="cfc-quiet cfc-num">1 h 25 min</span></li>
+<li class="cfc-item" data-cf-row data-id="FER-121" data-project="Ferry app" data-machine="Server" data-model="small" data-work="yes"><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span class="cfc-grow"><b>Show the ticket without a network</b></span><span class="cfc-quiet cfc-num">19 min</span></li>
+<li class="cfc-item" data-cf-row data-id="FER-097" data-project="Ferry app" data-machine="Office computer" data-model="large" data-work="no"><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span class="cfc-grow"><b>Refund within one day</b></span><span class="cfc-quiet cfc-num">idle</span></li>
+</ul>
+</details>
+<details class="cfc-fold" id="fa-site"><summary><span class="cfc-tool" data-mark="compass" data-c="2" aria-hidden="true"></span><b>Ferry site</b><span class="cfc-count">1</span><span class="cfc-fold-sum"><span data-cf-sum="work:yes" hidden><b>0</b> active</span><span data-cf-sum="work:no"><b>1</b> idle</span></span></summary><ul class="cfc-list"><li class="cfc-item" data-cf-row data-id="FER-207" data-project="Ferry site" data-machine="Server" data-model="small" data-work="no"><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span class="cfc-grow"><b>Make the price list easier to read</b></span><span class="cfc-quiet cfc-num">idle</span></li>
+</ul>
+</details>
+<details class="cfc-fold" id="fa-time"><summary><span class="cfc-tool" data-mark="grid" data-c="3" aria-hidden="true"></span><b>Timetable</b><span class="cfc-count">1</span><span class="cfc-fold-sum"><span data-cf-sum="work:yes"><b>1</b> active</span><span data-cf-sum="work:no" hidden><b>0</b> idle</span><span>longest <b>42 min</b></span></span></summary><ul class="cfc-list"><li class="cfc-item" data-cf-row data-id="FER-310" data-project="Timetable" data-machine="Server" data-model="large" data-work="yes"><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span class="cfc-grow"><b>Read the winter timetable</b></span><span class="cfc-quiet cfc-num">42 min</span></li>
+</ul>
+</details>
+<details class="cfc-fold" id="fa-tools"><summary><span class="cfc-tool" data-mark="gear" data-c="4" aria-hidden="true"></span><b>Tools</b><span class="cfc-count">2</span><span class="cfc-fold-sum"><span data-cf-sum="work:yes" hidden><b>0</b> active</span><span data-cf-sum="work:no"><b>2</b> idle</span></span></summary><ul class="cfc-list"><li class="cfc-item" data-cf-row data-id="FER-402" data-project="Tools" data-machine="Server" data-model="small" data-work="no"><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span class="cfc-grow"><b>Clean old branches</b></span><span class="cfc-quiet cfc-num">idle</span></li>
+<li class="cfc-item" data-cf-row data-id="FER-405" data-project="Tools" data-machine="Office computer" data-model="small" data-work="no"><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span class="cfc-grow"><b>Update the check</b></span><span class="cfc-quiet cfc-num">idle</span></li>
+</ul>
+</details>
+</div></div></div>
+</main>
+</div>
+</div>
+</body>
+</html>

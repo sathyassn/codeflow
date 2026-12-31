@@ -183,6 +183,7 @@ The docs are listed in reading order, by what the reader needs next.
 
 - [docs/delivery.md](docs/delivery.md): how work moves from a request to `main`
 - [docs/cli.md](docs/cli.md): every command and flag
+- [docs/work-start-question.md](docs/work-start-question.md): asking `codeflow work start` from another program
 - [docs/delegation.md](docs/delegation.md): handing a turn to a peer model
 - [docs/present-guide.md](docs/present-guide.md): reviewing a document in a present session
 - [docs/skills.md](docs/skills.md): the skills each tier installs

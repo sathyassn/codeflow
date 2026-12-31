@@ -46,3 +46,8 @@ export async function postJson<T>(
   }
   return JSON.parse(text) as T;
 }
+
+/** Whether the service refused a change because another window writes the review. */
+export function isOtherWindow(error: unknown): boolean {
+  return error instanceof PresentRequestError && error.status === 409 && error.message.includes("\"other_window\"");
+}

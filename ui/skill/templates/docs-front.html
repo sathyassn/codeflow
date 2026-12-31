@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: docs-front. It answers: Where do I start?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/dp-front.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>{{Name of the docs}}</b><span class="cfc-quiet cfc-grow"></span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h1">{{What the reader can do, and how fast}}</h1><p class="cfc-lead">{{For whom it is, in one line}}</p></div>
+<div class="cfc-cols" data-cols="3"><div class="cfc-card" data-pad><i class="cfc-icon" data-icon="book-open-text" aria-hidden="true"></i><h2 class="cfc-h4">Learn</h2><span>{{first result, step by step}}</span></div><div class="cfc-card" data-pad><i class="cfc-icon" data-icon="hash" aria-hidden="true"></i><h2 class="cfc-h4">Look up</h2><span>{{every command and setting}}</span></div><div class="cfc-card" data-pad><i class="cfc-icon" data-icon="scale" aria-hidden="true"></i><h2 class="cfc-h4">Understand</h2><span>{{what was decided, and why}}</span></div></div>
+<section class="cfc-card" data-level="flat"><div class="cfc-card-h"><h2 class="cfc-h4">New</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>{{What is new}}</b><small>{{where to read}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{22 Dec}}</span></span></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

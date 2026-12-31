@@ -170,12 +170,17 @@ pub fn run(args: &FeedbackArgs) -> i32 {
             };
             match feedback::set_status(&root, id, &change) {
                 Ok(outcome) => {
-                    println!(
-                        "{id}  {} -> {}  {}",
-                        outcome.from,
-                        outcome.to,
+                    let style = codeflow_core::terminal::stdout_style();
+                    let mut line = codeflow_core::terminal::Line::new();
+                    line.text(&format!("{id}  "));
+                    line.token(&codeflow_core::terminal::record_token(&outcome.from, style));
+                    line.text(" -> ");
+                    line.token(&codeflow_core::terminal::record_token(&outcome.to, style));
+                    line.text(&format!(
+                        "  {}",
                         codeflow_core::git::display_path(&outcome.path)
-                    );
+                    ));
+                    println_line!(line);
                     0
                 }
                 Err(error) => {
@@ -322,6 +327,41 @@ fn new(root: &Path, topic: &str, source: &str, summary: &str) -> i32 {
     0
 }
 
+/// `feedback list --write`: the index, written only from items that pass
+/// the lint. Returns the exit code.
+fn write_feedback_index(root: &Path, tracked: bool, items: &[Item], topics: &[String]) -> i32 {
+    if !tracked {
+        eprintln!(
+            "error: {} does not exist; record an item with `codeflow feedback new` first",
+            feedback::FEEDBACK_DIR
+        );
+        return 1;
+    }
+    // The index is rendered from item frontmatter, so it is written
+    // only from items that pass the lint: a canonical id that matches
+    // its file and a listed topic, nothing that could inject Markdown.
+    let errors = feedback::lint(root).errors;
+    if !errors.is_empty() {
+        errors.iter().for_each(print_lint_error);
+        eprintln!(
+            "error: {} not written; fix the items `codeflow validate --docs` names first",
+            feedback::INDEX_PATH
+        );
+        return 1;
+    }
+    let index = feedback::render_index(items, topics);
+    match feedback::write_index(root, &index) {
+        Ok(()) => {
+            println!("wrote {}", feedback::INDEX_PATH);
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error}", error = shown(&error));
+            1
+        }
+    }
+}
+
 fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -> i32 {
     let topics = match feedback::topics(root) {
         Ok(topics) => topics,
@@ -352,36 +392,7 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
         return 1;
     }
     if write {
-        if !tracked {
-            eprintln!(
-                "error: {} does not exist; record an item with `codeflow feedback new` first",
-                feedback::FEEDBACK_DIR
-            );
-            return 1;
-        }
-        // The index is rendered from item frontmatter, so it is written
-        // only from items that pass the lint: a canonical id that matches
-        // its file and a listed topic, nothing that could inject Markdown.
-        let errors = feedback::lint(root).errors;
-        if !errors.is_empty() {
-            errors.iter().for_each(print_lint_error);
-            eprintln!(
-                "error: {} not written; fix the items `codeflow validate --docs` names first",
-                feedback::INDEX_PATH
-            );
-            return 1;
-        }
-        let index = feedback::render_index(&loaded.items, &topics);
-        return match feedback::write_index(root, &index) {
-            Ok(()) => {
-                println!("wrote {}", feedback::INDEX_PATH);
-                0
-            }
-            Err(error) => {
-                eprintln!("error: {error}", error = shown(&error));
-                1
-            }
-        };
+        return write_feedback_index(root, tracked, &loaded.items, &topics);
     }
     let selected: Vec<Item> = loaded
         .items
@@ -412,6 +423,7 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
         println!("feedback: no item matches");
         return 0;
     }
+    let style = codeflow_core::terminal::stdout_style();
     for (topic, members) in groups {
         // A topic is checkout text: a fixed label starts the line.
         println!("topic: {}", codeflow_core::git::display_line(&topic));
@@ -422,7 +434,14 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
                 format!("  in {}", item.placed_in.join(", "))
             };
             let title = shown(&item.title);
-            println!("  {}  {:<10}  {title}{placed}", item.id, item.status);
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text(&format!("  {}  ", item.id));
+            line.token_padded(
+                &codeflow_core::terminal::record_token(&item.status, style),
+                18,
+            );
+            line.text(&format!("  {title}{placed}"));
+            println_line!(line);
         }
     }
     0

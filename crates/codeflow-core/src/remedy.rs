@@ -314,6 +314,9 @@ catalog! {
     /// An open task that names no deliverables (sathyassn/codeflow#40).
     TASK_DELIVERABLES = Step::Edit("{path}"),
         "in {path}, list each output and its home under `## Deliverables` as `- <output>: <path>`, or name the path the task changes in its Description; a home not known yet is marked provisional with what decides it";
+    /// A new open record whose `## Estimate` plans by a day of its own (TSK-1837).
+    RECORD_OWN_DATE = Step::Edit("{path}"),
+        "in {path}, give the `## Estimate` as `- Remaining: <agent hours by scenario>` and `- Order: <task ids on the longest path>`, and move a day the user or an outside party set to `- Outside dates: <date>, set by <the user or the outside party>`";
     /// An open record with no filled Outcome section (TSK-435).
     RECORD_OUTCOME = Step::Edit("{path}"),
         "in {path}, add one line under `## Outcome`, between the Description (or Summary) and the Deliverables: after this merges, <who> can <do what>";
@@ -455,6 +458,9 @@ catalog! {
     /// An older record that breaks a rule its baseline exempts.
     RECORD_BASELINE_EXEMPT = Step::Edit("{path}"),
         "an older record keeps its baseline exemption, so this only warns; fix it in {path}, since its next status change applies the rules in full";
+    /// A work record with a presentation issue.
+    RECORD_SHAPE = Step::Edit("{path}"),
+        "edit {path} to include the details named in the warning";
 
     /// A range that introduces or edits the work-records baseline list.
     BASELINE_REVIEW = Step::Edit(".codeflow/project.toml"),
@@ -530,6 +536,12 @@ catalog! {
     /// A recursive delete of a registered worktree or a directory holding one.
     WORKTREE_DELETE = Step::Git("git worktree remove"),
         "commit or save the worktree's work, then remove it with `git worktree remove <path>`, which refuses while it holds uncommitted changes; remove a directory that holds worktrees only after each of them is removed";
+    /// A native file edit in another checkout of the same repository.
+    OTHER_CHECKOUT_WRITE = Step::Git("git worktree list"),
+        "a checkout is changed by the session that works in it: make a change in `{other}` from an interactive session started in that folder, and keep this session's edits under `{own}`; `git worktree list` names every checkout";
+    /// A native file edit whose checkout cannot be read.
+    OTHER_CHECKOUT_UNREAD = Step::Git("git worktree list"),
+        "`git worktree list` names every checkout; repair the one that cannot be read with `git worktree repair <path>`, or drop the record of a folder that is gone with `git worktree prune`";
     /// A hook binary built from other hook or policy sources than the tree's.
     JUDGE_SOURCE_DRIFT = Step::Codeflow("codeflow doctor"),
         "rebuild the hook binary from the current hook and policy sources (`cargo build -p codeflow-cli`) and rerun; `codeflow doctor` reports the binary the hooks run; until then a human decides whether this judgment stands";
@@ -598,6 +610,9 @@ catalog! {
     /// Emoji in a PR body.
     PR_EMOJI = Step::Codeflow("codeflow ci"),
         "remove emoji from the pull request body (charter §6.4); `codeflow ci --pr-body-file <body.md>` checks the new text";
+    /// A pull request citing identifiers that only resolve in a local ledger.
+    COORD_LEDGER_CITATION = Step::Codeflow("codeflow ci"),
+        "name the task, pull request or commit; `codeflow ci --pr-body-file <body.md>` checks the new text";
     /// A missing or empty PR body.
     PR_BODY_MISSING = Step::Codeflow("codeflow ci"),
         "write the pull request body from the PR template, then check it with `codeflow ci --pr-body-file <body.md>`";
@@ -731,10 +746,10 @@ catalog! {
     /// Git hooks another hook manager owns, whose stages do not call the
     /// codeflow shims.
     DOCTOR_HOOK_MANAGER = Step::Edit("{path}"),
-        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning, and a commit with a bad subject being refused confirms the calls run";
+        "make each hook named in {path} executable, calling its codeflow shim on a live line (its pre-commit hook runs `.codeflow/git-hooks/pre-commit \"$@\"`, and so on for {hooks}); `codeflow doctor --check hooks` then stops warning; confirm both hooks run on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must be refused under `git.commit_format` (or show a warning where the project lowers `git.commit_format` to `warn`), proving the commit-msg hook runs; delete the scratch branch afterwards";
     /// Manager hooks that name every shim: reading cannot show they run it.
     DOCTOR_HOOK_WIRING_UNSEEN = Step::Git("git commit"),
-        "confirm the hooks in {path} run the codeflow shims with a real git event: on a scratch branch, `git commit --allow-empty -m \"Bad subject.\"` must be refused under git.commit_format; `codeflow doctor` reads the hook files and cannot verify that they run";
+        "confirm the hooks in {path} run the codeflow shims with real git events on a scratch branch: stage a fresh text file with the conflict marker size that holds for its path (default seven `<` and a space, or the path's `conflict-marker-size` attribute), then `git commit -m \"chore: check the hooks\"` must be refused under `git.conflict_markers` (which blocks by default unless lowered in `.codeflow/policy.json`, and is off only before the first commit of a new project), proving the pre-commit hook runs; unstage and delete that file with `git reset HEAD -- <file>` and remove it; then `git commit --allow-empty -m \"unknown: check the hooks\"` (a type outside `git.commit_types`) must be refused under `git.commit_format` (or show a warning where the project lowers `git.commit_format` to `warn`), proving the commit-msg hook runs; delete the scratch branch afterwards; `codeflow doctor` reads the hook files and cannot verify that they run";
     /// Hooks in the common git dir that git stops running once the codeflow
     /// shims are wired: the adopter's choice; codeflow moves nothing.
     DOCTOR_GIT_DIR_HOOKS = Step::Edit("{path}"),
@@ -902,6 +917,9 @@ catalog! {
     /// A headless peer run.
     HEADLESS_PEER_RUN = Step::Codeflow("codeflow delegate"),
         "run the peer as an interactive seat instead: the other family's own CLI in a named Herdr tab, a Claude seat's turns tracked with `codeflow delegate` (cf-delegate; the rule is cf-model-orchestrator's resources/routing/transport.md). Text that only mentions a peer, such as a brief, a commit message or a pull request body, goes in a file written with the editor tool and passed by path (`git commit -F <file>`, `gh pr create --body-file <file>`, `gh api … -F body=@<file>`); a heredoc or inline string that names a peer with a headless flag is flagged by design whenever the line cannot be fully parsed, and the policy level decides whether it is refused; {enforcement} (policy security.headless_peer_runs)";
+    /// A command that ends programs by name or pattern (TSK-1830).
+    PROCESS_KILL = Step::Manual("end only a process that you started, by its number"),
+        "end only a process that you started, by its number: `kill <pid>` or `kill -TERM <pid>` with the number written literally, or `pkill -P <pid>` for the children of that one process; never take the numbers from `pgrep`, `pidof`, `xargs` or a variable; an inline program that starts commands and names such a program, in a comment too, is refused as a whole: write it in a file, or end the process by its number; {enforcement} (setting security.process_kill in `.codeflow/policy.json`: block, warn or off; a change takes effect only after the operator lands it on the default branch and fetches it)";
     /// A hook that could not evaluate and let the operation through.
     HOOK_UNEVALUATED = Step::Codeflow("codeflow doctor"),
         "fix the cause named above (a hook manager must pass git's arguments and stdin through to the codeflow shim), then rerun the git command; `codeflow doctor --check hooks` checks the hook wiring";

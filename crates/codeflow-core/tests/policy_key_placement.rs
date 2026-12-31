@@ -90,15 +90,10 @@ const LAST_RELEASE_TEMPLATE: &str = include_str!("fixtures/policy-last-release.j
 const GUARDED_FILES: [&str; 2] = ["assets/base/policy.json", ".codeflow/policy.json"];
 
 /// Keys opted in for this repository's own `.codeflow/policy.json` before the
-/// release that introduces them publishes. Each stays absent from
-/// `assets/base/policy.json`, so `codeflow update` never writes it to an
-/// adopter's policy; `.codeflow/policy.json` is still validated against the
-/// current schema. Remove an entry once `policy-schema-last-release.tsv`
-/// refreshes past the release that ships it.
-///
-/// - `git.agent_remote_urls`: TSK-1636 enables TSK-1479's agent fetch/push
-///   admission in this repository, whose CI builds `codeflow` from source.
-const INSTALLED_POLICY_ONLY_KEYS: [&str; 1] = ["git.agent_remote_urls"];
+/// release that introduces them publishes. Empty while
+/// `policy-schema-last-release.tsv` covers every key `.codeflow/policy.json`
+/// sets.
+const INSTALLED_POLICY_ONLY_KEYS: [&str; 0] = [];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -142,8 +137,8 @@ fn kind_problem(kind: &str, value: &Value) -> Option<String> {
             .as_array()
             .is_some_and(|items| items.iter().all(Value::is_string)),
         "string" => value.is_string(),
-        "profiles" | "retry-entries" => value.is_array(),
-        "mapping" => value.is_object(),
+        "profiles" | "retry-entries" | "path-rules" => value.is_array(),
+        "mapping" | "content-rule" => value.is_object(),
         "deprecated" => true,
         _ => {
             let allowed = kind
@@ -293,6 +288,8 @@ fn the_pinned_schema_is_well_formed() {
                 "profiles",
                 "mapping",
                 "retry-entries",
+                "path-rules",
+                "content-rule",
                 "deprecated"
             ]
             .contains(kind)

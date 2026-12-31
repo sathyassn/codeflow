@@ -47,6 +47,11 @@ npm run check:figures
 operator's active browser. Set `CF_PRESENT_BROWSER` when the qualified browser
 is not in one of the explicit platform locations in the script.
 
+Every check starts Chrome or Chromium with its sandbox, through
+`scripts/browser-start.mjs`. Where the machine does not allow that, the check
+does not try again without it: its last line counts the part as not run, and it
+ends with exit code 3.
+
 The checks that drive the real binary (`check:entities`, `check:figures`,
 `check:forms`, `check:matrix` and `check:real-browser`) use
 `CF_PRESENT_CODEFLOW` when it is set, else the debug build in

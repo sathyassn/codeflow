@@ -17,6 +17,67 @@ export async function engineOptions(name, home, platform = process.platform) {
   return { env: { ...process.env, MOZ_APP_DATA: folder, MOZ_LOCAL_APP_DATA: folder } };
 }
 
+/** What a check says when the browser may not start with its protection. */
+export const NOT_RUN = "not run: this machine does not let the browser start with its protection";
+/** The exit code of a check in which a part did not run: neither 0 nor a failure's 1. */
+export const NOT_RUN_EXIT = 3;
+const NOT_RUN_CODE = "CF_PRESENT_BROWSER_NOT_PROTECTED";
+// Playwright's own heading for it, then what Chromium writes on Linux.
+const REFUSED = /Chromium sandboxing failed!|No usable sandbox!|Failed to move to new namespace/u;
+
+/** Whether `error` says that a browser may not start with its protection. */
+export function isNotRun(error) {
+  return error?.code === NOT_RUN_CODE;
+}
+
+// Playwright starts Chromium without its sandbox unless it is told otherwise,
+// so every start of Chrome or Chromium goes through here. The option comes
+// last: no caller can turn it off. A start the machine refuses is named and
+// never tried without it.
+async function protectedStart(engine, start, options, host) {
+  if (engine.name() !== "chromium") return await start({ headless: true, ...options });
+  try {
+    return await start({ headless: true, ...options, chromiumSandbox: true });
+  } catch (error) {
+    if (!REFUSED.test(String(error?.message ?? error))) throw error;
+    endAsNotRun(host);
+    throw Object.assign(new Error(NOT_RUN, { cause: error }), { code: NOT_RUN_CODE });
+  }
+}
+
+/** Starts one headless engine with its protection. */
+export function startBrowser(engine, options = {}, host = process) {
+  return protectedStart(engine, (given) => engine.launch(given), options, host);
+}
+
+/** Starts one headless engine with its protection on the profile folder `profile`. */
+export function startBrowserProfile(engine, profile, options = {}, host = process) {
+  return protectedStart(engine, (given) => engine.launchPersistentContext(profile, given), options, host);
+}
+
+/** The last line of a check in which `parts` did not run. */
+export function notRunLine(parts, passed = 0) {
+  return `cf-present browser check is not complete, ${passed} passed, ${parts.length} not run (${parts.join(", ")}: ${NOT_RUN})\n`;
+}
+
+// A check that ends on the refusal ends with that line and its own exit code
+// instead of a stack trace. Any other error, a failed cleanup after the
+// refusal included, is printed and stays a failure.
+let ending = false;
+function endAsNotRun(host) {
+  if (ending && host === process) return;
+  if (host === process) ending = true;
+  host.once("uncaughtException", (error) => {
+    if (isNotRun(error)) {
+      host.stdout.write(notRunLine(["Chrome"]));
+      host.exit(NOT_RUN_EXIT);
+    } else {
+      host.stderr.write(`${error?.stack ?? error}\n${error instanceof AggregateError ? error.errors.map((inner) => `${inner?.stack ?? inner}\n`).join("") : ""}`);
+      host.exit(1);
+    }
+  });
+}
+
 /**
  * Starts a Playwright engine other than the check's own Chromium and, when the
  * start fails or times out, throws an error that names the browser, its
@@ -32,6 +93,7 @@ export async function engineOptions(name, home, platform = process.platform) {
  * the launch error as its cause.
  */
 export async function launchOrExplain(name, engine, options, host = {}) {
+  if (name === "chromium") throw new Error("Chromium starts through startBrowser, with its protection");
   const now = host.now ?? Date.now;
   const started = now();
   try {

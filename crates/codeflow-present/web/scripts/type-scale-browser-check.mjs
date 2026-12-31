@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowser } from "./browser-start.mjs";
 import { installedChrome } from "./browser-executables.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 
@@ -109,7 +110,7 @@ try {
   if (sessionId === null) throw new Error(`could not parse present open output: ${opened}`);
 
   const replacement = stylesFrom === null ? null : ["styles.css", "figure.css"].map((name) => execFileSync("git", ["show", `${stylesFrom}:crates/codeflow-present/web/src/${name}`], { cwd: repoRoot, encoding: "utf8" })).join("\n");
-  browser = await chromium.launch({ executablePath: await installedChrome(), headless: true });
+  browser = await startBrowser(chromium, { executablePath: await installedChrome() });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   for (const mode of ["light", "dark"]) {
     const exported = join(root, `type-scale-${mode}.html`);

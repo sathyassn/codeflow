@@ -30,6 +30,7 @@ fn codeflow(dir: &Path, args: &[&str]) -> Output {
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)
+        .env("CODEFLOW_HOOK_BINARY", env!("CARGO_BIN_EXE_codeflow"))
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@example.com")
         .env("GIT_COMMITTER_NAME", "Test")
@@ -76,6 +77,14 @@ fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).to_string()
 }
 
+/// The loud no-op banner's first words, with the sign from the terminal
+/// contract as piped output shows it.
+fn warning_banner() -> String {
+    let warning = codeflow_core::terminal::Sign::NeedsYou
+        .with_word("Warning", codeflow_core::terminal::Style::Plain);
+    format!("{}: codeflow test had nothing to run", warning.as_str())
+}
+
 fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
@@ -92,7 +101,7 @@ fn test_command_no_stack_is_loud_no_op_exit_zero() {
     let output = codeflow(dir.path(), &["test"]);
     assert_eq!(output.status.code(), Some(0), "no-stack must exit 0");
     let err = stderr(&output);
-    assert!(err.contains("WARNING"), "must warn loudly: {err}");
+    assert!(err.contains(&warning_banner()), "must warn loudly: {err}");
     assert!(err.contains("No tests were executed"), "loud no-op: {err}");
 }
 
@@ -111,7 +120,7 @@ fn test_command_strict_no_stack_exits_nonzero_with_banner() {
     );
     let err = stderr(&output);
     assert!(
-        err.contains("WARNING"),
+        err.contains(&warning_banner()),
         "banner still printed under strict: {err}"
     );
     assert!(
@@ -163,7 +172,7 @@ fn test_command_configured_stack_runs_and_gates() {
     assert_eq!(pass.status.code(), Some(0), "stderr: {}", stderr(&pass));
     let out = stdout(&pass);
     assert!(out.contains("gate: ok"), "per-target line: {out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(
         !stderr(&pass).contains("WARNING"),
         "configured stack must not warn"
@@ -177,7 +186,12 @@ fn test_command_configured_stack_runs_and_gates() {
     );
     let fail = codeflow(dir.path(), &["test"]);
     assert_eq!(fail.status.code(), Some(1));
-    assert!(stdout(&fail).contains("gate: FAILED"));
+    let failed = codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::Style::Plain);
+    let out = stdout(&fail);
+    assert!(
+        out.contains(&format!("target gate: {} (exit 7", failed.as_str())),
+        "{out}"
+    );
 }
 
 #[test]
@@ -290,6 +304,57 @@ fn validate_docs_clean_graph_exits_zero() {
 }
 
 #[test]
+fn validate_docs_blocks_on_presentation_and_counts_warnings() {
+    let dir = clean_docs_repo();
+    let epic = "project-management/epics/EPC-001.md";
+    write(
+        dir.path(),
+        epic,
+        "---\nid: EPC-001\ntitle: '{PLACEHOLDER}'\nstatus: planning\nwork_type: feat\ncapabilities: [CAP-001]\nadrs: [ADR-0001]\n---\n",
+    );
+    let adr = "docs/decisions/ADR-0001-stack.md";
+    write(
+        dir.path(),
+        adr,
+        "---\nid: ADR-0001\ntitle: stack\nstatus: accepted\n---\n\nSee FU-001.\n",
+    );
+
+    for args in [vec!["validate", "--docs"], vec!["validate", epic, "--docs"]] {
+        let output = codeflow(dir.path(), &args);
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{err}");
+        for message in [
+            "unfilled template sentinel",
+            "missing required section",
+            "FU-001",
+        ] {
+            assert!(
+                err.lines()
+                    .any(|line| line.contains("error:") && line.contains(message)),
+                "{message}: {err}"
+            );
+        }
+        let warnings: Vec<_> = err
+            .lines()
+            .filter(|line| line.starts_with("validate --docs: warning: "))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{err}");
+        assert!(
+            warnings[0].contains(epic) && warnings[0].contains("no filled `## Outcome`"),
+            "{err}"
+        );
+        assert_eq!(
+            err.lines().last(),
+            Some("! Warning  validate --docs: 1 warning(s)"),
+            "{err}"
+        );
+    }
+    let plain = codeflow(dir.path(), &["validate", epic]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert!(stderr(&plain).contains("error: body: missing required section"));
+}
+
+#[test]
 fn validate_docs_dangling_epic_ref_exits_one_with_file_line() {
     let dir = clean_docs_repo();
     // Add a capability entry pointing at a nonexistent epic.
@@ -308,6 +373,142 @@ fn validate_docs_dangling_epic_ref_exits_one_with_file_line() {
     assert!(
         err.contains("docs/capabilities.md:") && err.contains("EPC-404"),
         "file:line-style message expected: {err}"
+    );
+}
+
+#[test]
+fn validate_docs_reports_warnings_alongside_a_blocking_status() {
+    let dir = clean_docs_repo();
+    write(
+        dir.path(),
+        "project-management/epics/EPC-001.md",
+        "---\nid: EPC-001\ntitle: flow\nstatus: unknown\nwork_type: feat\ncapabilities: [CAP-001]\nadrs: [ADR-0001]\n---\n",
+    );
+
+    let output = codeflow(dir.path(), &["validate", "--docs"]);
+    let err = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("error: project-management/epics/EPC-001.md: status:"),
+        "{err}"
+    );
+    assert!(
+        err.contains("error: project-management/epics/EPC-001.md: body: missing required section"),
+        "{err}"
+    );
+    assert!(
+        err.contains(
+            "warning: project-management/epics/EPC-001.md: outcome: open record has no filled `## Outcome`"
+        ),
+        "{err}"
+    );
+    assert!(err.lines().last().unwrap().ends_with("warning(s)"), "{err}");
+}
+
+#[test]
+fn validate_docs_blocks_on_input_that_cannot_be_parsed() {
+    let dir = clean_docs_repo();
+    write(
+        dir.path(),
+        "project-management/epics/EPC-001.md",
+        "---\nid: [EPC-001\n---\n",
+    );
+    let output = codeflow(dir.path(), &["validate", "--docs"]);
+    let err = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.lines().any(|line| line.contains("error:")
+            && line.contains("EPC-001.md")
+            && line.contains("yaml error")),
+        "{err}"
+    );
+}
+
+#[test]
+fn validate_docs_blocks_on_invalid_policy_and_unreadable_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    write(dir.path(), "project-management", "not a directory\n");
+    write(
+        dir.path(),
+        ".codeflow/policy.json",
+        r#"{"git":{"comit_format":"warn"}}"#,
+    );
+    let output = codeflow(dir.path(), &["validate", "--docs"]);
+    let err = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(err.contains("cannot read work record inventory"), "{err}");
+    assert!(err.contains("unknown key git.comit_format"), "{err}");
+}
+
+#[test]
+fn validate_docs_blocks_on_lifecycle_shape_with_or_without_since() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let blocked = "project-management/tasks/TSK-001.md";
+    let record = "---\nid: TSK-001\nstatus: blocked\nwork_type: feat\nintegration_target: main\ndepends_on: []\n---\n\n## Acceptance Criteria\n\n- [ ] AC-1 keep working\n";
+    write(dir.path(), blocked, record);
+    write(
+        dir.path(),
+        "project-management/tasks/TSK-002.md",
+        "---\nid: TSK-002\nstatus: cancelled\nwork_type: feat\nstandalone_reason: cancelled separately\nintegration_target: main\n---\n",
+    );
+    write(
+        dir.path(),
+        "project-management/tasks/TSK-003.md",
+        "---\nid: TSK-003\ntitle: Await selection\nstatus: blocked\nwork_type: feat\nstandalone_reason: independent decision\nintegration_target: main\nawaiting_selection: README.md\n---\n\n## Blocker\n\n- reason: pending\n- owner: primary\n- revisit: later\n",
+    );
+
+    for args in [
+        vec!["validate", "--docs"],
+        vec!["validate", "--docs", "--since", "HEAD"],
+    ] {
+        let output = codeflow(dir.path(), &args);
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(1), "{err}");
+        for message in [
+            "needs a `## Blocker`",
+            "needs Closeout lines",
+            "without a checkbox",
+            "its `## Blocker` reason is",
+            "its `## Blocker` revisit event is",
+            "title: required field is missing",
+            "standalone_reason: required",
+        ] {
+            assert!(
+                err.lines()
+                    .any(|line| line.contains("error:") && line.contains(message)),
+                "{message}: {err}"
+            );
+        }
+    }
+
+    let strict = codeflow(dir.path(), &["validate", "--since", "HEAD"]);
+    assert_eq!(strict.status.code(), Some(1));
+    assert!(stderr(&strict)
+        .lines()
+        .any(|line| line.contains("error:") && line.contains("needs a `## Blocker`")));
+
+    git(dir.path(), &["add", "--", blocked]);
+    git(
+        dir.path(),
+        &["commit", "-m", "docs: record the blocked task"],
+    );
+    write(
+        dir.path(),
+        blocked,
+        &record.replace("status: blocked", "status: complete"),
+    );
+    let output = codeflow(dir.path(), &["validate", "--docs", "--since", "HEAD"]);
+    let err = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("status blocked -> complete is refused"),
+        "{err}"
+    );
+    assert!(
+        err.contains("a complete record needs an acceptance block"),
+        "{err}"
     );
 }
 
@@ -396,7 +597,7 @@ fn integrate_lands_branch_and_prints_report() {
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
     let out = stdout(&output);
     assert!(out.contains("integrated 'feat/x' into 'main'"), "{out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(dir.path().join("feature.txt").exists(), "merge landed");
 }
 

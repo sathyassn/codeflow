@@ -2,12 +2,16 @@
 //! hours, never in seconds or an undefined session unit.
 
 use super::{OutcomeReport, Point, Started, TaskOutcome};
-use crate::state_words::record_label;
+use crate::terminal::{self, Style, StyledBlock};
 
 pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
-    // Record titles and paths are quoted: each `writeln!` is one line
-    // under the block rule (TSK-388).
-    let mut out = crate::git::TextBlock::new();
+    styled(report, Style::Plain).to_text_block()
+}
+
+pub(super) fn styled(report: &OutcomeReport, style: Style) -> StyledBlock {
+    // Record titles and paths are quoted: each `writeln!` / `line` is under
+    // the block rule (TSK-388).
+    let mut out = StyledBlock::new();
     let _ = writeln!(out, "estimate outcomes: {}", report.adoption);
     let t = &report.thresholds;
     let _ = writeln!(
@@ -23,22 +27,20 @@ pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
         let _ = writeln!(out, "forecast: {path} ({joined} task(s) joined)");
     }
     if report.tasks.is_empty() {
-        let _ = writeln!(
-            out,
-            "tasks: no task record that is {} or {} matches",
-            record_label("complete"),
-            record_label("cancelled")
-        );
+        out.line(|l| {
+            l.text("tasks: no task record that is ");
+            l.token(&terminal::record_token("complete", style));
+            l.text(" or ");
+            l.token(&terminal::record_token("cancelled", style));
+            l.text(" matches");
+        });
     }
     for task in &report.tasks {
-        let _ = writeln!(
-            out,
-            "{} {} {}: {}",
-            task.task_id,
-            task.work_type,
-            record_label(&task.status),
-            task.title
-        );
+        out.line(|l| {
+            l.text(&format!("{} {} ", task.task_id, task.work_type));
+            l.token(&terminal::record_token(&task.status, style));
+            l.text(&format!(": {}", task.title));
+        });
         line(&mut out, "planned", task.planned.as_ref());
         match &task.started {
             Some(Started::Known(point)) => line(&mut out, "started", Some(point)),
@@ -123,7 +125,7 @@ fn summary(task: &TaskOutcome) -> Vec<String> {
     parts
 }
 
-fn line(out: &mut crate::git::TextBlock, label: &str, point: Option<&Point>) {
+fn line(out: &mut StyledBlock, label: &str, point: Option<&Point>) {
     let text = point.map_or_else(|| "not found in history".to_string(), describe);
     let _ = writeln!(out, "  {label:<10} {text}");
 }

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: explainer. It answers: How does it work?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Explained}}</b><span class="cfc-quiet cfc-grow">{{subject}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{The one thing to understand, as a sentence}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-level="up" data-pad><figure class="cfc-fig"><svg viewBox="0 0 360 96" role="img" aria-label="{{What the picture says, in one sentence}}"><rect class="nd" x="4" y="22" width="120" height="50" rx="12"/><text x="64" y="52" text-anchor="middle">{{First}}</text><path class="ar" d="M130 47H220m-8-6 8 6-8 6"/><rect class="nd" x="228" y="22" width="126" height="50" rx="12" style="stroke:var(--cf-accent)"/><text x="291" y="52" text-anchor="middle">{{Then}}</text></svg><details class="cfc-twin"><summary>Show as table</summary><div class="cfc-scroll"><table class="cfc-tbl"><caption class="cfc-vh">The same in words</caption><thead><tr><th scope="col">Step</th><th scope="col">What happens</th></tr>
+</thead><tbody><tr><th scope="row">{{First}}</th><td>{{what}}</td></tr>
+<tr><th scope="row">{{Then}}</th><td>{{what}}</td></tr>
+</tbody></table>
+</div></details>
+</figure>
+</section>
+<div class="cfc-cols" data-cols="3"><div class="cfc-card" data-pad data-level="flat"><h2 class="cfc-h4">Without it</h2><span>{{one short sentence}}</span></div><div class="cfc-card" data-pad data-level="flat"><h2 class="cfc-h4">The rule</h2><span>{{one short sentence}}</span></div><div class="cfc-card" data-pad data-level="flat"><h2 class="cfc-h4">The limit</h2><span>{{one short sentence}}</span></div></div>
+</main>
+</body>
+</html>

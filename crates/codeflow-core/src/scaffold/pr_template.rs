@@ -359,9 +359,24 @@ pub fn diagnose(
     kept: &KeptTemplate,
     policy_created: bool,
 ) -> Result<Diagnosis, ScaffoldError> {
-    let (text, original, policy) = read_policy(root)?;
+    let text = policy_text(root)?;
+    let (diagnosis, edited) = diagnosed(&text, kept, policy_created)?;
+    if let Some(edited) = edited {
+        write_beneath_root(root, POLICY, edited.as_bytes())?;
+    }
+    Ok(diagnosis)
+}
+
+/// The diagnosis against the policy `text`, and the text [`diagnose`] writes
+/// when it records one. Writes nothing.
+pub(super) fn diagnosed(
+    text: &str,
+    kept: &KeptTemplate,
+    policy_created: bool,
+) -> Result<(Diagnosis, Option<String>), ScaffoldError> {
+    let (original, policy) = parse_policy(text)?;
     if let Some(mapping) = &policy.git.pr_section_mapping {
-        return Ok(Diagnosis::Recorded(mapping.state));
+        return Ok((Diagnosis::Recorded(mapping.state), None));
     }
     let mut required = policy.git.pr_required_sections.clone();
     for code in &policy.git.pr_code_sections {
@@ -370,7 +385,7 @@ pub fn diagnose(
         }
     }
     let Some(mapping) = propose(&required, &kept.headings) else {
-        return Ok(Diagnosis::Satisfied);
+        return Ok((Diagnosis::Satisfied, None));
     };
     let unmatched: Vec<String> = required
         .iter()
@@ -383,7 +398,7 @@ pub fn diagnose(
         .get("git")
         .and_then(|g| g.get("pr_sections"))
         .is_some();
-    let mut edited = text.clone();
+    let mut edited = text.to_string();
     let mut expected = original.clone();
     if original.get("git").is_none() {
         // A sparse policy (`{}`, or sections other than `git`) is valid and
@@ -417,17 +432,26 @@ pub fn diagnose(
     expected["git"]["pr_section_mapping"] = value;
     let edited =
         json_edit::verified(edited, &expected).ok_or_else(|| edit_error("pr_section_mapping"))?;
-    write_beneath_root(root, POLICY, edited.as_bytes())?;
-    Ok(Diagnosis::Diagnosed { mapping, unmatched })
+    Ok((Diagnosis::Diagnosed { mapping, unmatched }, Some(edited)))
 }
 
 /// The policy file's text, parsed value and typed view, read without
 /// following a symlink.
 fn read_policy(root: &Path) -> Result<(String, Value, Policy), ScaffoldError> {
-    let text = read_beneath_root(root, POLICY)?.ok_or_else(|| {
-        ScaffoldError::invalid(Shown::path(POLICY), Shown::fixed("no policy file"))
-    })?;
-    let original: Value = serde_json::from_str(&text).map_err(|e| {
+    let text = policy_text(root)?;
+    let (original, policy) = parse_policy(&text)?;
+    Ok((text, original, policy))
+}
+
+/// The policy file's text, read without following a symlink.
+fn policy_text(root: &Path) -> Result<String, ScaffoldError> {
+    read_beneath_root(root, POLICY)?
+        .ok_or_else(|| ScaffoldError::invalid(Shown::path(POLICY), Shown::fixed("no policy file")))
+}
+
+/// A policy text's parsed value and typed view.
+fn parse_policy(text: &str) -> Result<(Value, Policy), ScaffoldError> {
+    let original: Value = serde_json::from_str(text).map_err(|e| {
         ScaffoldError::invalid(
             Shown::path(POLICY),
             Shown::place(&crate::scaffold::ParsePlace::json(&e)),
@@ -435,13 +459,13 @@ fn read_policy(root: &Path) -> Result<(String, Value, Policy), ScaffoldError> {
     })?;
     // A typed parse error quotes the offending value, so only its place
     // reaches the report (TSK-1029).
-    let policy: Policy = serde_json::from_str(&text).map_err(|error| {
+    let policy: Policy = serde_json::from_str(text).map_err(|error| {
         ScaffoldError::invalid(
             Shown::path(POLICY),
             Shown::place(&crate::scaffold::ParsePlace::json(&error)),
         )
     })?;
-    Ok((text, original, policy))
+    Ok((original, policy))
 }
 
 fn edit_error(key: &'static str) -> ScaffoldError {

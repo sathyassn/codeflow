@@ -268,6 +268,73 @@ fn task_target_selects_base_from_flag_ci_or_checkout() {
     }
 }
 
+/// Platform, 2026-12-28: a one-commit task branch cut from main, whose
+/// record still names an old epic line that main has long passed, was
+/// compared with every commit since the line forked and timed out. The
+/// merge-base with main is newer than the merge-base with the line, so the
+/// run says so at once, warns, and takes main as the base.
+#[test]
+fn a_declared_target_far_behind_main_warns_and_main_is_the_base() {
+    const MAIN_COMMITS: usize = 150;
+    let f = Line::new();
+    f.write("line.md", "Line notes.\n");
+    let line_tip = f.commit("docs: line notes");
+    f.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{LINE}"),
+        &line_tip,
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    // Main's own work lands a task record with each commit, as it does in
+    // the real history, so the old base made every one of them judged.
+    let task =
+        std::fs::read_to_string(f.root().join("project-management/tasks/TSK-001.md")).unwrap();
+    for n in 0..MAIN_COMMITS {
+        let id = format!("TSK-{}", 100 + n);
+        f.write(
+            &format!("project-management/tasks/{id}.md"),
+            &task
+                .replace("TSK-001", &id)
+                .replace(
+                    "epic_id: EPC-001",
+                    "epic_id: null\nstandalone_reason: Main work",
+                )
+                .replace(
+                    &format!("integration_target: {LINE}"),
+                    "integration_target: main",
+                ),
+        );
+        f.commit(&format!("docs: plan main work {n}"));
+    }
+    f.git(&["push", "-q", "origin", "main"]);
+    let main = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["switch", "-qc", "task/TSK-001-work"]);
+    f.write("work.md", "Task notes.\n");
+    f.commit("docs: task notes");
+    let out = ci(&f, &[], None);
+    let text = output(&out);
+    let step = text
+        .lines()
+        .find(|line| line.contains("step work-records:") && !line.contains("starting"))
+        .unwrap_or("step work-records: no line");
+    eprintln!("far-behind target, {MAIN_COMMITS} main commits: {step}");
+    assert!(
+        text.contains(&format!(
+            "branch declared target '{LINE}': the target of this record is far behind main; correct integration_target in TSK-001"
+        )),
+        "{text}"
+    );
+    assert!(text.contains(&format!("range {}..", &main[..8])), "{text}");
+    assert!(
+        !text.contains(&format!("range {}..", &line_tip[..8])),
+        "{text}"
+    );
+    assert!(
+        text.contains("— 1 non-merge commit(s), 0 merge(s)"),
+        "{text}"
+    );
+}
+
 #[test]
 fn unresolved_declared_target_warns_before_findings() {
     let f = Line::new();
@@ -288,6 +355,12 @@ fn unresolved_declared_target_warns_before_findings() {
         .find("declared target 'integration/EPC-001-missing' does not resolve")
         .expect(&text);
     assert!(text[warning..].contains("--base"), "{text}");
+    assert!(
+        text.contains(
+            "the target of this record no longer exists; correct integration_target in TSK-001"
+        ),
+        "{text}"
+    );
     assert!(
         text.contains("policy protected branches (fallback)"),
         "{text}"
@@ -1331,6 +1404,13 @@ fn base_variables_with_revision_syntax_are_ignored() {
 fn malformed_main_beside_a_target() -> (Line, String, String) {
     let f = Line::new();
     f.git(&["switch", "-q", "main"]);
+    // The subject style only warns as shipped; the malformed commit must
+    // block, so this project sets it to block.
+    f.write(
+        ".codeflow/policy.json",
+        "{\"schema_version\":1,\"git\":{\"product_paths\":[\"src/**\"],\"test_gate_on_push\":\"off\",\"commit_format\":\"block\"}}\n",
+    );
+    f.commit("chore: block the commit format");
     f.git(&["switch", "-qc", "release-line"]);
     f.write("release.md", "Release work.\n");
     let target = f.commit("docs: add release work");

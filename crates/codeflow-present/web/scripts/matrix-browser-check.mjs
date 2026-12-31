@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowserProfile } from "./browser-start.mjs";
 import { LIKENESS_FLOOR, NEARBY_OFFSETS, REGISTRATION_SLACK, gridShape, inkGrid, likeness, placed } from "./likeness.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 import { storedNotes } from "./stored-notes.mjs";
@@ -105,9 +106,8 @@ try {
   if (!sessionId || !bootstrap) throw new Error(`could not parse present open output: ${opened}`);
   const port = JSON.parse(run(["present", "list"]))[0]?.service_port;
 
-  context = await chromium.launchPersistentContext(join(root, "profile"), {
+  context = await startBrowserProfile(chromium, join(root, "profile"), {
     executablePath: await findBrowser(),
-    headless: true,
     viewport: { width: 1280, height: 900 },
     args: ["--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-sync", "--no-default-browser-check", "--no-first-run"],
   });
@@ -656,7 +656,8 @@ try {
   }
   assert.ok(html.includes("data-cf-block-id=\"prose\""), "lifecycle, export: lost the document");
   // An unsent note is kept in this tab's session storage until the service
-  // reports the session closed; then the draft is dropped (B6 as amended).
+  // reports the session closed; then the tab's copy is dropped (B6 as
+  // amended), and the service keeps the draft with the session (A1).
   // close stops the service, so no page of the closed session can load again;
   // the dropped key is what a reload would read.
   await page.bringToFront();

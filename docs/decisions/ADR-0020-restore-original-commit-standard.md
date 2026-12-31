@@ -269,3 +269,37 @@ This ships with 4.3.0.
 
 What this costs: a project that wants the relief has to ask for it, so some
 projects keep refusals they do not need until somebody reads the note.
+
+## Note (2026-12-29): a minor release keeps 4.3.1's discipline
+
+4.4.0 keeps `git.root_checkout_commits`, `git.commit_format`,
+`git.ai_attribution` and `git.commit_emoji` at `block` by default, as in
+4.3.1. New projects receive `git.pr_one_task` at `block`, while existing
+projects that omit the key keep `warn`. That rule judges a pull request
+body, so an explicit `block` refuses only where `codeflow ci` classifies a
+pull request: in the hosted check of a pull request, or when `codeflow ci`
+is given the body.
+
+- At a push, 4.4.0 refuses more than 4.3.1: rules at `block` stop the push
+  also when `git.test_gate_on_push` is `warn`, `off` or `allow`, and so does
+  a range check that gives no verdict. A missing required footer keeps its
+  own level at a push, as in 4.3.1, so there it can warn or not show at all
+  while CI refuses it.
+
+- The commit type and the breaking-change marks follow `git.commit_format`,
+  as in 4.3.1. At `warn` an unknown type is noted and the commit goes on.
+- `git.commit_length` stays never stricter than a `git.commit_format` the
+  file sets. In a file without that key an explicit length level applies as
+  written, since the default is `block`.
+- A check 4.3.1 did not have warns by default. A project sets it to `block`.
+- The rule holds in the other direction too: what 4.3.1 refused in git,
+  commit, task, record, validation, waiver and journey discipline stays
+  refused in 4.4.0. An unclassified pull request without a valid `Task:` line,
+  a coordination ledger id in a pull request body or record, and a criterion
+  taken out of a task without a reason in the pull request body all stay
+  refused.
+- `crates/codeflow-cli/tests/last_release_compat.rs` runs projects with the
+  settings of the last release through the new binary on every run. It runs
+  them through the 4.3.1 program only in a test enabled on its own
+  (`CODEFLOW_LAST_RELEASE_BIN` and `--include-ignored`). Together they hold
+  this rule in both directions.

@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowserProfile } from "./browser-start.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,9 +93,8 @@ try {
   const bootstrap = opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];
   if (!sessionId || !bootstrap) throw new Error(`could not parse present open output: ${opened}`);
 
-  context = await chromium.launchPersistentContext(join(root, "profile"), {
+  context = await startBrowserProfile(chromium, join(root, "profile"), {
     executablePath: await findBrowser(),
-    headless: true,
     viewport: { width: 1280, height: 900 },
     args: ["--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-sync", "--no-default-browser-check", "--no-first-run"],
   });
@@ -272,12 +272,12 @@ try {
   // Reviews: delivery and acknowledgment are shown apart in the rail.
   {
     const post = (eventId) => page.evaluate(async ({ eventId, sessionId }) => {
-      const response = await fetch("/app/api/reviews", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-CF-Present": "1" },
-        body: JSON.stringify({ event_id: eventId, session_id: sessionId, revision: 1, verdict: "approve", notes: [] }),
-      });
+      // The page writes this review; the check takes the writing to send
+      // as it would (one window writes), then gives it up.
+      const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
+      const { writer } = await (await call("/app/api/draft/claim", { force: true })).json();
+      const response = await call("/app/api/reviews", { writer, event_id: eventId, session_id: sessionId, revision: 1, verdict: "approve", notes: [] });
+      await call("/app/api/draft/release", { writer });
       return response.status;
     }, { eventId, sessionId });
     const [acked, unacked] = [crypto.randomUUID(), crypto.randomUUID()];

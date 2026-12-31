@@ -109,11 +109,15 @@ async function firstPressWithoutMove(page, comment) {
     // look comes before Comment mode starts, so nothing stands between the
     // frame leaving hit-testing and the press.
     const before = await page.evaluate((p) => {
-      const seen = { downs: [] };
+      const seen = { downs: [], ups: [] };
       window.__cfFirstPress = seen;
       addEventListener("pointerdown", (event) => {
         const t = event.target;
         seen.downs.push(`(${event.clientX}, ${event.clientY}) on ${t?.id || t?.tagName}`);
+      }, { capture: true });
+      addEventListener("pointerup", (event) => {
+        const t = event.target;
+        seen.ups.push(`(${event.clientX}, ${event.clientY}) on ${t?.id || t?.tagName}`);
       }, { capture: true });
       addEventListener("blur", () => { seen.blurred = document.activeElement?.tagName ?? "none"; }, { once: true });
       const at = document.elementFromPoint(p.x, p.y);
@@ -123,7 +127,10 @@ async function firstPressWithoutMove(page, comment) {
     await comment.focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents === "none");
+    // A hand holds a press for tens of milliseconds. Released within 2 ms of
+    // the press, the release could still go into the frame, which no hand does.
     await page.mouse.down();
+    await new Promise((resolve) => { setTimeout(resolve, 80); });
     await page.mouse.up();
     const chip = page.getByTestId("float-chip");
     await chip.waitFor({ timeout: 2000 }).catch(async () => {
@@ -135,11 +142,12 @@ async function firstPressWithoutMove(page, comment) {
           const r = el.getBoundingClientRect();
           return `${getComputedStyle(el).visibility} ${getComputedStyle(el).display} at (${Math.round(r.left)}, ${Math.round(r.top)}) ${Math.round(r.width)}x${Math.round(r.height)}`;
         });
-        const seen = window.__cfFirstPress ?? { downs: [] };
+        const seen = window.__cfFirstPress ?? { downs: [], ups: [] };
         return [
           `element at the point now: ${at?.id || at?.tagName || "nothing"}`,
           `frame pointer-events ${getComputedStyle(frame).pointerEvents}, box (${Math.round(box.left)}, ${Math.round(box.top)}) ${Math.round(box.width)}x${Math.round(box.height)}`,
           `pointerdown received by the page: ${seen.downs.length ? seen.downs.join("; ") : "none"}`,
+          `pointerup received by the page: ${seen.ups.length ? seen.ups.join("; ") : "none"}`,
           `window blur: ${seen.blurred ? `yes, active element then ${seen.blurred}` : "no"}`,
           `active element: ${document.activeElement?.id || document.activeElement?.tagName || "none"}`,
           `chips in the page: ${chips.length ? chips.join("; ") : "none"}`,

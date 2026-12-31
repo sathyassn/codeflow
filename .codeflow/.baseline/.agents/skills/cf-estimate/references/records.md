@@ -72,7 +72,7 @@ most are Medium or Hard, an Easy task usually belongs with a sibling that
 shares its cause, code path or proof, and a Very Hard task is split before
 claim. Every task carries its own outcome and proof. An epic is one coherent
 outcome built from meaningful Medium-to-Hard tasks, small enough that its
-finished part reaches main within a few days through checkpoint PRs; about 5
+finished part reaches main as soon as it is ready, through checkpoint PRs; about 5
 to 10 tasks is a reference point for that, not a rule.
 
 A later revision is profile-v2.md with its own effective date; tasks keep

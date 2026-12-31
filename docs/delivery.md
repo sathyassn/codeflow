@@ -10,7 +10,7 @@
 ## Concept
 
 **Work reaches `main` through one process: plan once, one pull request per
-task, one holistic review, one full gate per batch, and one pull request into
+task, one holistic review, landing in checked batches, and one pull request into
 `main` that the operator merges.**
 
 Every piece of work attaches to a task before substantive work starts, an
@@ -22,10 +22,11 @@ existing one or a new one.
   epic and its tasks, in one planning pull request reviewed once by the other
   model lineage.
 - Each task then goes the same way: one pull request that carries the whole
-  change, one review by the other lineage, and a landing in a small batch with
-  one full gate.
+  change, one review by the other lineage, and a landing in a small batch.
 - When the epic is done, one pull request carries it into `main`, and only a
   person merges there.
+- An upkeep epic stays open while the operator merges each ready batch
+  from its line to `main` in a separate pull request.
 
 This page is for the operator who runs agents and wants to know what to
 approve and merge, and for a contributor landing a change. ADR-0076 retired
@@ -37,7 +38,10 @@ two things without lowering any quality floor:
 It also removed the cap on review rounds. Its note of 2026-12-23 sets one
 review, one repair and one check of the repair for this stage.
 
-A standalone pull request still runs its own gate as its own candidate. Where
+Every pull request into `main`, a standalone one included, owes a full run
+on its exact commit, green or with a written decision on each failed test in
+the pull request's text; the only exception is a pull request that holds
+records only. Where
 durable tracking is inactive (the standard and minimal tiers), the same flow
 runs with the harness's tracked unit in place of the task record.
 
@@ -61,18 +65,17 @@ From request to `main`, the work passes through the actors in this order:
   reviewer   one review of the whole change; a material finding is
       |      fixed in the same PR
       v
-  primary    batch candidate, one full gate on that exact candidate
+  primary    batch candidate, checked as the combined version
       |      green: the integration line moves
       |      red: diagnose first, drop a member only on evidence
       v
-  primary    proves the epic once and raises one PR into main
+  primary    proves the delivery and opens its PR into main
       |
       v
   operator   reviews and merges it; agents never merge into main
 ```
 
-The builder and reviewer steps repeat for each task, and the primary gates
-each batch.
+The builder and reviewer steps repeat for each task, and the primary lands each batch.
 
 - **The builder**, an agent seat, takes the task from start to pull request.
   - It starts the task with `codeflow work claim` and `codeflow work start`,
@@ -90,20 +93,27 @@ each batch.
   fixed now is fixed in the same pull request and confirmed by its finder.
   There is one review, one repair and one check of the repair. If the check
   still finds a material fault, the work is cut smaller, or it goes out with
-  an owner and a date for the repair. Privacy, security and loss of data
+  an owner, a date and a follow-up task for the repair. Privacy, security and loss of data
   still hold the merge.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
-  - It runs the full gate once on that exact candidate.
+  - It checks the candidate, the combined version itself: `codeflow integrate`
+    runs every target on it, and a pull request into the line runs its hosted
+    checks. The members' own checks do not replace that; targeted tests and
+    `codeflow test --mode quick` with those candidate checks are enough before
+    landing on an integration line, while every merge to `main` owes the full
+    test on exactly the version merged (locally or by manual CI start, since
+    shipped `codeflow-ci.yml` runs `essential` on pull requests) and the long
+    suites run at night.
   - A clean merge does not reopen unit review; a
     hand-resolved product hunk returns its task to a whole-unit review at its
     new head.
   - Green moves the integration line. Red is diagnosed first, and a
     member leaves the batch only when evidence attributes the failure to it.
-  - When the last batch has landed, the primary proves the epic once on the
+  - For the final delivery, the primary proves the epic on the
     integration line, closes it and raises the one pull request into `main`.
 - **The operator** settles intent at the breakdown, decides any change of
-  intent midway, and reviews and merges that one pull request into `main`.
+  intent midway, and reviews and merges the delivery into `main`.
   Agents never merge there.
 
 - A standalone pull request is its own candidate. It goes to `main`, where
@@ -175,14 +185,14 @@ or CI runs.**
 
 | Stage | What must hold | Checked by |
 |---|---|---|
-| Start | The task record exists and is anchored: in the epic's planning change, or, for a standalone task, at head on its own branch. The accepted change of each code predecessor is on the branch this task must start from (worktree rules, "Where a branch starts"); until then the task waits. Old behaviour kept for compatibility, not for new work: the command line still accepts a reviewed head that has not landed, named with `--on TSK-NNN@<sha>`, and still takes another line's head when a completed predecessor is only there | `codeflow work claim`, `codeflow work start`; CI applies the same read-only check once per pull request |
-| Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A line that names more than one task, or another than the branch, is noted by default (`git.pr_one_task`), and the checks judge the pull request by its branch's task, else by the first one named. A pull request that names neither a task nor an epic, on a branch that carries none, is refused, whatever it touches | `codeflow ci` |
+| Start | The task record is in the epic's planning change or at the head of its own standalone branch. Wait for each predecessor's accepted change to reach the branch the task must start from. For compatibility, the CLI accepts an unlanded predecessor at its exact reviewed commit with `--on TSK-NNN@<sha>` or the head of a line that alone holds a completed predecessor. A repository's stricter start rule takes precedence. | `codeflow work claim`, `codeflow work start`. CI applies the same read-only check once per pull request. |
+| Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A line that names more than one task, or another than the branch, is refused when `git.pr_one_task` is `block` (default in new projects) and warns when omitted in an existing project (`warn`), judging by the branch's task or the first one named. With tracking on, a pull request that names neither a task nor an epic on a branch carrying none, or names a nonexistent task or epic, is refused | `codeflow ci` |
 | Criteria | The task may change its own criteria, and CI prints the change for the reviewer. Other records' criteria stay frozen except for completed standalone wording corrections (ADR-0080) and record-only redactions (ADR-0084). Both preserve every criterion and tag; see [acceptance waivers and redactions](#acceptance-waivers-and-redactions) | `codeflow ci` |
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
 | Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
 | Landing | Each completion is bound to its reviewed commit. A merge from the first-parent line of the target tip the run is judged against (CI's base, never a local branch), whose recorded result equals the conflict-free automatic merge of its parents, keeps the binding, so the builder can take a moved target without a new review; any other later change unbinds it. Predecessors are complete at the merge base | `codeflow ci`, `codeflow task status complete` |
-| Batch gate | One full gate on the exact candidate, cited by run id and revision from its durable home under `~/.codeflow/gate-runs/`. A red gate is diagnosed before any member is dropped | The primary |
-| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test | `codeflow epic status`, `codeflow ci` |
+| Batch landing | The candidate, the combined version itself, is checked before the line moves: `codeflow integrate` runs every target on it, and a pull request into the line runs its hosted checks. The members' targeted tests, quick gates and reviews do not replace that check; targeted tests and `codeflow test --mode quick` with those candidate checks are enough for an integration line, while every merge to `main` owes the full test on the exact version merged. A red gate is diagnosed before any member is dropped | The primary |
+| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test. The run counts only for that exact tip; a changed tip needs a new run. It is the full run every pull request into `main` owes, including one that holds records only. The nightly full run and the test a release owes are separate ([releasing](releasing.md)) | `codeflow epic status`, `codeflow ci` |
 | Release impact | Required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere optional and checked when present | `codeflow ci` |
 
 Nothing polls by default: the builder's pull request carries its cited
@@ -207,7 +217,7 @@ request.
    This allocates `EPC-NNN`, writes its record in the working tree, cuts
    `integration/EPC-NNN-<slug>` from `main` (or `master`) and pushes it when
    `origin` exists. Never run it for an existing epic: it would allocate a
-   second one. For an existing epic record, create the line from the
+   second one. For an existing epic, create the line from the
    fetched `main` and push it:
 
    ```text
@@ -231,7 +241,7 @@ request.
      or of another epic whose record declares this line as its
      `parent_line`.
 
-   Both anchors are read when they exist, and a refusal at either one wins.
+   Both anchors are read where they exist; a refusal at either wins.
    A line that exists only locally never counts. The task record on the
    task's branch must name the line's epic or an epic that declares the
    line, or be standalone with a reason and this exact target. A refusal
@@ -253,16 +263,16 @@ request.
    follows is an ordinary fast-forward, judged by the pre-push hook under
    `work.epic_line`.
 
-   Never use the default mode. It rebases the task onto the line, so each
+   Never use the default mode: it rebases the task onto the line, so each
    task commit lands as a single-parent commit on the line's first-parent
-   chain. The line check accepts only merges there, or a direct commit a
-   landed `line_adoptions` entry names, so it refuses those commits. The
-   rebase also changes the reviewed commits, which breaks the acceptance
-   binding.
+   chain, which the line check refuses unless a landed `line_adoptions`
+   entry names it. Rebasing also changes the reviewed commits and breaks
+   the acceptance binding.
 
-When every task has landed, the epic reaches `main` through its one pull
-request, as [epic close](#technical) describes. In CodeFlow 4.1.0 these
-checks live in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
+When every task has landed, send the final pull request to `main` as
+[epic close](#technical) describes. An open upkeep epic sends each ready
+batch from its line to `main` in a separate pull request. These checks live
+in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
 binding) and `crates/codeflow-core/src/workgraph/line_adoption.rs` (the
 direct-commit check).
 

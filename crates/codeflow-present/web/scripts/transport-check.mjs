@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, webkit } from "playwright-core";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 import { installedChrome, playwrightBuild } from "./browser-executables.mjs";
+import { isNotRun, notRunLine, NOT_RUN_EXIT, startBrowserProfile } from "./browser-start.mjs";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const binary = codeflowBinary(repoRoot);
 const evidence = join(repoRoot,"target/tsk193-evidence/transport");
@@ -23,6 +24,7 @@ const cases = [
   ["figure",framed.blocks.find(b => b.type === "figure"),"[data-cf-figure-block='ready']",250_000],
 ];
 const results=[];
+const notRun=[];
 for (const [engine,browser,executablePath,encoding] of engines) for (const [name,block,ready,budget] of cases) {
   const root=await mkdtemp(join(evidence,`${engine}-${name}-`));
   const project=join(root,"project");
@@ -35,7 +37,7 @@ for (const [engine,browser,executablePath,encoding] of engines) for (const [name
     const opened=cli(["present","open",file,"--no-launch"]);
     id=opened.match(/session ([0-9a-f-]+) ready/u)?.[1];
     const bootstrap=opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];assert.ok(id&&bootstrap,opened);
-    context=await browser.launchPersistentContext(join(root,"profile"),{executablePath,headless:true});
+    context=await startBrowserProfile(browser,join(root,"profile"),{executablePath});
     const page=context.pages()[0];const responses=[];page.on("response",r=>responses.push(r));
     await page.goto(pathToFileURL(bootstrap).href,{waitUntil:"commit"});
     await page.waitForURL(/http:\/\/127\.0\.0\.1:\d+\/app\//u,{waitUntil:"domcontentloaded"});
@@ -56,7 +58,9 @@ for (const [engine,browser,executablePath,encoding] of engines) for (const [name
     const total=assetBytes+htmlBytes;assert.ok(total<=budget,`${name}: ${total} > ${budget}`);
     results.push({engine,name,encoding,assetBytes,htmlBytes,total,budget});
     console.log(`${engine} ${name}: ${total} B (${assetBytes} assets + ${htmlBytes} HTML), budget ${budget} B`);
+  } catch(error) {if(!isNotRun(error)) throw error;notRun.push(`${engine} ${name}`);
   } finally {if(context) await context.close();if(id)cli(["present","close",id]);await rm(root,{recursive:true,force:true});}
 }
 await writeFile(join(evidence,"results.json"),JSON.stringify(results,null,2)+"\n");
-console.log("Transport budgets: 6 cold page loads passed");
+if(notRun.length) {process.stdout.write(notRunLine(notRun,results.length));process.exitCode=NOT_RUN_EXIT;}
+else console.log("Transport budgets: 6 cold page loads passed");

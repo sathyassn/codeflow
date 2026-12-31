@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timetable, Agent Fleet</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<div class="cfc-shell" data-nav="open">
+<nav class="cfc-nav" aria-label="Agent Fleet"><div class="cfc-nav-h"><span class="cfc-tool" data-mark="lanes" data-size="m" aria-hidden="true"></span><b>Agent Fleet</b><button type="button" class="cfc-ib" aria-label="Collapse sidebar" data-tip="Collapse sidebar" data-cf-nav aria-expanded="true" data-size="s" data-tip-side="start"><i class="cfc-icon" data-icon="panel-left" aria-hidden="true"></i></button></div><a href="fl-home.html"><i class="cfc-icon" data-icon="house" aria-hidden="true"></i><span>Home</span><span class="cfc-count">2</span></a><a href="ow-status.html"><i class="cfc-icon" data-icon="file-text" aria-hidden="true"></i><span>Reports</span></a><a href="fl-asks.html"><i class="cfc-icon" data-icon="square-kanban" aria-hidden="true"></i><span>Work</span></a><a href="fl-repo.html" aria-current="page"><i class="cfc-icon" data-icon="folder-git-2" aria-hidden="true"></i><span>Repositories</span></a><a href="fl-agents.html"><i class="cfc-icon" data-icon="bot" aria-hidden="true"></i><span>Agents</span></a><a href="fl-jobs.html"><i class="cfc-icon" data-icon="repeat-2" aria-hidden="true"></i><span>Scheduled jobs</span></a><a href="fl-health.html"><i class="cfc-icon" data-icon="activity" aria-hidden="true"></i><span>Health</span></a><div class="cfc-nav-f"><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-size="s" data-tip-side="start"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button><span>Settings</span></div></nav>
+<div>
+<header class="cfc-bar"><span class="cfc-quiet cfc-grow">Repositories / Timetable</span><span class="cfc-basis" data-basis="verified"><i class="cfc-mark" data-basis="verified" aria-hidden="true"></i><b>Verified</b> own Git, 12:53</span></header>
+<main class="cfc-main">
+<div class="cfc-row"><span class="cfc-tool" data-mark="grid" data-c="3" data-size="l" aria-hidden="true"></span><div class="cfc-grow"><h1 class="cfc-h2">Timetable</h1><span class="cfc-quiet ">Sailing times for app, site and quay</span></div><span class="cfc-chip" data-state="at-risk"><i class="cfc-mark" data-state="at-risk" aria-hidden="true"></i>At risk</span></div><details class="cfc-fold" id="fr-know" open><summary><b>What's new</b><span class="cfc-count">3</span><span class="cfc-fold-sum"><span><b>1</b> merged</span><span><b>1</b> overdue</span><span>since Thu 18:20</span></span></summary><div class="cfc-fold-b"><ul class="cfc-points"><li><i class="cfc-mark" data-state="overdue" role="img" aria-label="Overdue"></i><span>The winter timetable is not read yet</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>2 days overdue</span></span></li>
+<li><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span>All harbours use one time zone now</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet cfc-num">Thu 18:55</span></span></li>
+<li><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span>May the old timetable be switched off?</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">in 3 days</span></span></li>
+</ul>
+</div></details>
+<section class="cfc-card" data-pad><dl class="cfc-say"><dt>Status</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span>One session reads the winter timetable</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>2 days overdue</span></span></li>
+</ul>
+</dd><dt>Waiting for</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="waiting" role="img" aria-label="Waiting for others"></i><span>Harbour data from the quay office</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">since 21 Dec</span></span></li>
+</ul>
+</dd><dt>Upcoming</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="planned" role="img" aria-label="Planned"></i><span>Warn when a ferry is cancelled</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">20 Jan</span></span></li>
+</ul>
+</dd></dl>
+</section>
+<div class="cfc-cols" data-cols="3"><div class="cfc-card" data-pad><b class="cfc-big">73 %</b><span>of agreed work is merged or done<br><span class="cfc-quiet cfc-small">19 of 26 tasks</span></span></div><div class="cfc-card" data-pad><b class="cfc-big">4</b><span>merged in 7 days<br><span class="cfc-quiet cfc-small">last one Thu 18:55</span></span></div><div class="cfc-card" data-pad><b class="cfc-big">1</b><span>active session<br><span class="cfc-quiet cfc-small">since 42 min</span></span></div></div><div class="cfc-folds"><div class="cfc-row"><span><span class="cfc-quiet cfc-ui">More about this repository</span></span><button type="button" class="cfc-btn" data-variant="quiet" data-size="s" data-cf-foldall>Expand all</button></div><details class="cfc-fold" id="fr-w" open><summary><b>Work</b><span class="cfc-count">7</span><span class="cfc-fold-sum"><span><b>1</b> overdue</span><span><b>1</b> in progress</span></span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="in-progress" role="img" aria-label="In progress"></i><span class="cfc-grow"><b>Read the winter timetable</b><small>FER-310, #3 in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>2 days overdue</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="needs-review" role="img" aria-label="Needs review"></i><span class="cfc-grow"><b>Test the times of the night ferry</b><small>FER-319, Not in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">in 4 days</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="to-do" role="img" aria-label="To do"></i><span class="cfc-grow"><b>Show the pier of each sailing</b><small>FER-316, #11 in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">in 6 days</span></span></li>
+</ul>
+<details class="cfc-more"><summary>4 more</summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="to-do" role="img" aria-label="To do"></i><span class="cfc-grow"><b>Times for the boards on the quay</b><small>FER-318, #14 in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">9 Jan</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="on-hold" role="img" aria-label="On hold"></i><span class="cfc-grow"><b>Warn when a ferry is cancelled</b><small>FER-312, Not in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">20 Jan</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="to-do" role="img" aria-label="To do"></i><span class="cfc-grow"><b>Print the winter times for the office</b><small>FER-321, #15 in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="none">no date</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="on-hold" role="img" aria-label="On hold"></i><span class="cfc-grow"><b>Compare the times with the quay office</b><small>FER-320, Not in the queue</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="none">no date</span></span></li>
+</ul>
+</details>
+</details>
+<details class="cfc-fold" id="fr-r"><summary><b>Releases</b><span class="cfc-count">4</span><span class="cfc-fold-sum"><span>last <b>1.9</b> on 20 Dec</span></span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>1.9</b><small>20 December</small></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>1.8</b><small>2 December</small></span></li>
+</ul>
+<details class="cfc-more"><summary>2 more</summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>1.7</b><small>11 November</small></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>1.6</b><small>20 October</small></span></li>
+</ul>
+</details>
+</details>
+<details class="cfc-fold" id="fr-f"><summary><b>Data sources</b><span class="cfc-count">2</span><span class="cfc-fold-sum"><span>GitHub is old</span></span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="git-branch" aria-hidden="true"></i><span class="cfc-grow"><b>Own Git</b></span><span class="cfc-fresh"><i class="cfc-icon" data-icon="refresh-cw" aria-hidden="true"></i>read 12:53</span></li>
+<li class="cfc-item"><i class="cfc-icon" data-icon="globe" aria-hidden="true"></i><span class="cfc-grow"><b>GitHub</b></span><span class="cfc-fresh" data-old><i class="cfc-mark" data-state="at-risk" aria-hidden="true"></i>old, GitHub as of 09:10</span></li>
+</ul>
+</details>
+</div>
+</main>
+</div>
+</div>
+</body>
+</html>

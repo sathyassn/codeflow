@@ -98,6 +98,12 @@ One that is not on `main` on 28 December comes with 4.4.0:
 If you land one task in several pull requests, nothing changes for you except
 the warning, which stays until the task is closed.
 
+### Upkeep batches
+
+- Put small repairs, text edits and scripts under one unmarked upkeep epic.
+- Merge finished tasks into its line, then send one pull request per batch to main while the epic stays open.
+- Before the next batch, sync the line with main. After a squash, merge main into the line to join the histories. The second-batch test is pending.
+
 ### What it depends on
 
 - 4.3.0 is published.
@@ -107,7 +113,7 @@ the warning, which stays until the task is closed.
 ### What has to be proven
 
 - A ready pull request whose only gap is the open task passes with the warning.
-- The other checks of task records refuse what they refused before.
+- Shape findings warn. Invalid state, a stale review and the current record completion rule still refuse.
 - Closing a task still needs its proof.
 - A program that reads the board shows a replaced task correctly.
 
@@ -130,7 +136,7 @@ the warning, which stays until the task is closed.
 | **A clean merge of `main` keeps its review** ([TSK-1434](../../project-management/tasks/TSK-1434.md)), and a merge repaired by hand reopens only its difference ([TSK-1435](../../project-management/tasks/TSK-1435.md)) | You do not review the same work twice |
 | **A check for features that you mark to reach `main` once and complete** ([TSK-1437](../../project-management/tasks/TSK-1437.md)). Milestones and unmarked features keep today's way | You see an open task before the feature goes to `main`. It is a warning, so an incomplete feature can still be merged |
 | **Clearer planning changes:** a criterion that is added, removed, reworded or moved to another feature is named ([TSK-1061](../../project-management/tasks/TSK-1061.md), [TSK-1158](../../project-management/tasks/TSK-1158.md)) | A goal cannot disappear unnoticed |
-| **Fewer refusals about records:** one pull request can name several tasks, a late clean-up only warns, and so does a harmless change to a finished task | Your work stops less often over a record. A finished task that loses or changes a criterion is still refused |
+| **Fewer refusals about records:** a late clean-up or a harmless change to a finished task warns | A finished task that loses or changes a criterion is still refused |
 | **A test setting for each target branch** in `codeflow integrate`. Without it nothing changes | A landing on a shared branch that you name there runs the matching tests. A long test that does not name the files it covers is not run there and is listed as still owed. `main` always gets the full test |
 | **Documentation and presentations in one new look,** with the same menu and top bar ([TSK-1160](../../project-management/tasks/TSK-1160.md)) | Pages are easier to read on a phone, with the keyboard, in light and in dark |
 | **Fewer false refusals of the guard,** the rest of [TSK-1621](../../project-management/tasks/TSK-1621.md) that is ready by then | Harmless commands stop less often |

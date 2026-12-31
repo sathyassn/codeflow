@@ -50,6 +50,20 @@ pub enum IntegrateError {
     )]
     DirtyTree { files: Vec<String> },
 
+    #[error("ignored files in the way in '{worktree}'; nothing was changed:\n{text}")]
+    IgnoredInTheWay { worktree: String, text: String },
+
+    #[error(
+        "{error}\nthe checkout was not put back on '{original}', so nothing was written over: \
+         {message}\nnext step: move the files Git names out of the working tree, then run \
+         git checkout {original}"
+    )]
+    NotRestored {
+        error: Box<IntegrateError>,
+        original: String,
+        message: String,
+    },
+
     #[error("checkout of '{branch}' failed: {message}")]
     CheckoutFailed { branch: String, message: String },
 
@@ -130,73 +144,87 @@ impl std::fmt::Display for IntegrateOutcome {
 }
 
 impl IntegrateOutcome {
-    /// The text as a block for a terminal: each `writeln!` is one line
-    /// under the block rule, so a quoted value cannot start a line of its
-    /// own (TSK-388).
+    /// The text as a block for a terminal in plain form (zero escape bytes):
+    /// each line passes the block rule (TSK-388).
     #[must_use]
     pub fn block(&self) -> crate::git::TextBlock {
-        let mut block = crate::git::TextBlock::new();
-        let _ = self.write_block(&mut block);
-        block
+        self.styled_block(crate::terminal::Style::Plain)
+            .to_text_block()
     }
 
-    fn write_block(&self, f: &mut crate::git::TextBlock) -> std::fmt::Result {
+    /// The outcome styled with cf-ui signs, state words, and colours for
+    /// `style`.
+    #[must_use]
+    pub fn styled_block(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
         // Branch and target names, test target names, reasons and the
         // checkout are fields: each stays on its line (TSK-388).
         use crate::git::{display_line, display_text};
-        writeln!(
-            f,
+        use crate::terminal::{Sign, StyledBlock};
+        let mut out = StyledBlock::new();
+        let _ = writeln!(
+            out,
             "integrated '{}' into '{}'",
             display_text(&self.branch),
             display_text(&self.target)
-        )?;
-        writeln!(
-            f,
+        );
+        let _ = writeln!(
+            out,
             "  target:    {} -> {} ({} commit{})",
             self.old_target,
             self.new_target,
             self.commits_landed,
             if self.commits_landed == 1 { "" } else { "s" }
-        )?;
-        writeln!(
-            f,
+        );
+        let _ = writeln!(
+            out,
             "  protected: {}",
             if self.target_protected {
                 "yes (landed via the integrate gate token)"
             } else {
                 "no"
             }
-        )?;
+        );
         match &self.test_gate {
             TestGateSummary::SkippedNoTargets { reason } => {
-                writeln!(
-                    f,
-                    "  test gate: SKIPPED (executed 0; skipped 0; not complete): {}",
-                    display_line(reason)
-                )?;
-                writeln!(
-                    f,
-                    "             WARNING: no tests ran; this merge is NOT test-verified"
-                )?;
+                out.line(|line| {
+                    line.text("  test gate: ");
+                    line.token(&Sign::NeedsYou.with_word("Skipped", style));
+                    line.text(&format!(
+                        " (executed 0; skipped 0; not complete): {}",
+                        display_line(reason)
+                    ));
+                });
+                out.line(|line| {
+                    line.text("             ");
+                    line.token(&Sign::NeedsYou.with_word("Warning", style));
+                    line.text(": no tests ran; this merge is NOT test-verified");
+                });
             }
             TestGateSummary::Passed { targets } => {
-                writeln!(
-                    f,
-                    "  test gate: passed (executed {}; skipped 0; {})",
-                    targets.len(),
-                    targets
-                        .iter()
-                        .map(|name| display_text(name))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )?;
+                out.line(|line| {
+                    line.text("  test gate: ");
+                    line.token(&Sign::Approved.with_word("Passed", style));
+                    line.text(&format!(
+                        " (executed {}; skipped 0; {})",
+                        targets.len(),
+                        targets
+                            .iter()
+                            .map(|name| display_text(name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                });
             }
         }
-        writeln!(f, "  checkout:  {}", display_text(&self.final_checkout))?;
+        let _ = writeln!(out, "  checkout:  {}", display_text(&self.final_checkout));
         for warning in &self.warnings {
-            writeln!(f, "  WARNING:   {}", display_line(warning))?;
+            out.line(|line| {
+                line.text("  ");
+                line.token(&Sign::NeedsYou.with_word("Warning", style));
+                line.text(&format!(": {}", display_line(warning)));
+            });
         }
-        Ok(())
+        out
     }
 }
 
@@ -284,6 +312,7 @@ pub fn integrate_with_mode(
     if !dirty.is_empty() {
         return Err(IntegrateError::DirtyTree { files: dirty });
     }
+    check_ignored(repo_root, target, branch_oid, target_oid)?;
 
     // Canonical policy (git.protected_branches with glob support), not the
     // obsolete flat SecurityPolicy — so a custom protected target is honored.
@@ -293,9 +322,57 @@ pub fn integrate_with_mode(
     let original = checked_out_branch(&repo, target)?;
     let old_target_short = short_id(&repo, target_oid);
 
+    // Every failure after this point puts the first checkout back. That
+    // checkout refuses to write over an ignored file the gate made, and a
+    // refusal is part of the error instead of being dropped.
+    let landed = land(
+        &repo,
+        repo_root,
+        branch,
+        target,
+        branch_oid,
+        target_oid,
+        mode,
+        target_protected,
+        old_target_short,
+        &original,
+    );
+    landed.map_err(|error| after_failure(repo_root, &original, error))
+}
+
+/// Put the first checkout back after a failure, unless it already is.
+fn after_failure(repo_root: &Path, original: &str, error: IntegrateError) -> IntegrateError {
+    if current_checkout(repo_root).as_deref() == Some(original) {
+        return error;
+    }
+    match restore_checkout(repo_root, original) {
+        Ok(()) => error,
+        Err(message) => IntegrateError::NotRestored {
+            error: Box::new(error),
+            original: original.to_string(),
+            message,
+        },
+    }
+}
+
+/// Stages 2 to 4: prepare and gate the candidate, then advance the target.
+#[allow(clippy::too_many_arguments)]
+fn land(
+    repo: &git2::Repository,
+    repo_root: &Path,
+    branch: &str,
+    target: &str,
+    branch_oid: git2::Oid,
+    target_oid: git2::Oid,
+    mode: IntegrateMode,
+    target_protected: bool,
+    old_target_short: String,
+    original: &str,
+) -> Result<IntegrateOutcome, IntegrateError> {
+    let original = original.to_string();
     // Stage 2: prepare and pin the candidate before the gate runs.
     let (source_oid, tested_oid) = prepare_candidate(
-        repo_root, &repo, branch, target, branch_oid, target_oid, &original, mode,
+        repo_root, repo, branch, target, branch_oid, target_oid, &original, mode,
     )?;
 
     // Stage 3: test gate (full mode), then the release structure of a
@@ -305,7 +382,7 @@ pub fn integrate_with_mode(
 
     // The source must still match the head used to prepare the candidate,
     // and the old target must be an ancestor of the tested candidate.
-    let current_tip = resolve_branch(&repo, branch).inspect_err(|_| {
+    let current_tip = resolve_branch(repo, branch).inspect_err(|_| {
         let _ = restore_checkout(repo_root, &original);
     })?;
     if current_tip != source_oid {
@@ -315,16 +392,16 @@ pub fn integrate_with_mode(
             message: format!(
                 "branch '{branch}' moved during integrate (tested {}, now {}) — \
                  refusing to land untested content",
-                short_id(&repo, source_oid),
-                short_id(&repo, current_tip)
+                short_id(repo, source_oid),
+                short_id(repo, current_tip)
             ),
         });
     }
     if mode == IntegrateMode::Merge {
-        verify_merge_head(repo_root, &repo, target, &original, tested_oid)?;
+        verify_merge_head(repo_root, repo, target, &original, tested_oid)?;
     }
     let is_fast_forward = tested_oid == target_oid
-        || history::descendant_of(&repo, tested_oid, target_oid).map_err(|error| {
+        || history::descendant_of(repo, tested_oid, target_oid).map_err(|error| {
             let _ = restore_checkout(repo_root, &original);
             IntegrateError::MergeFailed {
                 target: target.to_string(),
@@ -370,7 +447,7 @@ pub fn integrate_with_mode(
     }
 
     finish_integration(
-        &repo,
+        repo,
         repo_root,
         branch,
         target,
@@ -463,6 +540,7 @@ fn prepare_merge(
         let output = crate::git::command()
             .args([
                 "merge",
+                "--no-overwrite-ignore",
                 "--no-ff",
                 "--no-edit",
                 "-m",
@@ -673,6 +751,72 @@ fn dirty_files(repo_root: &Path) -> Result<Vec<String>, IntegrateError> {
         .collect())
 }
 
+/// Git treats ignored files as expendable: the checkout and rebase or merge
+/// below, the restore of the original checkout and the reset of every other
+/// worktree on the target write over them. Every tree those steps write
+/// holds only paths of the two tips and of the commits a rebase replays, so
+/// one comparison before the first step covers them all.
+fn check_ignored(
+    repo_root: &Path,
+    target: &str,
+    branch_oid: git2::Oid,
+    target_oid: git2::Oid,
+) -> Result<(), IntegrateError> {
+    let planned = crate::git::ignored::Planned {
+        trees: vec![branch_oid.to_string(), target_oid.to_string()],
+        ranges: vec![format!("{target_oid}..{branch_oid}")],
+    };
+    let mut places = vec![repo_root.to_path_buf()];
+    // A worktree whose folder is gone holds no file to lose; the refresh
+    // after the landing names it.
+    places.extend(
+        target_worktrees(repo_root, target)
+            .map_err(IntegrateError::Preflight)?
+            .into_iter()
+            .filter(|place| !crate::absence::cannot_exist(place).unwrap_or(false)),
+    );
+    for place in places {
+        let shown = crate::git::display_path(&place);
+        let found = crate::git::ignored::in_the_way(&place, &planned).map_err(|error| {
+            IntegrateError::Preflight(format!(
+                "cannot check ignored files in '{shown}', so integrate could not tell whether \
+                 it would overwrite them: {error}"
+            ))
+        })?;
+        if !found.is_empty() {
+            return Err(IntegrateError::IgnoredInTheWay {
+                worktree: shown,
+                text: crate::git::ignored::stop_text(&found, "integrate"),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The other worktrees that have `target` checked out, by the exact paths in
+/// Git's own files.
+fn target_worktrees(repo_root: &Path, target: &str) -> Result<Vec<PathBuf>, String> {
+    let repo = git2::Repository::open(repo_root)
+        .map_err(|error| format!("cannot open the repository: {error}"))?;
+    let current = repo_root
+        .canonicalize()
+        .unwrap_or_else(|_| repo_root.to_path_buf());
+    // OS text rule (issue 79): the path below is handed to `reset --hard`, so
+    // it comes from git's own files as exact bytes. A text listing could end a
+    // path at a newline or spell it lossily, and then name another checkout.
+    let target_ref = format!("refs/heads/{target}");
+    let heads = crate::git::checkout_heads(&repo)
+        .map_err(|error| format!("cannot read linked worktrees: {error}"))?;
+    Ok(heads
+        .into_iter()
+        .filter(|(path, head)| {
+            head.as_ref().map(crate::git::GitName::bytes) == Some(target_ref.as_bytes())
+                && path.canonicalize().unwrap_or_else(|_| path.clone()) != current
+        })
+        .map(|(path, _)| path)
+        .collect())
+}
+
 fn checkout(repo_root: &Path, name: &str) -> Result<(), IntegrateError> {
     run_checkout(repo_root, name, false)
 }
@@ -683,7 +827,9 @@ fn checkout_detached(repo_root: &Path, oid: &str) -> Result<(), IntegrateError> 
 
 fn run_checkout(repo_root: &Path, name: &str, detach: bool) -> Result<(), IntegrateError> {
     let mut command = crate::git::command();
-    command.arg("checkout");
+    // The preflight compared the ignored files with this tree; the option
+    // also refuses one that appeared since.
+    command.args(["checkout", "--no-overwrite-ignore"]);
     if detach {
         command.arg("--detach");
     }
@@ -705,9 +851,12 @@ fn run_checkout(repo_root: &Path, name: &str, detach: bool) -> Result<(), Integr
     }
 }
 
+/// Back to the first checkout. The gate may have made an ignored file where
+/// that checkout has one; Git then refuses and names it, and the caller
+/// reports the refusal.
 fn restore_checkout(repo_root: &Path, name: &str) -> Result<(), String> {
     let output = crate::git::command()
-        .args(["checkout", name])
+        .args(["checkout", "--no-overwrite-ignore", name])
         .current_dir(repo_root)
         .output()
         .map_err(|e| format!("failed to run git checkout: {e}"))?;
@@ -739,32 +888,38 @@ fn refresh_target_worktrees(
     tested_oid: git2::Oid,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    let Ok(repo) = git2::Repository::open(repo_root) else {
-        warnings.push("could not enumerate linked worktrees after landing".to_string());
-        return warnings;
-    };
-    let current = repo_root
-        .canonicalize()
-        .unwrap_or_else(|_| repo_root.to_path_buf());
-    // OS text rule (issue 79): the path below is handed to `reset --hard`, so
-    // it comes from git's own files as exact bytes. A text listing could end a
-    // path at a newline or spell it lossily, and then name another checkout.
-    let target_ref = format!("refs/heads/{target}");
-    let heads = match crate::git::checkout_heads(&repo) {
-        Ok(heads) => heads,
+    let paths = match target_worktrees(repo_root, target) {
+        Ok(paths) => paths,
         Err(error) => {
-            warnings.push(format!(
-                "cannot read linked worktrees after landing: {error}"
-            ));
+            warnings.push(format!("{error} after landing"));
             return warnings;
         }
     };
-    for (path, head) in heads {
-        if head.as_ref().map(crate::git::GitName::bytes) != Some(target_ref.as_bytes()) {
-            continue;
-        }
-        if path.canonicalize().unwrap_or_else(|_| path.clone()) == current {
-            continue;
+    let planned = crate::git::ignored::Planned {
+        trees: vec![tested_oid.to_string()],
+        ranges: Vec::new(),
+    };
+    for path in paths {
+        // The preflight compared these; this second look covers an ignored
+        // file that appeared while the gate ran.
+        match crate::git::ignored::in_the_way(&path, &planned) {
+            Ok(found) if found.is_empty() => {}
+            Ok(found) => {
+                warnings.push(format!(
+                    "target worktree '{}' was not refreshed: {}",
+                    path.display(),
+                    crate::git::ignored::stop_text(&found, "the refresh")
+                ));
+                continue;
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "target worktree '{}' was not refreshed: cannot check its ignored files: \
+                     {error}",
+                    path.display()
+                ));
+                continue;
+            }
         }
         match worktree_clean_at(&path, old_target_oid) {
             Ok(true) => {
@@ -1095,7 +1250,11 @@ mod tests {
         // Report renders.
         let report = outcome.to_string();
         assert!(report.contains("integrated 'feat/x' into 'main'"));
-        assert!(report.contains("test gate: passed"));
+        // The verdict carries its cf-ui sign and state word (TSK-1844).
+        assert!(
+            report.contains("Passed (executed 1; skipped 0; gate)"),
+            "{report}"
+        );
     }
 
     // codex round-2 (CF-11): the mandated topology keeps `main` checked out at
@@ -1178,6 +1337,177 @@ mod tests {
 
     // codex round-3: if the branch moves during the test gate, the tested tip is
     // no longer the branch tip — integrate must refuse to land untested content.
+    /// `main` ignores `/kept.txt`; `feat/x` tracks it (added with -f).
+    fn repo_where_the_branch_tracks_an_ignored_name() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        commit_file(dir.path(), ".gitignore", "/kept.txt\n", "chore: ignore");
+        git(dir.path(), &["checkout", "-b", "feat/x"]);
+        fs::write(dir.path().join("kept.txt"), "from the branch\n").unwrap();
+        git(dir.path(), &["add", "-f", "kept.txt"]);
+        git(dir.path(), &["commit", "-m", "feat: track it"]);
+        git(dir.path(), &["checkout", "main"]);
+        dir
+    }
+
+    fn assert_ignored_stop(err: &IntegrateError, name: &str) {
+        assert!(
+            matches!(err, IntegrateError::IgnoredInTheWay { .. }),
+            "expected IgnoredInTheWay, got {err}"
+        );
+        let text = err.to_string();
+        assert!(text.contains(name), "{text}");
+        assert!(text.contains("next step: move"), "{text}");
+        assert!(!text.contains("force"), "{text}");
+    }
+
+    #[test]
+    fn a5_rebase_keeps_an_ignored_file_the_branch_would_write_over() {
+        let dir = repo_where_the_branch_tracks_an_ignored_name();
+        write_test_config(dir.path(), "exit 0");
+        fs::write(dir.path().join("kept.txt"), "my notes\n").unwrap();
+        let before = branch_oid(dir.path(), "main");
+
+        let err = integrate(dir.path(), "feat/x", "main").unwrap_err();
+
+        assert_ignored_stop(&err, "kept.txt");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
+            "my notes\n"
+        );
+        assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
+        let head = git(dir.path(), &["symbolic-ref", "--short", "HEAD"]);
+        assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "main");
+    }
+
+    #[test]
+    fn a5_rebase_keeps_an_ignored_folder_where_the_branch_has_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        commit_file(dir.path(), ".gitignore", "/data/\n", "chore: ignore");
+        git(dir.path(), &["checkout", "-b", "feat/x"]);
+        fs::write(dir.path().join(".gitignore"), "").unwrap();
+        fs::write(dir.path().join("data"), "a file now\n").unwrap();
+        git(dir.path(), &["add", ".gitignore", "data"]);
+        git(dir.path(), &["commit", "-m", "feat: data is a file"]);
+        git(dir.path(), &["checkout", "main"]);
+        write_test_config(dir.path(), "exit 0");
+        fs::create_dir_all(dir.path().join("data")).unwrap();
+        fs::write(dir.path().join("data/local.db"), "rows\n").unwrap();
+
+        let err = integrate(dir.path(), "feat/x", "main").unwrap_err();
+
+        assert_ignored_stop(&err, "data");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("data/local.db")).unwrap(),
+            "rows\n"
+        );
+    }
+
+    #[test]
+    fn a5_merge_keeps_an_ignored_file_in_the_linked_worktree() {
+        let dir = repo_where_the_branch_tracks_an_ignored_name();
+        let wt = tempfile::tempdir().unwrap();
+        let wt_path = wt.path().join("land");
+        git(
+            dir.path(),
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "land",
+                wt_path.to_str().unwrap(),
+                "main",
+            ],
+        );
+        write_test_config(&wt_path, "exit 0");
+        fs::write(wt_path.join("kept.txt"), "my notes\n").unwrap();
+        let before = branch_oid(dir.path(), "main");
+
+        let err =
+            integrate_with_mode(&wt_path, "feat/x", "main", IntegrateMode::Merge).unwrap_err();
+
+        assert_ignored_stop(&err, "kept.txt");
+        assert_eq!(
+            fs::read_to_string(wt_path.join("kept.txt")).unwrap(),
+            "my notes\n"
+        );
+        assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
+    }
+
+    #[test]
+    fn a5_refresh_keeps_an_ignored_file_in_the_target_worktree() {
+        let dir = repo_where_the_branch_tracks_an_ignored_name();
+        let wt = tempfile::tempdir().unwrap();
+        let wt_path = wt.path().join("feat");
+        git(
+            dir.path(),
+            &["worktree", "add", wt_path.to_str().unwrap(), "feat/x"],
+        );
+        write_test_config(&wt_path, "exit 0");
+        // The root stays on main; its reset to the landed tip would write
+        // over this file.
+        fs::write(dir.path().join("kept.txt"), "my notes\n").unwrap();
+        let before = branch_oid(dir.path(), "main");
+
+        let err = integrate(&wt_path, "feat/x", "main").unwrap_err();
+
+        assert_ignored_stop(&err, "kept.txt");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
+            "my notes\n"
+        );
+        assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
+    }
+
+    #[test]
+    fn a5_going_back_keeps_an_ignored_file_the_gate_made() {
+        // main tracks report.txt although its .gitignore names it; feat/x
+        // removes it, so on feat/x a report.txt the gate writes is ignored.
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        commit_file(dir.path(), ".gitignore", "/report.txt\n", "chore: ignore");
+        fs::write(dir.path().join("report.txt"), "tracked\n").unwrap();
+        git(dir.path(), &["add", "-f", "report.txt"]);
+        git(dir.path(), &["commit", "-m", "chore: track the report"]);
+        git(dir.path(), &["checkout", "-b", "feat/x"]);
+        git(dir.path(), &["rm", "-q", "report.txt"]);
+        git(dir.path(), &["commit", "-m", "feat: drop the report"]);
+        git(dir.path(), &["checkout", "main"]);
+        write_test_config(dir.path(), "echo generated > report.txt; exit 1");
+        let before = branch_oid(dir.path(), "main");
+
+        let err = integrate(dir.path(), "feat/x", "main").unwrap_err();
+
+        assert!(
+            matches!(err, IntegrateError::NotRestored { .. }),
+            "expected NotRestored, got {err}"
+        );
+        let text = err.to_string();
+        assert!(text.contains("report.txt"), "{text}");
+        assert!(text.contains("next step: move"), "{text}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("report.txt")).unwrap(),
+            "generated\n"
+        );
+        assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
+    }
+
+    #[test]
+    fn a5_an_unrelated_ignored_file_does_not_stop_integrate() {
+        let dir = repo_with_feature_branch();
+        fs::write(dir.path().join(".git/info/exclude"), "/scratch.log\n").unwrap();
+        fs::write(dir.path().join("scratch.log"), "mine\n").unwrap();
+        write_test_config(dir.path(), "exit 0");
+
+        integrate(dir.path(), "feat/x", "main").expect("integrate succeeds");
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("scratch.log")).unwrap(),
+            "mine\n"
+        );
+    }
+
     #[test]
     fn rejects_a_branch_that_moved_during_the_test_gate() {
         let dir = repo_with_feature_branch();
@@ -1224,8 +1554,16 @@ mod tests {
             TestGateSummary::SkippedNoTargets { .. }
         ));
         let report = outcome.to_string();
-        assert!(report.contains("SKIPPED"));
-        assert!(report.contains("NOT test-verified"));
+        // The verdict carries its cf-ui sign and state word (TSK-1844); the
+        // loud warning is unchanged.
+        assert!(
+            report.contains("Skipped (executed 0; skipped 0; not complete)"),
+            "{report}"
+        );
+        assert!(
+            report.contains("Warning: no tests ran; this merge is NOT test-verified"),
+            "{report}"
+        );
     }
 
     #[test]

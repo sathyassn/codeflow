@@ -380,24 +380,48 @@ fn scan_staged(
 // commit-msg
 // ---------------------------------------------------------------------------
 
-/// The `commit_format` sub-checks: conventional shape, the blank line after
-/// the subject and the breaking-footer casing at the `commit_format` level,
-/// and the title lengths (ADR-0020) at the `commit_length` level. Split out to
-/// keep [`commit_msg`] readable; only called when `commit_format` is active.
+/// The checks of a message's shape: type, subject form, the blank line after
+/// the subject and the breaking marks at the `commit_format` level, the title
+/// lengths (ADR-0020) at the `commit_length` level. A finding 4.3.1 did not
+/// know warns at most, so an update refuses no message it let pass.
 fn push_format_violations(
     policy: &GitPolicy,
     subject: &str,
     cleaned: &str,
     report: &mut StageReport,
 ) {
-    if let Some(reason) = standards::check_commit_format(subject, &policy.commit_types) {
-        report.violations.push(Violation::new(
-            "git.commit_format",
-            policy.commit_format,
-            reason,
-            crate::remedy::COMMIT_TYPE.with(&[("types", &policy.commit_types.join(", "))]),
-        ));
-    }
+    let mut format = |level: PolicyLevel, reason: Option<String>, remedy: crate::remedy::Remedy| {
+        if let Some(reason) = reason.filter(|_| level.is_active()) {
+            let found = Violation::new("git.commit_format", level, reason, remedy);
+            report.violations.push(found);
+        }
+    };
+    format(
+        policy.commit_format,
+        standards::check_commit_format(subject, &policy.commit_types),
+        crate::remedy::COMMIT_TYPE.with(&[("types", &policy.commit_types.join(", "))]),
+    );
+    format(
+        policy.commit_format,
+        standards::check_subject_separator(cleaned),
+        crate::remedy::COMMIT_BLANK_LINE.remedy(),
+    );
+    let marks = standards::check_breaking_subject(subject)
+        .or_else(|| standards::check_breaking_footer(subject, cleaned));
+    let unread = marks
+        .is_none()
+        .then(|| standards::check_breaking_footer_form(subject, cleaned))
+        .flatten();
+    format(
+        policy.commit_format,
+        marks,
+        crate::remedy::COMMIT_BREAKING_FOOTER.remedy(),
+    );
+    format(
+        PolicyLevel::Warn.lower(policy.commit_format),
+        unread,
+        crate::remedy::COMMIT_BREAKING_FOOTER.remedy(),
+    );
     let length = policy.commit_length_level();
     if let Some(reason) = standards::check_subject_length(
         subject,
@@ -414,22 +438,6 @@ fn push_format_violations(
                 ("description", &policy.commit_desc_max_len.to_string()),
                 ("subject", &policy.commit_subject_max_len.to_string()),
             ]),
-        ));
-    }
-    if let Some(reason) = standards::check_subject_separator(cleaned) {
-        report.violations.push(Violation::new(
-            "git.commit_format",
-            policy.commit_format,
-            reason,
-            crate::remedy::COMMIT_BLANK_LINE.remedy(),
-        ));
-    }
-    if let Some(reason) = standards::check_breaking_footer(subject, cleaned) {
-        report.violations.push(Violation::new(
-            "git.commit_format",
-            policy.commit_format,
-            reason,
-            crate::remedy::COMMIT_BREAKING_FOOTER.remedy(),
         ));
     }
 }
@@ -599,9 +607,7 @@ pub fn commit_msg_from(
         return report;
     }
 
-    if policy.commit_format.is_active() {
-        push_format_violations(policy, subject, &cleaned, &mut report);
-    }
+    push_format_violations(policy, subject, &cleaned, &mut report);
 
     let body_exempt = source
         .committed_sha()
@@ -2293,7 +2299,7 @@ mod tests {
         assert!(report
             .violations
             .iter()
-            .any(|v| v.rule == "git.ai_attribution"));
+            .any(|v| v.rule == "git.ai_attribution" && v.level == PolicyLevel::Block));
     }
 
     #[test]
@@ -2302,7 +2308,7 @@ mod tests {
         assert!(report
             .violations
             .iter()
-            .any(|v| v.rule == "git.commit_emoji"));
+            .any(|v| v.rule == "git.commit_emoji" && v.level == PolicyLevel::Block));
     }
 
     #[test]
@@ -2569,6 +2575,7 @@ mod tests {
             assert_eq!(long(&policy)[0].1, expected);
         }
         for (format, length) in [
+            (PolicyLevel::Off, PolicyLevel::Warn),
             (PolicyLevel::Off, PolicyLevel::Block),
             (PolicyLevel::Block, PolicyLevel::Off),
         ] {
@@ -2578,6 +2585,80 @@ mod tests {
                 ..GitPolicy::default()
             };
             assert!(long(&policy).is_empty(), "{:?}", long(&policy));
+        }
+    }
+
+    /// Every message-shape finding follows `commit_format`, the type and the
+    /// breaking marks included, as in 4.3.1: a bot profile and the grace
+    /// before the first commit switch it off.
+    #[test]
+    fn every_shape_finding_follows_the_format_level() {
+        let at = |level| GitPolicy {
+            commit_format: level,
+            ..GitPolicy::default()
+        };
+        let bot = crate::hooks::adoption::apply_profile_exemptions(&at(PolicyLevel::Block));
+        let mut grace = at(PolicyLevel::Block);
+        grace.suspend_for_bootstrap();
+        for message in [
+            "feat:missing space",
+            "feat: end with a period.",
+            "feat: no separator\n- body",
+            "deps: raise the version of a library",
+            "unknown-type: missing from whitelist",
+            "feat !: malformed marker",
+            "feat: title\n\nbreaking change: renamed API",
+        ] {
+            let levels = |policy: &GitPolicy| {
+                commit_msg(policy, message, false)
+                    .violations
+                    .iter()
+                    .filter(|v| v.rule == "git.commit_format")
+                    .map(|v| v.level)
+                    .collect::<Vec<_>>()
+            };
+            for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+                let found = levels(&at(level));
+                assert!(!found.is_empty(), "{message}");
+                assert!(found.iter().all(|l| *l == level), "{message}: {found:?}");
+            }
+            assert_eq!(
+                levels(&GitPolicy::default()),
+                levels(&at(PolicyLevel::Block))
+            );
+            for policy in [&at(PolicyLevel::Off), &at(PolicyLevel::Allow), &bot, &grace] {
+                assert!(levels(policy).is_empty(), "{message}");
+            }
+        }
+    }
+
+    /// Messages 4.3.1 let pass at `block` pass there still: a revert or a
+    /// fixup of a breaking commit, and a footer only the release parser
+    /// cannot read, which warns.
+    #[test]
+    fn a_message_the_last_release_let_pass_is_not_refused() {
+        let strict = GitPolicy {
+            commit_format: PolicyLevel::Block,
+            ..GitPolicy::default()
+        };
+        for (message, noted) in [
+            ("Revert \"feat!: drop the old API\"", false),
+            ("Reapply \"feat(api)!: drop the old API\"", false),
+            ("fixup! feat!: drop the old API", false),
+            ("squash! feat(api)!: drop the old API", false),
+            ("feat: title\n\nBREAKING CHANGE : renamed API", true),
+            ("feat: title\n\nBREAKING CHANGE:", true),
+        ] {
+            let found = commit_msg(&strict, message, false).violations;
+            let format: Vec<_> = found
+                .iter()
+                .filter(|v| v.rule == "git.commit_format")
+                .collect();
+            assert_eq!(!format.is_empty(), noted, "{message}: {found:?}");
+            assert!(
+                format.iter().all(|v| v.level == PolicyLevel::Warn),
+                "{message}: {found:?}"
+            );
         }
     }
 

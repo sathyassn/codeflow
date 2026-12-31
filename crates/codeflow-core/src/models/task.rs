@@ -33,7 +33,6 @@ pub struct Task {
     pub work_type: String,
     /// Trimmed from the scaffold template; defaults keep records that omit it
     /// parseable (else the store silently skips them and `status` undercounts).
-    pub priority: String,
     pub estimate: Option<String>,
     /// Acceptance criteria — the input-clarity contract (charter §2.1). Lives
     /// in the body checklist now, not the frontmatter, so default when absent.
@@ -93,8 +92,6 @@ impl<'de> Deserialize<'de> for Task {
             status: TaskStatus,
             work_type: String,
             #[serde(default)]
-            priority: String,
-            #[serde(default)]
             estimate: Option<String>,
             #[serde(default)]
             acceptance: Vec<String>,
@@ -131,7 +128,6 @@ impl<'de> Deserialize<'de> for Task {
             description: w.description,
             status: w.status,
             work_type: w.work_type,
-            priority: w.priority,
             estimate: w.estimate,
             acceptance: w.acceptance,
             tests: w.tests,
@@ -172,7 +168,6 @@ created: 2026-07-05T00:00:00Z
             task.updated_at, "2026-07-05T00:00:00Z",
             "updated_at falls back to created_at"
         );
-        assert_eq!(task.priority, "");
         assert!(task.acceptance.is_empty());
         assert!(task.depends_on.is_empty());
     }
@@ -188,7 +183,6 @@ created: 2026-07-05T00:00:00Z
             description: Some("A test task".to_string()),
             status: TaskStatus::Todo,
             work_type: "test".to_string(),
-            priority: "high".to_string(),
             estimate: Some("M".to_string()),
             acceptance: vec!["All tests pass".to_string()],
             tests: vec!["crates/codeflow-core/src/".to_string()],
@@ -319,7 +313,6 @@ updated_at: 2026-07-05T00:00:00Z
 ";
         let task: Task = serde_yaml::from_str(yaml).expect("trimmed task must parse");
         assert_eq!(task.format_id, "TSK-001-002");
-        assert_eq!(task.priority, "");
         assert_eq!(task.estimate, None);
         assert!(task.acceptance.is_empty());
         assert!(task.tests.is_empty());

@@ -269,7 +269,10 @@ fn feedback_status_moves_only_by_the_transition_table() {
         ),
         "placed",
     );
-    assert!(placed.contains("FB-001  received -> placed"), "{placed}");
+    assert!(
+        placed.contains("FB-001  o Received -> [ ] placed"),
+        "{placed}"
+    );
     ok(
         &codeflow(
             &root,
@@ -403,13 +406,25 @@ fn validate_docs_fails_a_broken_item_and_warns_on_a_stale_index() {
         "{stale}"
     );
 
-    // An empty Verbatim fails.
+    // An empty Verbatim and an empty title both fail.
     new_item(&root, "process", "Unquoted");
+    let path = item_path(&root, "FB-003");
+    let record = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        path,
+        record.replace("title: \"Unquoted\"\n", "title: \"\"\n"),
+    )
+    .unwrap();
     let broken = refused(&codeflow(&root, &["validate", "--docs"]), "validate --docs");
-    assert!(
-        broken.contains("FB-003.md") && broken.contains("the Verbatim section is empty"),
-        "{broken}"
-    );
+    for message in ["the Verbatim section is empty", "title is empty"] {
+        assert!(
+            broken.lines().any(|line| {
+                line.contains("error: project-management/feedback/FB-003.md")
+                    && line.contains(message)
+            }),
+            "{broken}"
+        );
+    }
 }
 
 /// AC-5: `list` groups by topic with open items first and `--json` carries

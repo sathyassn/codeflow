@@ -13,7 +13,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { hardenedChildEnvironment } from "../docs-portal/scripts/process-environment.mjs";
+import { hardenedChildEnvironment, startBrowser } from "../docs-portal/scripts/process-environment.mjs";
 
 const REPOSITORY = fileURLToPath(new URL("..", import.meta.url));
 const { chromium } = createRequire(path.join(REPOSITORY, "docs-portal/package.json"))("@playwright/test");
@@ -587,7 +587,7 @@ async function motionRun(browser, name, width) {
 /** Run every page, pair and width plus the reduced-motion probes. */
 export async function runDesignKitCheck({ kit = KIT_DIR, only = '', log = console.log } = {}) {
   kitDir = kit;
-  const browser = await chromium.launch({ env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   const report = { browser: `chromium ${browser.version()}`, runs: [], motion: [] };
   try {
     for (const [skin, theme] of PAIRS) for (const width of WIDTHS) {

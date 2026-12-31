@@ -20,11 +20,13 @@ merge and ref backstops.
 
 **Rules of form warn by default.** A title or commit body that is too long
 or of another shape, a branch name outside the pattern, a missing pull
-request section, a Summary of another shape, work out of its planning order
-and more than one task in a pull request each print a note, and the work goes
-on. Fix the form when it costs nothing; never hold work for it. The commit
-type, AI attribution, emoji, secrets, protected branches and the test gate
-still refuse. A project that sets one of these keys to `block` in
+request section, a Summary of another shape and work out of its planning
+order each print a note, and the work goes on. Fix the form when it costs
+nothing; never hold work for it. More than one task in a pull request
+(`git.pr_one_task`) is refused in new projects (`block`) and warns in
+existing projects whose policy omits the key (`warn`). The commit type, AI
+attribution, emoji, secrets, protected branches and the test gate still
+refuse. A project that sets one of these keys to `block` in
 `.codeflow/policy.json` refuses it again.
 
 Installed files do not prove active enforcement: verify hook execution,
@@ -140,19 +142,29 @@ is refused; a human at their own terminal is warned. See `worktrees.md`.
 
 ## Bodies of work
 
-Use one full gate and one hosted run on the exact candidate under the
-project's adopted gate policy. A standalone PR is its own candidate. Reopen
-whole-unit review after hand-resolving a product hunk. Advance the line to the
-gated tree. Reviewed work that becomes ready later joins the next candidate.
+The candidate, the combined version itself, is checked before the line
+moves: `codeflow integrate` runs every target on it, and a pull request
+into the line runs the project's hosted pull-request checks on it (in the
+shipped CI the short tests, the secret scan, the security review and the
+policy checks). Before a landing on an integration line, targeted tests and
+`codeflow test --mode quick` with those candidate checks are enough; before a
+merge to `main`, the full test is always run (locally or by manual CI start)
+on exactly the version merged, and the long suites run at night
+(`workflow-discipline.md` "Tests and time"). Each member's own tests and
+review do not replace that check. The
+project's adopted gate policy sets the rest. Reopen whole-unit
+review after hand-resolving a product hunk. Advance the line to the
+candidate's tree. Reviewed work that becomes ready later joins the next candidate.
 
 
 **Bodies of work:** a multi-task epic lands on a non-protected
 `integration/<epic>` branch (agents merge there) in batches: every
-reviewed task head ready when the line lands goes on one candidate, gated
-once, one candidate per line at a time (see `worktrees.md`, "Parallel work
+reviewed task head ready when the line lands goes on one candidate, one candidate per line at a time (see `worktrees.md`, "Parallel work
 and integration"). When a candidate is red, a member and its dependents leave
 it only when evidence attributes the failure to it. The finished body
-reaches `main` via one human-reviewed PR that the operator merges. A single
+reaches `main` via one human-reviewed PR that the operator merges. An open
+upkeep epic sends each ready batch from its line in a separate PR to
+`main` for the operator to merge. A single
 task goes to `main` before it only in the two cases `worktrees.md` "Where a
 branch starts" names. See cf-method, "Managing a body of work" (standard and
 full tiers).
@@ -189,8 +201,10 @@ names its work on one `Task:` line. Under durable tracking (work records in
 breakdown PR and the PR to `main`, the epic, `Task: EPC-NNN`; a planning
 amendment names every epic it changes, `Task: EPC-001, EPC-002`. Elsewhere
 it names the harness's tracked unit, any non-empty name. A repeated or
-mismatched `Task:` line is noted, and the checks judge the PR by the task its
-branch carries, else by the first one named (`git.pr_one_task`). Under
+mismatched `Task:` line is refused when `git.pr_one_task` is `block` (the
+default for new projects) and noted when `warn` (when omitted in an existing
+project), judging the PR by the task its branch carries, else by the first one
+named (`git.pr_one_task`). Under
 durable tracking a PR that names no task or epic, on a branch that carries
 none, is refused; there is no unrecorded form.
 

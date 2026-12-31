@@ -5659,7 +5659,7 @@ fn the_scaffolded_policy_job_passes_a_private_remote_with_only_the_run_token() {
     let run = run_policy_job(&fx, &server, &requests, &pull, Some(FAKE_TOKEN));
     println!("{}", run.log);
     assert_eq!(run.failed, None, "{}", run.log);
-    assert!(run.log.contains("codeflow ci: clean"), "{}", run.log);
+    assert!(run.log.contains("codeflow ci: ok Passed"), "{}", run.log);
     for (step, heads) in &run.requests_by_step {
         assert!(
             heads.iter().all(|head| carries_token(head)),

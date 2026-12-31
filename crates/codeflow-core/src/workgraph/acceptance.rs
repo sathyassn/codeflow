@@ -2,8 +2,8 @@
 //!
 //! The structural rules of an acceptance block live in
 //! [`super::record_text`]; this module adds what needs git: the block names
-//! the commit that was reviewed, and nothing but the record's status and
-//! Closeout changed after it. Task landings and release imports identify
+//! the commit that was reviewed. Status and Closeout edits for tasks that
+//! complete in the range can follow that commit. Task landings and release imports identify
 //! the source of that same reviewed span ([`bind_completion`]); `task status
 //! complete` and `codeflow ci` share that judge; a waiver names the planning amendment on the
 //! target or in its own reviewed range that changed that criterion. The
@@ -28,8 +28,7 @@ use super::record_text::{
 };
 use super::work_start::RecordKind;
 
-/// The acceptance block names the reviewed commit, and waivers name their
-/// amendment (R-60). Level: `git.work_records`.
+/// Binding a completion to the reviewed work and any cited amendments.
 pub const BINDING_RULE: &str = "work.acceptance_binding";
 /// Criteria changes outside the own-task or planning allowance, including
 /// changes to reopened criteria (R-52). Always blocks.
@@ -157,12 +156,13 @@ pub(super) fn blob_at(
         Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(format!("cannot read {path} at {commit}: {error}")),
     };
-    let blob = repo
-        .find_blob(entry.id())
+    // Under the board's limit: the size comes from the object header, so a
+    // larger record is refused before it is read.
+    let bytes = crate::board::read_blob_limited(repo, entry.id())
         .map_err(|error| format!("cannot read {path} at {commit}: {error}"))?;
-    let text = std::str::from_utf8(blob.content())
-        .map_err(|error| format!("cannot decode {path} at {commit}: {error}"))?;
-    Ok(Some(text.to_string()))
+    let text = String::from_utf8(bytes)
+        .map_err(|error| format!("cannot decode {path} at {commit}: {}", error.utf8_error()))?;
+    Ok(Some(text))
 }
 
 /// The UTF-8 text of `path` at the commit `revision` names in the
@@ -465,6 +465,9 @@ mod imports;
 mod landed_review;
 mod planning_move;
 mod receiving_merges;
+mod squash_landing;
+#[cfg(test)]
+mod squash_landing_tests;
 pub(crate) use imports::clear_cache as clear_import_cache;
 pub use imports::{
     imported_record_paths, imported_records, HomeAnchor, ImportedRecord, PLANNING_LANDING_PATHS,
@@ -1212,7 +1215,7 @@ pub fn bind_epic_completion(
         )),
         Some(reviewed) => {
             if let Some(problem) =
-                reviewed_span_problem(repo, epic, landing, reviewed, Stacking::Never)
+                reviewed_span_problem(repo, epic, landing, reviewed, Stacking::Never, &[])
             {
                 bind(problem);
             }
@@ -1469,7 +1472,9 @@ fn binding_source(
         }
         Carried::Transport(Transport::Direct) => Stacking::Never,
     };
-    let Some(direct) = reviewed_span_problem(repo, task, landing, reviewed, stacking) else {
+    let targets = receiving.landing_tips();
+    let Some(direct) = reviewed_span_problem(repo, task, landing, reviewed, stacking, &targets)
+    else {
         return Ok(proof);
     };
     if carried != Carried::Transport(Transport::TaskLanding) {
@@ -1484,11 +1489,23 @@ fn binding_source(
         anchor,
         receiving,
     ) {
-        Landed::NoMerge => Err(direct),
+        // A host that squashes the request leaves no merge: the squashed
+        // landing judge binds it or names why not (TSK-1859).
+        Landed::NoMerge => {
+            match squash_landing::squash_landing(repo, task, landing, reviewed, receiving) {
+                Some(bound) => bound,
+                None => Err(direct),
+            }
+        }
         Landed::Span { merge, head } => {
-            if let Some(problem) =
-                reviewed_span_problem(repo, task, Landing::Commit(head), reviewed, Stacking::Never)
-            {
+            if let Some(problem) = reviewed_span_problem(
+                repo,
+                task,
+                Landing::Commit(head),
+                reviewed,
+                Stacking::Never,
+                &targets,
+            ) {
                 return Err(format!("the landing merge {merge} brings {head}, and {problem}; review the result that landed"));
             }
             Ok(CompletionProof {
@@ -1525,6 +1542,7 @@ fn reviewed_span_problem(
     landing: Landing<'_>,
     reviewed: Oid,
     stacking: Stacking<'_>,
+    targets: &[Oid],
 ) -> Option<String> {
     if let Landing::Worktree { changed, .. } = landing {
         let outside: Vec<String> = changed
@@ -1595,7 +1613,7 @@ fn reviewed_span_problem(
         // record's status and Closeout), leading with the net change when
         // there is one and naming the commit that stopped it.
         Stacked::No(None) => {
-            later_change_finding(repo, &task.path, &completed, reviewed, at, None)
+            later_change_finding(repo, task, &completed, (reviewed, at), targets, None)
         }
         Stacked::No(Some(stop)) => {
             let detail = match stop {
@@ -1603,7 +1621,7 @@ fn reviewed_span_problem(
                 Stop::Other(why) => why,
             };
             Some(
-                later_change_finding(repo, &task.path, &completed, reviewed, at, Some(&detail))
+                later_change_finding(repo, task, &completed, (reviewed, at), targets, Some(&detail))
                     .unwrap_or_else(|| format!("the history after the reviewed commit {reviewed} does not stack on it ({detail}); review the result again")),
             )
         }
@@ -1691,7 +1709,16 @@ fn stacked(
                 let changed = match blob_at(repo, cursor, &task.path) {
                     Ok(None) => Some(format!("{} was removed", task.path)),
                     Err(error) => Some(error),
-                    Ok(Some(content)) => later_change(repo, &task.path, &content, parent, cursor),
+                    Ok(Some(content)) => later_change_judged(
+                        repo,
+                        &task.path,
+                        &content,
+                        parent,
+                        cursor,
+                        task.kind == RecordKind::Task,
+                        Some(&stacking.landing_tips()),
+                    )
+                    .map(LaterChange::short),
                 };
                 if let Some(changed) = changed {
                     return Stacked::No(Some(Stop::Commit {
@@ -2344,16 +2371,45 @@ pub fn owned_paths(
 /// Why the diff from `reviewed` to `head` is more than the status and
 /// Closeout of the record at `path`, which reads `completed` at `head`, if
 /// it is: the first other path that changed, in its short form.
+/// `targets` are the tips of the target the work lands on: a whole record
+/// may leave after the review only when this branch added it itself after
+/// its base with them ([`added_by_branch`]).
 pub(super) fn later_change(
     repo: &Repository,
     path: &str,
     completed: &str,
     reviewed: Oid,
     head: Oid,
+    targets: &[Oid],
 ) -> Option<String> {
-    later_change_judged(repo, path, completed, reviewed, head).map(|later| match later {
-        LaterChange::Paths { first, .. } => format!("{first} changed"),
-        LaterChange::Other(problem) => problem,
+    later_change_judged(repo, path, completed, reviewed, head, false, Some(targets))
+        .map(LaterChange::short)
+}
+
+/// [`later_change`] without the allowance for other planning records: a
+/// reviewed pin covers only commits that change its own record's status
+/// and Closeout (SPC-013 R-42, TSK-250). The allowance of TSK-1859 AC-11
+/// belongs to the completion binding, never to a pin a successor stacks on.
+pub(super) fn later_change_in_pin_span(
+    repo: &Repository,
+    path: &str,
+    completed: &str,
+    reviewed: Oid,
+    head: Oid,
+) -> Option<String> {
+    later_change_judged(repo, path, completed, reviewed, head, false, None).map(LaterChange::short)
+}
+
+/// Whether a changed path is a planning record under `project-management/`
+/// (templates excluded), whose change after a review leaves the reviewed
+/// work as it was (TSK-1859). A name that is not plain text is never one.
+fn is_other_record(changed: &crate::git::GitName) -> bool {
+    changed.rule_text().is_ok_and(|text| {
+        !text.contains('\\')
+            && matches!(
+                super::work_start::record_kind_for_tree_path(text),
+                Some(RecordKind::Task | RecordKind::Epic)
+            )
     })
 }
 
@@ -2366,6 +2422,15 @@ enum LaterChange {
     Other(String),
 }
 
+impl LaterChange {
+    fn short(self) -> String {
+        match self {
+            Self::Paths { first, .. } => format!("{first} changed"),
+            Self::Other(problem) => problem,
+        }
+    }
+}
+
 /// The finding for a completion whose reviewed span is more than its
 /// record's status and Closeout, ending "; review the result again". It
 /// says what it compared and how much (TSK-433 AC-8, issue #320): the count
@@ -2373,16 +2438,25 @@ enum LaterChange {
 /// `detail` names the commit that stopped a stack, when one did.
 fn later_change_finding(
     repo: &Repository,
-    path: &str,
+    task: &RecordView,
     completed: &str,
-    reviewed: Oid,
-    at: Oid,
+    (reviewed, at): (Oid, Oid),
+    targets: &[Oid],
     detail: Option<&str>,
 ) -> Option<String> {
     let detail = detail
         .map(|detail| format!(" ({detail})"))
         .unwrap_or_default();
-    later_change_judged(repo, path, completed, reviewed, at).map(|later| match later {
+    later_change_judged(
+        repo,
+        &task.path,
+        completed,
+        reviewed,
+        at,
+        task.kind == RecordKind::Task,
+        Some(targets),
+    )
+    .map(|later| match later {
         LaterChange::Paths { count, first } => format!(
             "{count} {} changed between the reviewed commit {reviewed} and {at}, first: {first}{detail}; review the result again",
             if count == 1 { "path" } else { "paths" }
@@ -2399,6 +2473,8 @@ fn later_change_judged(
     completed: &str,
     reviewed: Oid,
     head: Oid,
+    allow_other_closeouts: bool,
+    other_records_onto: Option<&[Oid]>,
 ) -> Option<LaterChange> {
     let tree = |oid: Oid| repo.find_commit(oid).and_then(|commit| commit.tree()).ok();
     let (Some(before), Some(after)) = (tree(reviewed), tree(head)) else {
@@ -2407,9 +2483,24 @@ fn later_change_judged(
     let Ok(diff) = repo.diff_tree_to_tree(Some(&before), Some(&after), None) else {
         return Some(LaterChange::Other("the diff cannot be read".to_string()));
     };
+    // Another planning record changed after the review does not touch the
+    // reviewed work (TSK-1859); this record is judged below. `None` allows
+    // no other record at all (a pin span); `Some` holds the target tips a
+    // record that leaves is judged against.
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
-        .filter(|changed| changed.bytes() != path.as_bytes())
+        .filter(|changed| {
+            changed.bytes() != path.as_bytes()
+                && !other_records_onto.is_some_and(|targets| {
+                    other_record_kept(repo, (&before, &after), changed, reviewed, targets)
+                })
+        })
+        .filter(|changed| {
+            !allow_other_closeouts
+                || !changed
+                    .rule_text()
+                    .is_ok_and(|path| only_closes_task(repo, &before, &after, path))
+        })
         .map(|changed| changed.display().to_string())
         .collect();
     if let Some(first) = other.first() {
@@ -2426,6 +2517,306 @@ fn later_change_judged(
     (reviewed_part(&then) != reviewed_part(completed)).then(|| {
         LaterChange::Other("the record changed outside its status and Closeout".to_string())
     })
+}
+
+/// Whether `changed`, a path that differs from `before` to `after` after a
+/// review made at `reviewed`, is another task or epic record that leaves
+/// the review standing ([`other_record_keeps_criteria`]), a record that
+/// leaves judged against `targets` ([`added_by_branch`]). The direct check
+/// ([`later_change_judged`]) and the squashed landing's commits after its
+/// landed commit (`squash_landing::finish`) both judge by it.
+pub(super) fn other_record_kept(
+    repo: &Repository,
+    (before, after): (&git2::Tree<'_>, &git2::Tree<'_>),
+    changed: &crate::git::GitName,
+    reviewed: Oid,
+    targets: &[Oid],
+) -> bool {
+    is_other_record(changed)
+        && changed.rule_text().is_ok_and(|path| {
+            other_record_keeps_criteria(repo, (before, after), path, |removed| {
+                added_by_branch(repo, reviewed, targets, path, removed)
+            })
+        })
+}
+
+/// Whether another planning record that changed after the review keeps its
+/// criteria as the criteria parser reads them: a record added whole passes
+/// here, a record removed whole only when `left_own` says this branch added
+/// it itself, and an unreadable one does not. TSK-1859 AC-11 lets another
+/// record's status or Closeout move on after a review; a changed or weaker
+/// criterion of another task still counts against the binding ("Scope
+/// weakened on another task" keeps blocking), and so does a record of the
+/// target that is removed, moved or renamed.
+fn other_record_keeps_criteria(
+    repo: &Repository,
+    (before, after): (&git2::Tree<'_>, &git2::Tree<'_>),
+    path: &str,
+    left_own: impl FnOnce(&str) -> bool,
+) -> bool {
+    let text = |tree: &git2::Tree<'_>| -> Result<Option<String>, ()> {
+        let entry = match tree.get_path(std::path::Path::new(path)) {
+            Ok(entry) => entry,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        // Only an ordinary file is a record: a program, a link or a
+        // submodule at a record's place counts as a change.
+        if entry.filemode() != 0o100_644 {
+            return Err(());
+        }
+        let bytes = crate::board::read_blob_limited(repo, entry.id()).map_err(|_| ())?;
+        String::from_utf8(bytes).map(Some).map_err(|_| ())
+    };
+    match (text(before), text(after)) {
+        // A record added whole: what it does to the target's scope is
+        // judged over the range by the criteria rules
+        // (`work.criteria_frozen`).
+        (Ok(None), Ok(Some(_))) => true,
+        // A record removed whole passes only when this branch added it
+        // after its base with the target, as a follow-up record that leaves
+        // its pull request (TSK-1859 AC-11). A record the target holds that
+        // is removed, moved or renamed is a change, a standalone task and a
+        // move that keeps the id and the text included.
+        (Ok(Some(removed)), Ok(None)) => left_own(&removed),
+        // The criteria are read by the parser that judges them everywhere
+        // else, so no criterion it sees can change unnoticed.
+        (Ok(Some(old)), Ok(Some(new))) => {
+            super::record_text::parse_criteria(&old) == super::record_text::parse_criteria(&new)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the record at `path`, which read `removed` before it left, is one
+/// this branch added itself after its base with the target: neither its
+/// path nor the record stands on a tip in `targets` or on a common base of
+/// `reviewed` with one. A tip that already holds `reviewed` is read as the
+/// line stood before the work landed on it ([`line_before_landing`]); where
+/// that cannot be found, the removal counts as a change. The record is
+/// known by its file name, its `id` and
+/// its `uid` ([`RecordIdentity`]), so a record of the target the branch
+/// moved or renamed before the review is still the target's. Without a
+/// target tip, where the history or a tree cannot be read, or where the
+/// removed record's frontmatter cannot be read, it is not, so its removal
+/// counts as a change.
+fn added_by_branch(
+    repo: &Repository,
+    reviewed: Oid,
+    targets: &[Oid],
+    path: &str,
+    removed: &str,
+) -> bool {
+    let Some(identity) = RecordIdentity::of(path, removed) else {
+        return false;
+    };
+    let stands = |at: Oid| -> Result<bool, ()> {
+        let tree = repo
+            .find_commit(at)
+            .and_then(|commit| commit.tree())
+            .map_err(|_| ())?;
+        match tree.get_path(std::path::Path::new(path)) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(_) => return Err(()),
+        }
+        identity.stands_in(repo, &tree)
+    };
+    !targets.is_empty()
+        && targets.iter().all(|tip| {
+            // A tip that already holds the reviewed commit says nothing about
+            // what the target held before this work: the line as it stood
+            // before the work landed on it does.
+            let Some(tip) = line_before_landing(repo, reviewed, *tip) else {
+                return false;
+            };
+            let bases = match history::merge_bases(repo, reviewed, tip) {
+                Ok(bases) => bases,
+                Err(error) if error.code() == git2::ErrorCode::NotFound => Vec::new(),
+                Err(_) => return false,
+            };
+            std::iter::once(tip)
+                .chain(bases)
+                .all(|at| stands(at) == Ok(false))
+        })
+}
+
+/// The most first-parent commits [`line_before_landing`] walks back.
+const LANDING_WALK_LIMIT: usize = 50_000;
+
+/// The target line `tip` as it stood before the work holding `reviewed`
+/// landed on it: `tip` itself when it does not hold `reviewed`, and
+/// otherwise the first parent of the two-parent merge on its first-parent
+/// chain that brought `reviewed` in. `None` where that merge cannot be
+/// found: the reviewed commit sits on the chain itself (a fast-forward), the
+/// commit that brought it is no two-parent merge, the walk is longer than
+/// [`LANDING_WALK_LIMIT`], or the history cannot be read.
+fn line_before_landing(repo: &Repository, reviewed: Oid, tip: Oid) -> Option<Oid> {
+    if !is_ancestor_or_same(repo, reviewed, tip).ok()? {
+        return Some(tip);
+    }
+    let mut at = tip;
+    for _ in 0..LANDING_WALK_LIMIT {
+        let commit = repo.find_commit(at).ok()?;
+        let parents = history::parents(repo, &commit).ok()?;
+        let first = *parents.first()?;
+        if !is_ancestor_or_same(repo, reviewed, first).ok()? {
+            return (parents.len() == 2).then_some(first);
+        }
+        at = first;
+    }
+    None
+}
+
+/// What a task or epic record is known by: its file name and, from its
+/// frontmatter, its `id` and its `uid` when it has one.
+struct RecordIdentity {
+    names: std::collections::BTreeSet<String>,
+    uid: Option<String>,
+}
+
+impl RecordIdentity {
+    /// The identity of the record at `path` that reads `text`, or `None`
+    /// where its frontmatter cannot be read.
+    fn of(path: &str, text: &str) -> Option<Self> {
+        let frontmatter = crate::validate::parse_frontmatter_map(text.as_bytes()).ok()?;
+        let field = |key: &str| {
+            frontmatter
+                .get(key)
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_string)
+        };
+        let mut names = std::collections::BTreeSet::new();
+        if let Some(stem) = record_stem(path) {
+            names.insert(stem);
+        }
+        names.extend(field("id"));
+        Some(Self {
+            names,
+            uid: field("uid"),
+        })
+    }
+
+    /// Whether a task or epic record in `tree` shares this identity: its
+    /// file name or `id` is one of [`Self::names`], or its `uid` is
+    /// [`Self::uid`]. A tree, a record or a frontmatter that cannot be read
+    /// is an error, so the removal it would judge counts as a change.
+    fn stands_in(&self, repo: &Repository, tree: &git2::Tree<'_>) -> Result<bool, ()> {
+        let home = match tree.get_path(std::path::Path::new("project-management")) {
+            Ok(home) => home,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(false),
+            Err(_) => return Err(()),
+        };
+        let mut records = Vec::new();
+        record_blobs(
+            repo,
+            home.id(),
+            &crate::git::GitName::from_text("project-management"),
+            0,
+            &mut records,
+        )?;
+        for (path, blob) in records {
+            if record_stem(&path).is_some_and(|stem| self.names.contains(&stem)) {
+                return Ok(true);
+            }
+            let bytes = crate::board::read_blob_limited(repo, blob).map_err(|_| ())?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| ())?;
+            let other = Self::of(&path, text).ok_or(())?;
+            if other.names.iter().any(|name| self.names.contains(name))
+                || (self.uid.is_some() && other.uid == self.uid)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The deepest folder [`record_blobs`] walks into under
+/// `project-management/`; a deeper tree is not read.
+const RECORD_TREE_DEPTH: usize = 8;
+
+/// Push every task and epic record blob under the tree `id` at `dir` into
+/// `records`, with its path. An entry name that is not text, a tree that
+/// cannot be read or one deeper than [`RECORD_TREE_DEPTH`] is an error.
+fn record_blobs(
+    repo: &Repository,
+    id: Oid,
+    dir: &crate::git::GitName,
+    depth: usize,
+    records: &mut Vec<(String, Oid)>,
+) -> Result<(), ()> {
+    if depth > RECORD_TREE_DEPTH {
+        return Err(());
+    }
+    let tree = repo.find_tree(id).map_err(|_| ())?;
+    for entry in &tree {
+        let path = dir.joined(b"/").joined(entry.name_bytes());
+        match entry.kind() {
+            Some(git2::ObjectType::Tree) => {
+                record_blobs(repo, entry.id(), &path, depth + 1, records)?;
+            }
+            Some(git2::ObjectType::Blob) => {
+                let text = path.rule_text().map_err(|_| ())?;
+                if matches!(
+                    super::work_start::record_kind_for_tree_path(text),
+                    Some(RecordKind::Task | RecordKind::Epic)
+                ) {
+                    records.push((text.to_string(), entry.id()));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The file name of a record path without its `.md` extension.
+fn record_stem(path: &str) -> Option<String> {
+    let file = path.rsplit('/').next()?;
+    let (stem, extension) = file.rsplit_once('.')?;
+    extension
+        .eq_ignore_ascii_case("md")
+        .then(|| stem.to_string())
+}
+
+/// A regular task record changes only its status and Closeout as it completes.
+/// The range still judges that task's own acceptance and review separately.
+fn only_closes_task(
+    repo: &Repository,
+    before: &git2::Tree<'_>,
+    after: &git2::Tree<'_>,
+    path: &str,
+) -> bool {
+    if super::work_start::record_kind_for_tree_path(path) != Some(RecordKind::Task) {
+        return false;
+    }
+    let path = std::path::Path::new(path);
+    let (Ok(old), Ok(new)) = (before.get_path(path), after.get_path(path)) else {
+        return false;
+    };
+    if old.filemode() != 0o100_644 || new.filemode() != old.filemode() {
+        return false;
+    }
+    let (Ok(old), Ok(new)) = (repo.find_blob(old.id()), repo.find_blob(new.id())) else {
+        return false;
+    };
+    let (Ok(old), Ok(new)) = (
+        std::str::from_utf8(old.content()),
+        std::str::from_utf8(new.content()),
+    ) else {
+        return false;
+    };
+    let (Ok((old_id, old_status)), Ok((new_id, new_status))) = (
+        RecordView::parse_id_and_status(RecordKind::Task, old),
+        RecordView::parse_id_and_status(RecordKind::Task, new),
+    ) else {
+        return false;
+    };
+    old_id == new_id
+        && matches!(old_status.as_str(), "todo" | "in_progress")
+        && new_status == "complete"
+        && reviewed_part(old) == reviewed_part(new)
 }
 
 /// The tip of the line `task` belongs to: its declared integration target
@@ -2777,15 +3168,37 @@ pub struct OwnLine {
 
 pub use super::landing::Replaced;
 
-/// What a run's judgement of task records may take beyond its bases:
-/// the bounded own-line exception, and the remote-tracking ref the run
-/// replaces (TSK-350).
+/// Where CI obtained the receiving branch's commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceivingTipSource {
+    /// The destination advertised this commit.
+    Advertisement,
+    /// The hosting platform pinned this commit for the request.
+    PlatformPin,
+    /// The repository's remote-tracking ref named this commit.
+    TrackingRef,
+    /// Only a local branch named this commit.
+    LocalRef,
+}
+
+/// The receiving commit and the source that named it.
+#[derive(Debug)]
+pub struct ReceivingTip {
+    /// The exact commit ID.
+    pub sha: String,
+    /// The source of the commit ID.
+    pub source: ReceivingTipSource,
+}
+
+/// What a run's judgement of task records may take beyond its bases.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scope<'a> {
     /// The own-line exception, when the caller verified one.
     pub own_line: Option<&'a OwnLine>,
     /// The remote-tracking ref this run replaces.
     pub replaced: Option<&'a super::landing::Replaced>,
+    /// The receiving branch's commit pinned by CI, separate from the diff base.
+    pub receiving_tip: Option<&'a ReceivingTip>,
 }
 
 /// Whether a record of a task shows a completion of it: it is complete,
@@ -3658,19 +4071,68 @@ fn own_task_findings(
         correctable,
         stacked,
     ));
+    // The own record removed whole, or replaced under a new number, is no
+    // record [`frozen_criteria`] visits at the head: its `(must)` criteria
+    // would leave unseen.
+    if !head.records.contains_key(id) {
+        found.extend(
+            target
+                .records
+                .get(id)
+                .filter(|record| record.kind == RecordKind::Task)
+                .and_then(removed_record_must),
+        );
+    }
     found
 }
 
-/// One [`REMOVAL_RULE`] note per criterion of `old` that `record` no longer
-/// holds (TSK-451).
+/// The [`REMOVAL_RULE`] note for a task record the pull request removes
+/// whole while the target's version, `before`, marks criteria `(must)`
+/// ([`Criterion::is_marked_must`]); `None` when it marks none.
+fn removed_record_must(before: &RecordView) -> Option<Finding> {
+    let must: Vec<&str> = before
+        .criteria
+        .items
+        .iter()
+        .filter(|item| item.is_marked_must())
+        .map(|item| item.id.as_str())
+        .collect();
+    (!must.is_empty()).then(|| Finding {
+        epic_record: None,
+        rule: REMOVAL_RULE,
+        message: format!(
+            "{} removes its record {}, and with it {}, which the target marks `(must)`",
+            before.id,
+            before.path,
+            must.join(", "),
+        ),
+        note: true,
+    })
+}
+
+/// The [`REMOVAL_RULE`] notes for the criteria of `old`, the target's
+/// version of `record` (TSK-451). A criterion `record` no longer holds is
+/// `<task> <criterion>`: `codeflow ci` refuses it unless the pull request
+/// body gives the reason. A `(must)` mark ([`Criterion::is_marked_must`])
+/// taken off is a sentence of its own, which only warns: 4.3.1 let it pass.
 fn removals(record: &RecordView, old: &[Criterion]) -> Vec<Finding> {
     old.iter()
-        .filter(|item| !record.criteria.items.iter().any(|next| next.id == item.id))
-        .map(|item| Finding {
-            epic_record: None,
-            rule: REMOVAL_RULE,
-            message: format!("{} {}", record.id, item.id),
-            note: true,
+        .filter_map(|item| {
+            let next = record.criteria.items.iter().find(|next| next.id == item.id);
+            let message = match next {
+                None => format!("{} {}", record.id, item.id),
+                Some(next) if item.is_marked_must() && !next.is_marked_must() => format!(
+                    "{} takes the `(must)` mark off its criterion {} in {}",
+                    record.id, item.id, record.path
+                ),
+                Some(_) => return None,
+            };
+            Some(Finding {
+                epic_record: None,
+                rule: REMOVAL_RULE,
+                message,
+                note: true,
+            })
         })
         .collect()
 }
@@ -3985,6 +4447,7 @@ impl<'r> Judging<'r> {
         let scope = Scope {
             own_line: self.own_line.as_ref(),
             replaced: self.replaced.as_ref(),
+            receiving_tip: None,
         };
         judge_in_range(
             &mut self.store,
@@ -4596,6 +5059,7 @@ fn completions_received(
         criteria,
         run,
         line_and_sync,
+        None,
         default_commit,
         stacked,
     )
@@ -4613,13 +5077,15 @@ fn completions_received_with(
     criteria: &Criteria,
     run: &RunBases,
     (line, receiving, sync_tip): (Option<&str>, Option<&str>, Option<LineSyncTip>),
+    receiving_target: Option<(&str, Oid)>,
     default_commit: Option<Oid>,
     stacked: &[StackedHead],
 ) -> Result<Vec<Finding>, String> {
     let _judgment = history::judgment();
     let amendable = criteria.amends();
-    // The task a task pull request is for may waive a criterion by a
-    // planning amendment in its own range (TSK-184); no other record may.
+    // A planning request can carry both the amendment and the completion.
+    // The waiver still binds to the amendment seen by that task's review.
+    let planning_request = matches!(criteria, Criteria::Amendment(_));
     let own_task = match criteria {
         Criteria::OwnTask(id) => Some(id.as_str()),
         _ => None,
@@ -4715,6 +5181,15 @@ fn completions_received_with(
                 Some(block) => introduced_at(repo, task, block, head_oid)?,
                 None => head_oid,
             };
+            // The judged base can predate a completion both the receiving
+            // branch and the request already hold. Keep the normal binding
+            // check if that proof cannot be read.
+            if receiving_target.is_some_and(|target| {
+                imports::published_completion_preserved(repo, task, head_oid, introduced, target)
+                    .unwrap_or(false)
+            }) {
+                continue;
+            }
             // A merge carries a completion from one of its parents. One
             // that writes an acceptance block neither parent holds edited
             // the block itself, so name that edit and the merge rather than
@@ -4759,7 +5234,7 @@ fn completions_received_with(
                 default_target,
                 Transport::TaskLanding,
                 Some(source_base.unwrap_or(anchor)),
-                (own_task == Some(task.id.as_str())).then_some(anchor),
+                (planning_request || own_task == Some(task.id.as_str())).then_some(anchor),
                 &with_own_line(run.stacking(), line, task, amendable.then_some(head_oid)),
                 &judged_line(
                     repo,
@@ -5485,6 +5960,12 @@ pub fn pull_request_findings_into(
         store = judging.into_store();
     }
     found.extend(stacked_records_kept(&at_head, &stacked));
+    let receiving_commit = scope.receiving_tip.and_then(|tip| {
+        if tip.source == ReceivingTipSource::LocalRef && !repo.remotes().ok()?.is_empty() {
+            return None;
+        }
+        commit_of(&repo, &tip.sha)
+    });
     found.extend(completions_received_with(
         &repo,
         &mut store,
@@ -5495,6 +5976,7 @@ pub fn pull_request_findings_into(
         criteria,
         &run,
         (branch, receiving_line(branch, into), sync_tip),
+        into.zip(receiving_commit),
         candidate,
         &stacked,
     )?);
@@ -6462,6 +6944,171 @@ mod tests {
         );
     }
 
+    /// Commits `data` at `path` with the given file mode on top of HEAD.
+    fn commit_with_mode(repo: &Repository, path: &str, mode: u32, data: &[u8]) -> Oid {
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut index = repo.index().unwrap();
+        index.read_tree(&head.tree().unwrap()).unwrap();
+        let entry = git2::IndexEntry {
+            ctime: git2::IndexTime::new(0, 0),
+            mtime: git2::IndexTime::new(0, 0),
+            dev: 0,
+            ino: 0,
+            mode,
+            uid: 0,
+            gid: 0,
+            file_size: 0,
+            id: Oid::from_bytes(&[0; 20]).unwrap(),
+            flags: u16::try_from(path.len()).unwrap(),
+            flags_extended: 0,
+            path: path.as_bytes().to_vec(),
+        };
+        index.add_frombuffer(&entry, data).unwrap();
+        let tree = repo.find_tree(index.write_tree_to(repo).unwrap()).unwrap();
+        let signature = git2::Signature::now("t", "t@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "m", &tree, &[&head])
+            .unwrap()
+    }
+
+    const OWN: &str = "project-management/tasks/TSK-001.md";
+    const OTHER: &str = "project-management/tasks/TSK-002.md";
+
+    fn reviewed_pair(other: &[u8]) -> (tempfile::TempDir, Repository, Oid) {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, first) = crate::git::repo_with_tree(
+            dir.path(),
+            &[(OWN.as_bytes(), b"own"), (OTHER.as_bytes(), other)],
+        );
+        (dir, repo, first)
+    }
+
+    /// Only an ordinary task or epic file is a record that may change after
+    /// a review: a program or a link at a record's place, a record made
+    /// executable and a file that is no record by name all count.
+    #[test]
+    fn only_an_ordinary_record_file_may_change_after_a_review() {
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let added = "project-management/tasks/TSK-003.md";
+        let script = commit_with_mode(&repo, added, 0o100_755, b"#!/bin/sh\n");
+        assert!(later_change(&repo, OWN, "own", first, script, &[first]).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let link = commit_with_mode(&repo, added, 0o120_000, b"../../src/main.rs");
+        assert!(later_change(&repo, OWN, "own", first, link, &[first]).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let made_executable = commit_with_mode(
+            &repo,
+            OTHER,
+            0o100_755,
+            b"## Acceptance Criteria\n\n- AC-1 x\n",
+        );
+        assert!(later_change(&repo, OWN, "own", first, made_executable, &[first]).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let notes = commit_with_mode(&repo, "project-management/notes.md", 0o100_644, b"n");
+        assert!(later_change(&repo, OWN, "own", first, notes, &[first]).is_some());
+        let (_dir, repo, first) = reviewed_pair(b"## Acceptance Criteria\n\n- AC-1 x\n");
+        let status = commit_with_mode(
+            &repo,
+            OTHER,
+            0o100_644,
+            b"## Acceptance Criteria\n\n- AC-1 x\n\n## Closeout\n\ndone\n",
+        );
+        assert_eq!(
+            later_change(&repo, OWN, "own", first, status, &[first]),
+            None
+        );
+    }
+
+    /// The criteria of another record are compared as the criteria parser
+    /// reads them: a heading inside a fenced block does not end the section,
+    /// so a criterion after it that changed is seen.
+    #[test]
+    fn another_record_criterion_after_a_fenced_heading_counts() {
+        let before = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 x\n";
+        let (_dir, repo, first) = reviewed_pair(before);
+        let after = b"## Acceptance Criteria\n\n```\n## note\n```\n\n- AC-1 weaker\n";
+        let changed = commit_with_mode(&repo, OTHER, 0o100_644, after);
+        assert!(later_change(&repo, OWN, "own", first, changed, &[first]).is_some());
+    }
+
+    /// Commits exactly `files`, each an ordinary file, as the whole tree on
+    /// top of HEAD: a path left out is removed.
+    fn commit_exactly(repo: &Repository, files: &[(&str, &[u8])]) -> Oid {
+        let head = repo.head().unwrap().peel_to_commit().unwrap();
+        let mut index = git2::Index::new().unwrap();
+        for (path, data) in files {
+            let entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100_644,
+                uid: 0,
+                gid: 0,
+                file_size: 0,
+                id: repo.blob(data).unwrap(),
+                flags: u16::try_from(path.len()).unwrap(),
+                flags_extended: 0,
+                path: path.as_bytes().to_vec(),
+            };
+            index.add(&entry).unwrap();
+        }
+        let tree = repo.find_tree(index.write_tree_to(repo).unwrap()).unwrap();
+        let signature = git2::Signature::now("t", "t@example.invalid").unwrap();
+        repo.commit(Some("HEAD"), &signature, &signature, "m", &tree, &[&head])
+            .unwrap()
+    }
+
+    /// A record of the target the branch moved, or renamed keeping its id or
+    /// its uid, before the review and removed after it is still the
+    /// target's record: its removal is a change, though its last path stands
+    /// on no target tip and no base. A record the branch filed itself still
+    /// leaves without ending the review.
+    #[test]
+    fn a_target_record_moved_before_the_review_and_removed_after_is_a_change() {
+        const RECORD: &[u8] =
+            b"---\nid: TSK-002\nuid: u-target-2\n---\n## Acceptance Criteria\n\n- AC-1 x\n";
+        const MOVED: &str = "project-management/epics/EPC-001/tasks/TSK-002.md";
+        const RENAMED: &str = "project-management/tasks/TSK-009.md";
+        let same_uid: &[u8] =
+            b"---\nid: TSK-009\nuid: u-target-2\n---\n## Acceptance Criteria\n\n- AC-1 x\n";
+        for (case, moved_to, text) in [
+            ("moved with its id", MOVED, RECORD),
+            ("renamed keeping its id", RENAMED, RECORD),
+            ("renamed keeping its uid", RENAMED, same_uid),
+        ] {
+            let (_dir, repo, target) = reviewed_pair(RECORD);
+            commit_exactly(&repo, &[(OWN, b"own"), (moved_to, text)]);
+            let reviewed =
+                commit_exactly(&repo, &[(OWN, b"own"), (moved_to, text), ("src.rs", b"x")]);
+            let removed = commit_exactly(&repo, &[(OWN, b"own"), ("src.rs", b"x")]);
+            assert!(
+                later_change(&repo, OWN, "own", reviewed, removed, &[target]).is_some(),
+                "{case}"
+            );
+        }
+        // The control: a record the branch filed itself, with its own id and
+        // uid, leaves after the review. Every record of the target can be
+        // read: one that cannot would count the removal as a change.
+        let (_dir, repo, _) = reviewed_pair(RECORD);
+        let mine: &[u8] = b"---\nid: TSK-001\n---\nown";
+        let target = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD)]);
+        let own: &[u8] =
+            b"---\nid: TSK-003\nuid: u-branch-3\n---\n## Acceptance Criteria\n\n- AC-1 y\n";
+        let filed = "project-management/tasks/TSK-003.md";
+        let reviewed = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD), (filed, own)]);
+        let removed = commit_exactly(&repo, &[(OWN, mine), (OTHER, RECORD)]);
+        let own_text = "---\nid: TSK-001\n---\nown";
+        assert_eq!(
+            later_change(&repo, OWN, own_text, reviewed, removed, &[target]),
+            None
+        );
+        // The same removal where a record of the target cannot be read.
+        let (_dir, repo, target) = reviewed_pair(RECORD);
+        let reviewed = commit_exactly(&repo, &[(OWN, b"own"), (OTHER, RECORD), (filed, own)]);
+        let removed = commit_exactly(&repo, &[(OWN, b"own"), (OTHER, RECORD)]);
+        assert!(later_change(&repo, OWN, "own", reviewed, removed, &[target]).is_some());
+    }
+
     /// A completion's changes outside its record are named by their exact
     /// path: `caf` plus an invalid byte and `caf` plus U+FFFD are two paths.
     #[test]
@@ -6480,6 +7127,24 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert_ne!(paths[0], paths[1]);
     }
+    #[test]
+    fn a_record_blob_larger_than_4_mib_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = usize::try_from(crate::board::FILE_LIMIT).unwrap();
+        let fits = vec![b'x'; limit];
+        let larger = vec![b'x'; limit + 1];
+        let (repo, oid) = crate::git::repo_with_tree(
+            dir.path(),
+            &[
+                (b"fits.md", fits.as_slice()),
+                (b"larger.md", larger.as_slice()),
+            ],
+        );
+        assert!(blob_at(&repo, oid, "fits.md").unwrap().is_some());
+        let error = blob_at(&repo, oid, "larger.md").unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+    }
+
     #[test]
     fn r16_blob_read_distinguishes_absence_from_failure() {
         let dir = tempfile::tempdir().unwrap();

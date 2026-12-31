@@ -249,7 +249,7 @@ fn cancellation_class_uses_the_named_head_and_task() {
         (BRANCH, BODY.replace("Task: TSK-001\n", "")),
     ] {
         let out = check(branch, &body);
-        assert!(!out.status.success(), "{}", combined(&out));
+        assert_eq!(out.status.code(), Some(1), "{}", combined(&out));
     }
 }
 

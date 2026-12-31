@@ -7,7 +7,7 @@ its PR body show:
   named reversible items, and for a mode without implementation the
   final research, analysis, plan or review artifact in its place;
 - every acceptance criterion not marked deferred is evidenced or has its
-  decision, with an owner and a date, under the discipline rules' "When a
+  decision, with an owner, a date and a follow-up task, under the discipline rules' "When a
   check fails or an issue turns up", and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;
@@ -34,5 +34,5 @@ its PR body show:
   evidence required in
   [irreversible actions](irreversible.md); without it, the action was not executed.
 
-Apply only the gates relevant to the mode. A batch lands only on a green full
-gate of its exact candidate, not on a collection of green task branches.
+Apply only the gates relevant to the mode. A batch lands only when the candidate, the combined version itself, passes
+its checks; green task branches alone are not enough.

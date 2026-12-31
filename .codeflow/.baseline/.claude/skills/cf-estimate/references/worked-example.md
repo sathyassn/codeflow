@@ -50,11 +50,13 @@ refusal obligations and a backing-service integration to verify. The points
 stay at 1, and the band top is the stop rule for this one package, not a
 forecast of when it lands.
 
-For a fully serial allocation beginning at 09:00, the planning active work ends
-at 11:40 if all resources are available. If release access first opens at 13:00,
-the release waits until then and finishes at 13:10: **4h10 calendar lead time**,
-not 2h40. The gap is not implementation effort. A reviewer occupied until 11:00
-can extend the critical path further; recalculate actual intervals rather than
+For a fully serial allocation, the planning active work takes 2h40 from
+its start if all resources are available. If release access opens only at
+the release owner's sitting, 4 hours after the start, the release waits for
+it and finishes 10 minutes later: **4h10 elapsed**, not 2h40. The sitting is
+an outside date, set by the release owner. The gap is not implementation
+effort. A reviewer occupied for the first 2 hours can extend the critical
+path further; recalculate actual intervals rather than
 divide the total by two because two agents exist.
 
 An overlapping second package may use the implementation seat during review,

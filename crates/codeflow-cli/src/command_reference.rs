@@ -42,7 +42,9 @@ pub const JOBS: [(&str, &[&str]); 6] = [
     ),
     (
         "Remember",
-        &["orient", "status", "recall", "report", "follow"],
+        &[
+            "orient", "status", "recall", "report", "board", "goal", "follow",
+        ],
     ),
     ("Delegate", &["delegate", "models"]),
     ("Present", &["portal", "present"]),

@@ -1,0 +1,11 @@
+$ wskit doctor
+
+lab-ws-01  31 checks, 4 s
+
+✓ System                6 of 6
+✓ Tools                 18 of 18
+△ Shell                 1 of 4 changed by hand
+  .zshrc, line 12, kept as it is
+✕ Backup                no copy since 23 Dec
+
+Next  wskit backup run

@@ -1,0 +1,369 @@
+{
+  "schema_version": 1,
+  "figure": {
+    "id": "work-start-question-concept",
+    "family": "flow",
+    "binding": "authored",
+    "question": "What does a program learn when it asks work start whether a task may start?",
+    "idea": "One question gets three answers, delivery, place and proof, and the verdict is ready only when all three are yes.",
+    "title": "Three answers to one question",
+    "kicker": "Asking work start",
+    "caption": "Each answer is yes, no or unknown; unknown never counts as yes, so the verdict is ready only when all three are yes.",
+    "states": [
+      {
+        "name": "caller",
+        "mark": "node",
+        "means": "The program that asks"
+      },
+      {
+        "name": "answer",
+        "mark": "state",
+        "means": "An answer, or the verdict the three give"
+      },
+      {
+        "name": "flows",
+        "mark": "trans",
+        "means": "Leads to"
+      }
+    ],
+    "facts": [
+      {
+        "claim": "the verdict is ready only when all three answers are yes",
+        "source": "docs/work-start-question.md#concept",
+        "derive": "the verdict sentence",
+        "check": {
+          "kind": "contains",
+          "text": "The verdict is `ready` only when all three are yes."
+        },
+        "value": true
+      },
+      {
+        "claim": "unknown never counts as yes",
+        "source": "docs/work-start-question.md#concept",
+        "derive": "the answers sentence",
+        "check": {
+          "kind": "contains",
+          "text": "`unknown` never counts as yes."
+        },
+        "value": true
+      }
+    ],
+    "wide": {
+      "width": 720,
+      "height": 176,
+      "draw": [
+        {
+          "state": "caller",
+          "shape": "circle",
+          "cx": 60,
+          "cy": 88,
+          "r": 11,
+          "id": "p"
+        },
+        {
+          "text": "program asks",
+          "x": 60,
+          "y": 60,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "p"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M74 84L178 46",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M74 88H178",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M74 92L178 130",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 180,
+          "y": 24,
+          "w": 150,
+          "h": 36,
+          "rx": 8,
+          "id": "d"
+        },
+        {
+          "text": "delivery",
+          "x": 255,
+          "y": 47,
+          "anchor": "middle",
+          "for": [
+            "d"
+          ]
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 180,
+          "y": 70,
+          "w": 150,
+          "h": 36,
+          "rx": 8,
+          "id": "l"
+        },
+        {
+          "text": "place",
+          "x": 255,
+          "y": 93,
+          "anchor": "middle",
+          "for": [
+            "l"
+          ]
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 180,
+          "y": 116,
+          "w": 150,
+          "h": 36,
+          "rx": 8,
+          "id": "o"
+        },
+        {
+          "text": "proof",
+          "x": 255,
+          "y": 139,
+          "anchor": "middle",
+          "for": [
+            "o"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M332 42L478 84",
+          "head": "end",
+          "id": "g1"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M332 88H478",
+          "head": "end",
+          "id": "g2"
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M332 134L478 92",
+          "head": "end",
+          "id": "g3"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 480,
+          "y": 70,
+          "w": 210,
+          "h": 36,
+          "rx": 8,
+          "id": "r"
+        },
+        {
+          "text": "ready: all three yes",
+          "x": 585,
+          "y": 93,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "r"
+          ]
+        },
+        {
+          "text": "unknown never counts as yes",
+          "x": 585,
+          "y": 134,
+          "anchor": "middle",
+          "style": "mute",
+          "for": [
+            "r"
+          ]
+        }
+      ]
+    },
+    "narrow": {
+      "recompose": "rotate",
+      "drops": [],
+      "marks": "same",
+      "width": 360,
+      "height": 264,
+      "draw": [
+        {
+          "state": "caller",
+          "shape": "circle",
+          "cx": 24,
+          "cy": 26,
+          "r": 10,
+          "id": "p"
+        },
+        {
+          "text": "program asks",
+          "x": 44,
+          "y": 31,
+          "style": "strong",
+          "for": [
+            "p"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 38V60",
+          "head": "end",
+          "id": "f1"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 8,
+          "y": 62,
+          "w": 200,
+          "h": 32,
+          "rx": 8,
+          "id": "d"
+        },
+        {
+          "text": "delivery",
+          "x": 108,
+          "y": 83,
+          "anchor": "middle",
+          "for": [
+            "d"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 94V102",
+          "head": "end",
+          "id": "f2"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 8,
+          "y": 104,
+          "w": 200,
+          "h": 32,
+          "rx": 8,
+          "id": "l"
+        },
+        {
+          "text": "place",
+          "x": 108,
+          "y": 125,
+          "anchor": "middle",
+          "for": [
+            "l"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 136V144",
+          "head": "end",
+          "id": "f3"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 8,
+          "y": 146,
+          "w": 200,
+          "h": 32,
+          "rx": 8,
+          "id": "o"
+        },
+        {
+          "text": "proof",
+          "x": 108,
+          "y": 167,
+          "anchor": "middle",
+          "for": [
+            "o"
+          ]
+        },
+        {
+          "state": "flows",
+          "shape": "path",
+          "d": "M24 178V196",
+          "head": "end",
+          "id": "g1"
+        },
+        {
+          "state": "answer",
+          "shape": "rect",
+          "x": 8,
+          "y": 198,
+          "w": 200,
+          "h": 32,
+          "rx": 8,
+          "id": "r"
+        },
+        {
+          "text": "ready: all three yes",
+          "x": 108,
+          "y": 219,
+          "anchor": "middle",
+          "style": "strong",
+          "for": [
+            "r"
+          ]
+        },
+        {
+          "text": "unknown never counts as yes",
+          "x": 8,
+          "y": 252,
+          "style": "mute",
+          "for": [
+            "r"
+          ]
+        }
+      ]
+    },
+    "twin": {
+      "columns": [
+        "Answer",
+        "Asks"
+      ],
+      "rows": [
+        [
+          "delivery",
+          "do the task's records let it start?"
+        ],
+        [
+          "place",
+          "is this folder where the task's work happens?"
+        ],
+        [
+          "proof",
+          "which line the work lands on, how it reaches main, and who merges it?"
+        ],
+        [
+          "verdict",
+          "ready only when all three are yes; unknown never counts as yes"
+        ]
+      ]
+    }
+  }
+}

@@ -55,8 +55,17 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<BTreeMap<ImportKey, Result<Imports, String>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
+// The commit sets of one `(tip, head, base)` walk. Each changed record with
+// the same source asks for the same walks, which one judgment's history
+// snapshot answers once. Cleared with `IMPORTS`.
+type RangeKey = (std::path::PathBuf, Oid, Oid, Option<Oid>);
+thread_local! {
+    static LANDING_RANGES: std::cell::RefCell<BTreeMap<RangeKey, std::rc::Rc<LandingRange>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
 pub(crate) fn clear_cache() {
     IMPORTS.with(|memo| memo.borrow_mut().clear());
+    LANDING_RANGES.with(|memo| memo.borrow_mut().clear());
 }
 
 /// Prove imports without granting authority to the receiving head. Each
@@ -226,7 +235,7 @@ fn compute_imports(
                 continue;
             }
         };
-        let home_range = match LandingRange::new(repo, tip, head, Some(anchor)) {
+        let home_range = match LandingRange::shared(repo, tip, head, Some(anchor)) {
             Ok(range) => range,
             Err(reason) => {
                 refusals.push(unenumerated(reason));
@@ -453,6 +462,9 @@ fn home_source(
         {
             return Ok(HomeSource::None);
         }
+        if published_prose_repair(repo, record, default_tip, anchor).map_err(unread)? {
+            return Ok(HomeSource::None);
+        }
         return Err(HomeRefusal::Record(format!("{}: blocks come from target history, but home `{home}` is unavailable and no exact record landing is proven on published default `{default}`; fetch the home or default target and its full history, then rerun the range", record.id)));
     };
     let receiving = is_ancestor_or_same(repo, tip, anchor).map_err(unread)?
@@ -476,6 +488,98 @@ fn home_source(
     )
     .map(|_| HomeSource::Line(tip))
     .map_err(HomeRefusal::Line)
+}
+
+/// A prose repair of an already published completion needs no source from
+/// its retired line. Leave it in the receiving range for the normal checks.
+fn published_prose_repair(
+    repo: &Repository,
+    record: &RecordView,
+    default_tip: Oid,
+    anchor: Oid,
+) -> Result<bool, String> {
+    if record.kind != RecordKind::Task
+        || record.status != "complete"
+        || repo
+            .remotes()
+            .map_err(|error| error.to_string())?
+            .is_empty()
+    {
+        return Ok(false);
+    }
+    let Some(published) = record_at(repo, default_tip, record)? else {
+        return Ok(false);
+    };
+    if !same_completion(&published, record) {
+        return Ok(false);
+    }
+    Ok(anchor == default_tip
+        || record_at(repo, anchor, record)?.is_some_and(|before| same_completion(&before, record)))
+}
+
+/// Preserve an existing binding when the receiving branch and the request
+/// share a completion that already reached the default branch and the
+/// request preserves its results.
+pub(super) fn published_completion_preserved(
+    repo: &Repository,
+    record: &RecordView,
+    head: Oid,
+    introduced: Oid,
+    (target, target_tip): (&str, Oid),
+) -> Result<bool, String> {
+    let default = default_target_name(repo)?;
+    let target = super::super::work_start::logical_target(target);
+    let default_tip = if target == default.name {
+        target_tip
+    } else if let Some(tip) = home_tip(repo, &default.name)? {
+        tip
+    } else {
+        return Ok(false);
+    };
+    if !is_ancestor_or_same(repo, introduced, default_tip)? {
+        return Ok(false);
+    }
+    let shared = history::merge_base(repo, target_tip, head).map_err(|error| error.to_string())?;
+    if !is_ancestor_or_same(repo, introduced, shared)? {
+        return Ok(false);
+    }
+    let Some(before) = record_at(repo, shared, record)? else {
+        return Ok(false);
+    };
+    if !same_completion(&before, record) {
+        return Ok(false);
+    }
+    for tip in BTreeSet::from([default_tip, target_tip]) {
+        if tip != shared
+            && !record_at(repo, tip, record)?
+                .is_some_and(|current| same_completion(&current, record))
+        {
+            return Ok(false);
+        }
+    }
+    let candidates = Graph {
+        records: BTreeMap::from([(record.id.clone(), record.clone())]),
+    };
+    Ok(super::super::lifecycle::reopened_in_range(
+        repo,
+        &shared.to_string(),
+        Some(&head.to_string()),
+        &candidates,
+    )?
+    .is_empty())
+}
+
+fn same_completion(before: &RecordView, after: &RecordView) -> bool {
+    before.status == "complete"
+        && after.status == "complete"
+        && before
+            .content
+            .strip_suffix(before.body.as_str())
+            .is_some_and(|frontmatter| {
+                after.content.strip_suffix(after.body.as_str()) == Some(frontmatter)
+            })
+        && before.criteria == after.criteria
+        && super::super::record_text::completion_text_unchanged(&before.body, &after.body)
 }
 
 /// Per-run cache of `project-management/` subtree OIDs, parent lists and
@@ -578,7 +682,33 @@ struct LandingRange {
 }
 
 impl LandingRange {
+    /// [`LandingRange::new`], built once per judgment for each
+    /// `(tip, head, base)`. A walk that fails is not kept, so the next
+    /// record asks again and meets the same refusal. A kept set is used
+    /// only after the commit-graph check that starts every fresh walk, so a
+    /// change to that metadata within the judgment refuses as a walk would.
+    fn shared(
+        repo: &Repository,
+        tip: Oid,
+        head: Oid,
+        base: Option<Oid>,
+    ) -> Result<std::rc::Rc<Self>, String> {
+        if !history::in_judgment() {
+            return Self::new(repo, tip, head, base).map(std::rc::Rc::new);
+        }
+        let key = (repo.path().to_path_buf(), tip, head, base);
+        if let Some(found) = LANDING_RANGES.with(|memo| memo.borrow().get(&key).cloned()) {
+            history::check(repo).map_err(|error| error.to_string())?;
+            return Ok(found);
+        }
+        let built = std::rc::Rc::new(Self::new(repo, tip, head, base)?);
+        LANDING_RANGES.with(|memo| memo.borrow_mut().insert(key, std::rc::Rc::clone(&built)));
+        Ok(built)
+    }
+
     fn new(repo: &Repository, tip: Oid, head: Oid, base: Option<Oid>) -> Result<Self, String> {
+        #[cfg(test)]
+        LANDING_RANGE_BUILDS.with(|count| count.set(count.get() + 1));
         let collect = |hide: Oid| -> Result<HashSet<Oid>, String> {
             let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
             walk.push(tip)
@@ -1013,7 +1143,7 @@ fn matching_landing(
     head: Oid,
     base: Option<Oid>,
 ) -> Result<Option<Oid>, String> {
-    let range = LandingRange::new(repo, at, head, base)?;
+    let range = LandingRange::shared(repo, at, head, base)?;
     let mut pm_cache = PmTreeCache::new(repo);
     matching_landing_cached(repo, record, at, head, base, &range, &mut pm_cache)
 }
@@ -1497,6 +1627,9 @@ mod home_tests;
 thread_local! { static COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[cfg(test)]
+thread_local! { static LANDING_RANGE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1519,5 +1652,44 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(COMPUTATIONS.with(std::cell::Cell::get), 2);
+    }
+
+    /// A landing range kept for the judgment is used only while the
+    /// commit-graph metadata it was walked under is unchanged: after a
+    /// change, the second lookup refuses with the words a fresh walk gives.
+    /// A refresh after a fetch drops the kept ranges, so the next lookup
+    /// walks again.
+    #[test]
+    fn a_kept_landing_range_refuses_after_the_commit_graph_changes() {
+        let fixture = home_tests::Fixture::new(&[]);
+        let base = fixture.oid("main");
+        fixture.direct("main", &[("README.md", "Second.\n")]);
+        let tip = fixture.land("main", &[("docs/a.md", "A.\n")]);
+        fixture.git(&["commit-graph", "write", "--reachable"]);
+        let repo = Repository::open(fixture.root()).unwrap();
+        let builds = || LANDING_RANGE_BUILDS.with(std::cell::Cell::get);
+        LANDING_RANGE_BUILDS.with(|count| count.set(0));
+        let _run = history::judgment();
+
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert_eq!(builds(), 1, "the second lookup reuses the kept range");
+
+        // The fetch path: a refresh builds the range anew.
+        history::refresh(&repo);
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert_eq!(builds(), 2, "a refresh did not drop the kept range");
+
+        // The metadata changes between two lookups of one judgment.
+        fixture.direct("main", &[("README.md", "Third.\n")]);
+        fixture.git(&["commit-graph", "write", "--reachable"]);
+        let fresh = LandingRange::new(&repo, tip, tip, Some(base))
+            .err()
+            .expect("a fresh walk refuses the changed commit-graph");
+        assert!(fresh.contains("commit-graph changed"), "{fresh}");
+        let kept = LandingRange::shared(&repo, tip, tip, Some(base))
+            .err()
+            .expect("the kept range is not used after the change");
+        assert_eq!(kept, fresh);
     }
 }

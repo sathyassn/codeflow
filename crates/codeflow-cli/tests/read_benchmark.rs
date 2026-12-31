@@ -4,7 +4,7 @@
 //! each operating system recorded its `read_benchmark_baseline-<os>.json`;
 //! later runs are guarded against the baseline of their own system:
 //!
-//! - git processes started: at most the baseline count (deterministic);
+//! - git processes started: at most the fixture's per-command budget;
 //! - peak memory: at most 1.5 times the baseline, scaled by the fixture's
 //!   input size, plus 16 MiB (see below);
 //!
@@ -784,8 +784,17 @@ fn peak_budget_kib(peak_was: u64, record_bytes_now: u64, record_bytes_was: u64) 
         .saturating_add(16 * 1024)
 }
 
-/// The budgets a run is held to, from the recorded baseline: no more git
-/// processes; peak memory at most 1.5 times, scaled by the fixture's input
+/// One cherry comparison per squashed branch and a batched diff for the lines.
+fn git_process_budget(command: &str) -> Option<u64> {
+    match command {
+        "orient" | "status" | "work next" => Some((LINES * SQUASHED_PER_LINE + 1) as u64),
+        "validate --docs" => Some(0),
+        _ => None,
+    }
+}
+
+/// Check the Git process budget and keep peak memory at most 1.5 times
+/// the recorded baseline, scaled by the fixture's input
 /// (`record_bytes`, this run's against the baseline's), plus 16 MiB. Returns
 /// each command over a budget, or with no baseline; a baseline without its
 /// input size fails every command's memory check.
@@ -804,7 +813,7 @@ fn over_budget(
     for (command, now) in measured {
         let was = &baseline["commands"][command];
         let (Some(processes_budget), Some(peak_was)) =
-            (was["git_processes"].as_u64(), was["peak_kib"].as_u64())
+            (git_process_budget(command), was["peak_kib"].as_u64())
         else {
             over.push(format!("{command}: no baseline"));
             continue;
@@ -881,7 +890,7 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
     for (field, value, named) in [
         (
             "git_processes",
-            serde_json::json!(was["git_processes"].as_u64().unwrap() + 1),
+            serde_json::json!(git_process_budget(&command).unwrap() + 1),
             "git processes",
         ),
         (
@@ -941,7 +950,7 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
     // Without the input size, the git-process budget still holds.
     let mut busy = recorded.clone();
     busy.get_mut(&command).unwrap()["git_processes"] =
-        serde_json::json!(was["git_processes"].as_u64().unwrap() + 1);
+        serde_json::json!(git_process_budget(&command).unwrap() + 1);
     let over = over_budget(&no_input, input, &busy);
     assert!(
         over.len() == 2

@@ -101,6 +101,11 @@ fn every_catalogued_remedy_names_a_step_that_exists() {
             Step::Manual(step) if clearing.name == "COPY_THEN_RUN" => {
                 assert_eq!(step, "run the commands separately");
             }
+            // A kill by name is refused; the session ends its own process by
+            // its number, a step no codeflow or git command takes (TSK-1830).
+            Step::Manual(step) if clearing.name == "PROCESS_KILL" => {
+                assert_eq!(step, "end only a process that you started, by its number");
+            }
             Step::Manual(_) => {
                 assert!(
                     clearing.name.starts_with("DOCTOR_") && clearing.text.contains("cannot verify"),

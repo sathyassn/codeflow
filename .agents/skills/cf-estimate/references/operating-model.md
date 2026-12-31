@@ -90,7 +90,7 @@ the scenario forecast and never replaces it.
   Hard's.
 - **Epic and task size.** An epic is one coherent outcome built from
   meaningful Medium-to-Hard tasks, small enough that its finished part reaches
-  main within a few days through checkpoint PRs; about 5 to 10 tasks is a
+  main as soon as it is ready, through checkpoint PRs; about 5 to 10 tasks is a
   reference point for that, not a rule. Grade tasks by judgement: most are
   Medium or Hard, an Easy task usually belongs with a sibling that shares its
   cause, code path or proof, and a Very Hard task is split before claim. Every
@@ -108,14 +108,15 @@ the scenario forecast and never replaces it.
   reported, never a gate, a failed check or a block on delivery.
 - **A band top is not a forecast.** The top is a budget with a stop rule for
   one task. It says nothing about when a set of tasks lands: waits, shared
-  reviewers, human gates and merge windows sit outside it. Never sum band
+  reviewers and human gates sit outside it. Never sum band
   tops into a date.
 - **From a feature mix to forecast activities.** A feature's Delivery size
   block gives a task mix by grade and an envelope: the fewest tasks at their
   band floors to the most at their band tops, a budget cross-check only. A
-  milestone date comes from the scenario forecast above: each expected task
+  milestone is an ordered set of tasks with agent hours left from the
+  scenario forecast above, and has a day only from an outside boundary: each expected task
   becomes implement, review, verify and rework activities on named seats,
-  with the dependencies, human gates and merge windows as resources and
+  with the dependencies and human gates as resources and
   boundaries. The band comparison is reported apart from the forecast.
 - **Close and learn.** At epic close the outcome record compares expected
   and actual mix, scenario rate and actual rate, hit rate, misses and wait

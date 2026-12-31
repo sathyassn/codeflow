@@ -57,6 +57,8 @@ pub enum EventKind {
     Amendment,
     Reopen,
     Tombstone,
+    /// `present show` opened a closed session again for its unsent draft.
+    SessionReopened,
 }
 
 /// One v2 feedback line (I4), as `feedback --format v2` and `responses
@@ -103,6 +105,8 @@ pub enum LineFields {
         #[serde(skip_serializing_if = "Option::is_none")]
         amends: Option<Uuid>,
     },
+    /// Why the session was opened again: `unsent_draft`.
+    Session { reason: String },
 }
 
 /// A review note as stored, with its entity selector and any `crop_check`,
@@ -262,7 +266,8 @@ impl States {
                 | ResponseEvent::Amendment(_)
                 | ResponseEvent::Reply(_)
                 | ResponseEvent::Reopen(_)
-                | ResponseEvent::Tombstone(_) => {}
+                | ResponseEvent::Tombstone(_)
+                | ResponseEvent::SessionReopened(_) => {}
             }
         }
         Self {
@@ -293,44 +298,45 @@ struct Snapshot {
 }
 
 impl SessionStore {
+    fn event_snapshot(&self, id: Uuid, filter: &EventFilter) -> Result<Snapshot> {
+        let _lock = self.lock_session(id)?;
+        let session = self.load(id)?;
+        let mut events = self.read_events_unlocked(id)?;
+        let ledger = Ledger::open(self.responses_path(id)?, id)?.events;
+        crate::conversation::redact(&mut events, &ledger);
+        // Anchors need the revisions. A wait on answers reads no revision.
+        let states = States::of(&events, &ledger);
+        let reviews = events.iter().any(|event| match event {
+            FeedbackEvent::Received { envelope, .. } => filter.admits(
+                EventKind::Review,
+                envelope.revision,
+                None,
+                states.status(envelope.event_id),
+            ),
+            _ => false,
+        });
+        let (current, sources) = if reviews {
+            let revision = self.revision(id, session.current_revision)?;
+            let sources = self.source_revisions(id, &events, &revision)?;
+            (Some(revision.content), sources)
+        } else {
+            (None, SourceRevisions::new())
+        };
+        Ok(Snapshot {
+            events,
+            ledger,
+            states,
+            current_revision: session.current_revision,
+            current,
+            sources,
+        })
+    }
+
     /// The session's events as v2 feedback lines that the filter admits, in
     /// the order they were stored: by time, a review before any other kind
     /// of the same second, then by sequence. Reading changes no state.
     pub fn feedback_lines(&self, id: Uuid, filter: &EventFilter) -> Result<Vec<FeedbackLine>> {
-        let snapshot = {
-            let _lock = self.lock_session(id)?;
-            let session = self.load(id)?;
-            let mut events = self.read_events_unlocked(id)?;
-            let ledger = Ledger::open(self.responses_path(id)?, id)?.events;
-            crate::conversation::redact(&mut events, &ledger);
-            // Anchors need the revisions; only a read that lists a review
-            // loads them, so a wait on answers reads no revision.
-            let states = States::of(&events, &ledger);
-            let reviews = events.iter().any(|event| match event {
-                FeedbackEvent::Received { envelope, .. } => filter.admits(
-                    EventKind::Review,
-                    envelope.revision,
-                    None,
-                    states.status(envelope.event_id),
-                ),
-                _ => false,
-            });
-            let (current, sources) = if reviews {
-                let revision = self.revision(id, session.current_revision)?;
-                let sources = self.source_revisions(id, &events, &revision)?;
-                (Some(revision.content), sources)
-            } else {
-                (None, SourceRevisions::new())
-            };
-            Snapshot {
-                events,
-                ledger,
-                states,
-                current_revision: session.current_revision,
-                current,
-                sources,
-            }
-        };
+        let snapshot = self.event_snapshot(id, filter)?;
         let replayed = &snapshot.states;
         let mut lines = Vec::new();
         for event in &snapshot.events {
@@ -373,6 +379,26 @@ impl SessionStore {
                             fields: LineFields::Thread {
                                 target: record.target,
                                 note_id: record.note_id,
+                            },
+                        });
+                    }
+                    continue;
+                }
+                ResponseEvent::SessionReopened(r) => {
+                    let status = replayed.status(r.reopened_id);
+                    if filter.admits(EventKind::SessionReopened, r.revision, None, status) {
+                        lines.push(FeedbackLine {
+                            format: 2,
+                            kind: EventKind::SessionReopened,
+                            event_id: r.reopened_id,
+                            session_id: id,
+                            revision: r.revision,
+                            sequence: r.sequence,
+                            status,
+                            created_at_unix: r.at_unix,
+                            untrusted: true,
+                            fields: LineFields::Session {
+                                reason: "unsent_draft".to_string(),
                             },
                         });
                     }
@@ -518,7 +544,8 @@ impl SessionStore {
                 }
                 ResponseEvent::Reply(_)
                 | ResponseEvent::Reopen(_)
-                | ResponseEvent::Tombstone(_) => continue,
+                | ResponseEvent::Tombstone(_)
+                | ResponseEvent::SessionReopened(_) => continue,
             };
             if answers.contains(&target) && !changed.contains(&target) {
                 changed.push(target);
@@ -661,12 +688,22 @@ fn answer_line(kind: EventKind, record: &AnswerRecord, status: DeliveryStatus) -
     }
 }
 
+/// Whether the ledger holds an answer, amendment or other v2 event the
+/// agent has not fetched, for automatic retention (A4).
+pub(crate) fn holds_pending_answer(ledger: &[ResponseEvent]) -> bool {
+    let states = States::of(&[], ledger);
+    answer_ids(ledger)
+        .into_iter()
+        .any(|answer| states.status(answer) == DeliveryStatus::Pending)
+}
+
 fn answer_ids(ledger: &[ResponseEvent]) -> HashSet<Uuid> {
     ledger
         .iter()
         .filter_map(|event| match event {
             ResponseEvent::Reopen(r) => Some(r.reopen_id),
             ResponseEvent::Tombstone(r) => Some(r.tombstone_id),
+            ResponseEvent::SessionReopened(r) => Some(r.reopened_id),
             _ => event.answer().map(|a| a.answer_id),
         })
         .collect()

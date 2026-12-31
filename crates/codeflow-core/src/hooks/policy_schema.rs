@@ -163,7 +163,7 @@ const LEVEL_VALID: &str = "off | warn | allow | block";
 /// The complete key schema: every leaf key the [`Policy`] structs deserialize,
 /// in file order (top-level, then `git`, `security` and `guidance`). A drift-guard test
 /// pins this table to the serde fields in both directions.
-pub const SCHEMA: [KeySpec; 89] = [
+pub const SCHEMA: [KeySpec; 91] = [
     // ---- top-level -------------------------------------------------------
     KeySpec {
         path: "schema_version",
@@ -522,9 +522,10 @@ pub const SCHEMA: [KeySpec; 89] = [
         valid: LEVEL_VALID,
         purpose: "Conventional-commit subject shape: `type(scope): description`.",
         notes: "Governs the type (commit_types), the blank line after the \
-                subject, the breaking footer and the required footers; \
+                subject, the breaking marks and the required footers; \
                 off/allow disables them and the title lengths, whose own \
-                level is commit_length.",
+                level is commit_length. A breaking-change footer without a \
+                description, or with a space before the colon, warns at most.",
     },
     KeySpec {
         path: "git.commit_length",
@@ -713,13 +714,15 @@ pub const SCHEMA: [KeySpec; 89] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "One pull request names one task: the level of the finding for more than one `Task:` line or task id, a line that differs from the task the branch carries, or another new task record than its own.",
-        notes: "Defaults to warn; set block to refuse. At warn the other \
-                checks judge the pull request by the branch's task, else by \
-                the first one named, so none is skipped. With work tracking \
-                on, a pull request that names no task or epic on a branch \
-                that carries none is still refused: nothing could be judged. \
-                There is no `off`. The shipped policy file does not list it, \
-                so an older binary never meets the key.",
+        notes: "Defaults to warn when absent from an existing policy; the \
+                shipped policy sets block for new projects. At block, a \
+                missing, extra, mismatched or invalid Task line or another \
+                new task record is refused. At warn the other checks judge \
+                the pull request by the branch's task, else by the first one \
+                named, so none is skipped. With work tracking on, a pull \
+                request that names no task or epic on a branch that carries \
+                none is still refused: nothing could be judged. There is no \
+                `off`.",
     },
     KeySpec {
         path: "git.pr_breaking_level",
@@ -763,12 +766,8 @@ pub const SCHEMA: [KeySpec; 89] = [
         path: "git.work_records",
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
-        purpose: "Level of the adjustable work-record rules: the acceptance block bound to the reviewed commit and the journey criterion (SPC-013 R-80).",
-        notes: "There is no `off`: once work tracking is on the rules always \
-                run, at block or warn. The transition rules (a Blocker for \
-                blocked, a Closeout for cancelled, an acceptance block for \
-                complete) always block whatever this says. `codeflow update` \
-                rewrites a stale `off` to `warn` and keeps every other value.",
+        purpose: "Level of CI's evidence check for tasks serving an epic journey.",
+        notes: "At block a stale review stops task completion, and an adopter-facing change without a journey criterion stops the pull request; at warn both only warn. Invalid transitions and missing Blocker or cancellation prose block at both levels. The key has no `off`: the strict validator rejects any other value, and these checks never switch off. Taking an acceptance criterion out of a task needs a reason in the pull request body (`work.criteria_removal`); without one it blocks at every level. Taking a `(must)` mark off warns. A task the branch adds itself is free, and a planning amendment keeps its own rules.",
     },
     KeySpec {
         path: "git.work_planning",
@@ -996,11 +995,17 @@ pub const SCHEMA: [KeySpec; 89] = [
         purpose: "Run the push set before a push (pre-push hook).",
         notes: "The push set runs `codeflow ci` over each pushed range, which \
                 includes the conflict-marker check, and the release preflight \
-                where the project adopted it. It runs no `codeflow validate \
+                where the project adopted it. From 4.4.0, rules at `block` by \
+                default stop the push at `warn` too; setting a rule to `warn` \
+                on the destination's default branch lowers it everywhere \
+                (commit hook, `codeflow ci` and hosted check), not only at \
+                push. At `off` or `allow`, `codeflow ci` over the pushed range \
+                still runs and its rules at `block` refuse; the release \
+                preflight does not run then. It runs no `codeflow validate \
                 --docs` (`codeflow ci` checks the work graph) and no \
                 test-config target, so a push never waits for a heavy run; \
-                cite `codeflow test --mode quick` when the pull request \
-                is made ready. Tag and other non-branch pushes are outside the \
+                cite `codeflow test --mode quick` when the pull request is \
+                made ready. Tag and other non-branch pushes are outside the \
                 push set. Local-config tampering is outside the hook threat \
                 model; hosted CI checks the pushed commit.",
     },
@@ -1032,6 +1037,16 @@ pub const SCHEMA: [KeySpec; 89] = [
                 can resolve, and an unquoted brace group in a discard command \
                 refuses, since the shell can expand it into an option such as \
                 `-D`.",
+    },
+    KeySpec {
+        path: "git.other_checkout_writes",
+        kind: KeyKind::Level,
+        valid: LEVEL_VALID,
+        purpose: "A file edit in an agent session that lands in another checkout of the same repository.",
+        notes: "Default warn: the edit is made and named; set block to refuse it. \
+                edit-guard judges the file tools of Claude Code, Codex \
+                and Grok. The shipped policy file does not list it, so an older \
+                binary never meets the key.",
     },
     KeySpec {
         path: "git.clean_regenerable",
@@ -1067,6 +1082,13 @@ pub const SCHEMA: [KeySpec; 89] = [
         notes: "Default block (ADR-0075 D4): a project that needs a headless \
                 run sets security.headless_peer_runs to warn or off. `codeflow \
                 update` moves a project still at the old warn default to block.",
+    },
+    KeySpec {
+        path: "security.process_kill",
+        kind: KeyKind::Level,
+        valid: LEVEL_VALID,
+        purpose: "Commands the exec-guard catches that end programs by name or pattern (pkill, killall, kill given numbers from pgrep, pidof, xargs or a variable), which can end the programs of every other session of the same account.",
+        notes: "Default warn, also when the key is absent: the command runs and is named; set block to refuse it. The shipped policy file does not list it, so an older binary never meets the key. Allowed at every level: kill with literal process numbers, kill -0 (signal 0 ends nothing) with a literal number, or a stored one after --, and pkill -P with a literal parent number. A line the guard cannot read for certain is judged like a match. The setting never lifts a destructive-command or protected-path refusal (TSK-1830). The rule covers the command forms it recognizes, not every way to end a program: it looks at the command line, not into a script file, and launchctl and systemctl are not part of it. A binary older than the rule refuses a policy file that names the key, so update the codeflow binary on every machine first, then set the key.",
     },
     KeySpec {
         path: "security.script_bypass",
@@ -2004,6 +2026,25 @@ mod tests {
             .contains("task"));
     }
 
+    /// A key's notes never promise a level its values do not take:
+    /// `git.work_records` takes only block and warn, so its notes may not
+    /// say that an `off` level was added.
+    #[test]
+    fn notes_promise_no_off_level_a_key_does_not_take() {
+        for key in schema() {
+            if let KeyKind::Enum(values) = key.kind {
+                if !values.contains(&"off") {
+                    assert!(
+                        !key.notes.contains("adds off"),
+                        "{}: {}",
+                        key.path,
+                        key.notes
+                    );
+                }
+            }
+        }
+    }
+
     /// Collect every dotted leaf path in a serialized policy JSON object.
     fn leaf_paths(value: &Value, prefix: &str, out: &mut Vec<String>) {
         match value {
@@ -2025,8 +2066,9 @@ mod tests {
     fn test_schema_covers_every_policy_leaf_both_ways() {
         // Keys that are absent by default serialize nothing; they are still
         // schema keys the file may carry.
-        const OPTIONAL: [&str; 14] = [
+        const OPTIONAL: [&str; 15] = [
             "security.text_guard",
+            "security.process_kill",
             "git.pr_section_mapping",
             "git.ignored_files",
             "git.max_file_bytes",

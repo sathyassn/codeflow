@@ -8,17 +8,17 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { bindDerivedData, canonicalJson, composeFigure, FIGURE_RULES, figureDomFailures, figureRuleFailures, probeFigures, readFigureDom, renderFigure, THRESHOLDS } from "../scripts/figure-grammar.mjs";
-import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
+import { browserPart, launchEngine, startBrowser } from "../scripts/process-environment.mjs";
 import { specimen, specimens } from "./page-shapes.mjs";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
 
 const styles = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/styles");
 
-test("495 navigations complete against the verifier server", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("495 navigations complete against the verifier server", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "cf-portal-stall-"));
   await mkdir(path.join(directory, "page"));
   await writeFile(path.join(directory, "page", "index.html"), "<!doctype html><title>Probe</title><p>Ready</p>");
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const site = await serveBuiltSite({ directory });
     try {
@@ -34,7 +34,7 @@ test("495 navigations complete against the verifier server", { skip: process.pla
     await browser.close();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}));
 
 // The sheets carry the portal's own faces inline, so text boxes are measured
 // in the fonts a reader gets, not an engine's fallback: Firefox reports a
@@ -74,12 +74,12 @@ async function probe(page, css, html, breakage = null, argument = undefined) {
   return observed;
 }
 
-test("each of the twelve rules fails a figure built to break it", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("each of the twelve rules fails a figure built to break it", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const all = await specimens();
   const layering = all.find(({ name }) => name === "03-layering.json").declaration;
   const oneChannel = await specimen("controls/one-channel.json");
   const css = await sheet();
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const html = renderFigure(layering, { idPrefix: "g" });
@@ -142,11 +142,11 @@ test("each of the twelve rules fails a figure built to break it", { skip: proces
     assert.ok(rulesOf(clean, { facts: [{ claim: fact.claim, source: fact.source, drawn: fact.value, derived: false, matches: false }] }).includes(6));
     assert.ok(rulesOf(clean, { facts: [], data: null }).includes(6));
   } finally { await browser.close(); }
-});
+}));
 
-test("a vertical end cap moved down the side fails rule 2", { skip: process.platform === "win32" }, async () => {
+test("a vertical end cap moved down the side fails rule 2", { skip: process.platform === "win32" }, browserPart(async () => {
   const layering = await specimen("03-layering.json");
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const css = await sheet();
@@ -157,11 +157,11 @@ test("a vertical end cap moved down the side fails rule 2", { skip: process.plat
     });
     assert.ok(figureRuleFailures(side).some(({ rule, message }) => rule === 2 && message.includes("cap must span the short axis")));
   } finally { await browser.close(); }
-});
+}));
 
-test("sequence lane labels stay inside the SVG at 375 px", { skip: process.platform === "win32" }, async () => {
+test("sequence lane labels stay inside the SVG at 375 px", { skip: process.platform === "win32" }, browserPart(async () => {
   const sequence = await specimen("04-sequence.json");
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 850 } });
     await page.setContent(`<style>${await sheet()} body{margin:0}main{padding:0 8px}</style><main>${renderFigure(sequence, { idPrefix: "seq" })}</main>`);
@@ -172,7 +172,7 @@ test("sequence lane labels stay inside the SVG at 375 px", { skip: process.platf
     }));
     assert.ok(labels.every(({ left, right }) => left >= -1 && right >= -1), JSON.stringify(labels));
   } finally { await browser.close(); }
-});
+}));
 
 // Rule 7 is about text in boxes: a coverage cell is a state mark with no text
 // in it, so a grid of cells with no crossed cell is not boxed text, and boxes
@@ -182,7 +182,7 @@ test("sequence lane labels stay inside the SVG at 375 px", { skip: process.platf
 // label (rule 8) at 390 px, on one line or wrapped, in Chromium, WebKit and
 // Firefox.
 const SIGNING = JSON.stringify({ channels: { release: ["binaries", "archives", "images"], nightly: ["binaries", "archives"] } });
-test("a coverage grid is not boxed text and its narrow labels clear the cells they do not label", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
+test("a coverage grid is not boxed text and its narrow labels clear the cells they do not label", { skip: process.platform === "win32", timeout: 300_000 }, browserPart(async () => {
   const css = await sheet();
   for (const [engineName, engine] of Object.entries({ chromium, webkit, firefox })) {
     const { browser, close } = await launchEngine(engineName, engine);
@@ -198,13 +198,13 @@ test("a coverage grid is not boxed text and its narrow labels clear the cells th
       assert.deepEqual(boxed.filter((failure) => failure.rule === 7).map((failure) => failure.message.split(":")[0]), ["wide", "narrow", "wide dark", "narrow dark"], `${engineName}: ${canonicalJson(boxed)}`);
     } finally { await close(); }
   }
-});
+}));
 
 // A narrow extent row sets its label above the bar and its value past the
 // bar's end. A short bar puts the value under the label, so the two are set
 // a full text box apart and never overprint (rule 8), in Chromium, WebKit
 // and Firefox, whose box for the portal's faces is the tallest.
-test("a short narrow extent bar keeps its value clear of its row label", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
+test("a short narrow extent bar keeps its value clear of its row label", { skip: process.platform === "win32", timeout: 300_000 }, browserPart(async () => {
   const declaration = await specimen("controls/extent-short.json");
   const css = await sheet();
   for (const [engineName, engine] of Object.entries({ chromium, webkit, firefox })) {
@@ -215,7 +215,7 @@ test("a short narrow extent bar keeps its value clear of its row label", { skip:
       assert.deepEqual(failures, [], `${engineName}: ${canonicalJson(failures)}`);
     } finally { await close(); }
   }
-});
+}));
 
 // Rule 7 classifies each mark on its own and decides for the figure: labels
 // in boxes with nothing drawn between them fail whatever else the figure
@@ -223,7 +223,7 @@ test("a short narrow extent bar keeps its value clear of its row label", { skip:
 // does not clear the form, and a container box whose bound label sits beside
 // it is still a text box. Bars and cells with their labels beside them, bound
 // or not, are marks, so an extent of bars and a coverage grid pass.
-test("rule 7 finds labels in boxes however the rest of the figure is drawn", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
+test("rule 7 finds labels in boxes however the rest of the figure is drawn", { skip: process.platform === "win32", timeout: 300_000 }, browserPart(async () => {
   const boxed = await specimen("controls/boxed-text.json");
   const variant = (change) => { const copy = structuredClone(boxed); for (const name of ["wide", "narrow"]) change(copy.figure[name].draw, name); return copy; };
   const padded = variant((draw, name) => draw.push({ state: "part", shape: "rect", x: 20, y: name === "wide" ? 110 : 150, w: 16, h: 16, id: "empty" }));
@@ -254,17 +254,17 @@ test("rule 7 finds labels in boxes however the rest of the figure is drawn", { s
       assert.deepEqual(await sevens(coverage, coverageBound), [], `${engineName}, coverage cells with bound column names`);
     } finally { await close(); }
   }
-});
+}));
 
 // Rule 6 reads the bars and limits themselves: a render whose marks or value
 // text no longer encode the committed values fails, although every attribute
 // the figure carries about its values is left as rendered.
-test("rule 6 reads each drawn value back off the rendered marks", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("rule 6 reads each drawn value back off the rendered marks", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const declaration = (await specimens()).find(({ name }) => name === "10-extent-derived.json").declaration;
   const { bound, composed, evidence } = fidelity(declaration);
   const html = renderFigure(declaration, { idPrefix: "d", bound });
   const css = await sheet();
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const clean = await probe(page, css, html);
@@ -298,14 +298,14 @@ test("rule 6 reads each drawn value back off the rendered marks", { skip: proces
       }
     }
   } finally { await browser.close(); }
-});
+}));
 
 // Rule 8 on the derived extent layout in every engine the portal gate runs.
 // The layout budgets label clearance from worst-case text metrics, so a text
 // box an engine reports wider than another's (Firefox's reaches about 0.23em
 // past the advance) still clears every mark it does not label, at 1280 and
 // 390 px in both modes.
-test("the derived extent layout clears rule 8 in Chromium, WebKit and Firefox", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
+test("the derived extent layout clears rule 8 in Chromium, WebKit and Firefox", { skip: process.platform === "win32", timeout: 300_000 }, browserPart(async () => {
   const specimen = (await specimens()).find(({ name }) => name === "10-extent-derived.json").declaration;
   // The specimen, and a long unit inside the label budget (R5-3), whose
   // value labels take most of the room the layout reserves.
@@ -325,19 +325,19 @@ test("the derived extent layout clears rule 8 in Chromium, WebKit and Firefox", 
       }
     } finally { await close(); }
   }
-});
+}));
 
 // The structural check: a rendered figure must be its clean render. Its DOM
 // must equal the pinned declaration's drawing, root viewBox included, and
 // its drawings must compute the geometry and visibility styles the kit sheets
 // alone give them, so a stylesheet the kit does not ship cannot move, hide or
 // clip a mark (R3-2, R3-3).
-test("a figure that is not its clean render fails, whatever changed it", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("a figure that is not its clean render fails, whatever changed it", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const declaration = (await specimens()).find(({ name }) => name === "10-extent-derived.json").declaration;
   const { bound, composed, evidence } = fidelity(declaration);
   const html = renderFigure(declaration, { idPrefix: "d", bound });
   const css = await sheet();
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const read = async (width, change = null, argument = undefined) => {
@@ -375,17 +375,17 @@ test("a figure that is not its clean render fails, whatever changed it", { skip:
       assert.ok(sixes.includes(`${label}: the row-0 mark is transformed, and the grammar draws no transform`), sixes.join("\n"));
     }
   } finally { await browser.close(); }
-});
+}));
 
 // The value label is compared whole: a limit label at the 60-character
 // ceiling still has its value read after it.
-test("rule 6 reads a value label past its sixtieth character", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("rule 6 reads a value label past its sixtieth character", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const declaration = structuredClone((await specimens()).find(({ name }) => name === "10-extent-derived.json").declaration);
   declaration.figure.layout.limits[0].label = "L".repeat(60);
   const { bound, composed, evidence } = fidelity(declaration);
   const html = renderFigure(declaration, { idPrefix: "d", bound });
   const css = await sheet();
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     const sixes = (observed) => figureRuleFailures({ ...observed, evidence, composed }).filter((failure) => failure.rule === 6).map((failure) => failure.message);
@@ -393,11 +393,11 @@ test("rule 6 reads a value label past its sixtieth character", { skip: process.p
     const relabelled = await probe(page, css, html, () => { for (const text of document.querySelectorAll(".cf-fig-svg text")) if (text.textContent.endsWith(" 72")) text.textContent = text.textContent.replace(/ 72$/, " 99"); });
     assert.ok(sixes(relabelled).some((message) => message.startsWith("wide: the limit-0 mark is labelled")), sixes(relabelled).join("\n"));
   } finally { await browser.close(); }
-});
+}));
 
-test("every specimen holds every rule", { skip: process.platform === "win32", timeout: 180_000 }, async () => {
+test("every specimen holds every rule", { skip: process.platform === "win32", timeout: 180_000 }, browserPart(async () => {
   const css = await sheet();
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   const outcome = {};
   try {
     const page = await browser.newPage();
@@ -419,4 +419,4 @@ test("every specimen holds every rule", { skip: process.platform === "win32", ti
     "09-graph.json": [],
     "10-extent-derived.json": [],
   }, canonicalJson(outcome));
-});
+}));

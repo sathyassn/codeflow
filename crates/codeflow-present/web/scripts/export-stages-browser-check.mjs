@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { startBrowser } from "./browser-start.mjs";
 import { installedChrome } from "./browser-executables.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
@@ -54,7 +55,7 @@ try {
   id = opened.match(/session ([0-9a-f-]+) ready/u)?.[1];
   const bootstrap = opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];
   assert.ok(id && bootstrap, opened);
-  browser = await chromium.launch({ executablePath: await installedChrome(), headless: true });
+  browser = await startBrowser(chromium, { executablePath: await installedChrome() });
   const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   const page = await context.newPage();
   const never = join(root, "never-opened.html");

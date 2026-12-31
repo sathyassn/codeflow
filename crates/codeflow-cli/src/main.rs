@@ -53,6 +53,46 @@ macro_rules! println_block {
         ::std::println!("{}", ::codeflow_core::git::TextBlock::as_str(&$block))
     };
 }
+// Styled terminal output (TSK-1844): untrusted text passed `display_print`
+// inside `StyledBlock`/`Line`, and only fixed contract signs carry ANSI
+// escapes when `Style::Colour` is active.
+macro_rules! print_styled {
+    ($block:expr) => {
+        ::std::print!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+#[allow(unused_macros)]
+macro_rules! println_styled {
+    ($block:expr) => {
+        ::std::println!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+macro_rules! println_line {
+    ($line:expr) => {
+        ::std::println!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! eprintln_line {
+    ($line:expr) => {
+        ::std::eprintln!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! term_writeln_line {
+    ($out:expr, $line:expr) => {{
+        #[allow(unused_imports)]
+        use ::std::io::Write as _;
+        $out.write_all(::codeflow_core::terminal::Line::as_str(&$line).as_bytes())
+            .and_then(|()| $out.write_all(b"\n"))
+    }};
+}
 // One write to a terminal writer under the sink rule.
 macro_rules! term_write {
     ($out:expr, $($arg:tt)*) => {{
@@ -159,6 +199,21 @@ enum Command {
         /// on the default branch.
         #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only"])]
         lighter_rules: bool,
+        /// Only print which files an update would add, change, delete or keep
+        /// because the project changed them, one line for each and the counts
+        /// last. Nothing is written or downloaded, so it runs in a read-only
+        /// session. Exits 0 also when there is something to change or a file
+        /// conflicts, and 1 when no plan can be made.
+        #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only", "lighter_rules"])]
+        plan: bool,
+        /// The version the plan is for. A binary carries only the files of its
+        /// own version, so for any other the command prints no plan, names the
+        /// binary to use and exits 1.
+        #[arg(long, value_name = "VERSION", requires = "plan")]
+        to: Option<String>,
+        /// Print the plan as one JSON document.
+        #[arg(long, requires = "plan")]
+        json: bool,
     },
     /// Claude-layer hooks, wired by the settings presets (charter §3.3).
     Hook(cmd::hook::HookArgs),
@@ -220,8 +275,12 @@ enum Command {
     Estimate(cmd::estimate::EstimateArgs),
     /// Review this session on the utility presentation surface (catalog JSON, Comment).
     Present(cmd::present::PresentArgs),
-    /// Read-only reports: `ceremony`, the process cost over merged pull requests.
+    /// Read-only reports: `ceremony` (process cost) and `checks` (refusals and test run cost).
     Report(cmd::report::ReportArgs),
+    /// Export this repository's board/v1 document with every state calculated, and check one.
+    Board(cmd::board::BoardArgs),
+    /// The goal of this repository: show it with calculated states, or check the record.
+    Goal(cmd::goal::GoalArgs),
 }
 
 /// Whether a command records its repository in the user registry. Hook
@@ -250,6 +309,8 @@ fn touches_registry(command: &Command) -> bool {
             | Command::Estimate(_)
             | Command::Models(_)
             | Command::Report(_)
+            | Command::Board(_)
+            | Command::Goal(_)
             | Command::Follow(_)
             | Command::Update {
                 portal_only: true,
@@ -320,6 +381,33 @@ fn update(
         std::process::exit(2);
     }
     Ok(())
+}
+
+/// `codeflow update --plan`: print what an update would do and write
+/// nothing. Returns the exit code.
+fn plan_update(
+    assets: &embedded::EmbeddedAssets,
+    cwd: &std::path::Path,
+    to: Option<&str>,
+    json: bool,
+) -> i32 {
+    use scaffold::update::plan;
+    let planned = match to.and_then(|to| plan::other_version(to, BINARY_VERSION)) {
+        Some(refusal) => Err(refusal),
+        None => plan::plan(assets, cwd, BINARY_VERSION).map_err(|e| scaffold::Shown::from(&e)),
+    };
+    match planned {
+        Ok(plan) if json => cmd::say(&plan.json()),
+        Ok(plan) => plan.lines().iter().for_each(cmd::say),
+        Err(error) => {
+            cmd::warn(&codeflow_core::shown!(
+                "codeflow update --plan: error: {}",
+                error
+            ));
+            return 1;
+        }
+    }
+    0
 }
 
 fn update_portal_only(
@@ -403,10 +491,10 @@ fn print_workspace_hint(root: &std::path::Path) {
     }
 }
 
-/// Prints an init or update report: its block is built from the report's
-/// `Shown` lines.
+/// Prints an init or update report: its styled block is built strictly from
+/// the report's `Shown` fields with cf-ui signs for stdout's terminal style.
 fn say_report(report: &scaffold::Report) {
-    print_block!(report.block());
+    print_styled!(report.styled_block(codeflow_core::terminal::stdout_style()));
 }
 
 /// `init --workspace` switches the root checkout before anything is
@@ -508,9 +596,51 @@ fn warn_on_version_skew(command: &Command, cwd: &std::path::Path) {
     ) {
         return;
     }
+    // The read-only `work start` reads `.codeflow/project.toml` itself, and
+    // only inside its time limit, so a named pipe there still ends in its
+    // document; it gives no advice on stderr before that (TSK-1796).
+    if let Command::Work(cmd::work::WorkArgs {
+        command: cmd::work::WorkCommand::Start { no_fetch: true, .. },
+    }) = command
+    {
+        return;
+    }
     if let Some(warning) = scaffold::version_skew_warning(cwd, BINARY_VERSION) {
         eprintln!("{warning}");
     }
+}
+
+/// The forms of `codeflow update` that leave the user registry alone; `None`
+/// for every other command. A plan writes nothing anywhere.
+fn update_without_registry(
+    command: &Command,
+    assets: &embedded::EmbeddedAssets,
+    cwd: &std::path::Path,
+) -> Option<anyhow::Result<()>> {
+    match command {
+        Command::Update {
+            portal_only: true, ..
+        } => Some(update_portal_only(assets, cwd)),
+        Command::Update {
+            plan: true,
+            to,
+            json,
+            ..
+        } => std::process::exit(plan_update(assets, cwd, to.as_deref(), *json)),
+        _ => None,
+    }
+}
+
+fn command_folder(command: &Command) -> anyhow::Result<std::path::PathBuf> {
+    std::env::current_dir().map_err(|error| {
+        // `work start --json` also answers when the working directory is gone.
+        if let Command::Work(args) = command {
+            if let Some(code) = cmd::work::answer_without_folder(args, &error) {
+                std::process::exit(code);
+            }
+        }
+        error.into()
+    })
 }
 
 fn run() -> anyhow::Result<()> {
@@ -527,16 +657,10 @@ fn run() -> anyhow::Result<()> {
         codeflow_core::git::designate_calling_binary(binary);
     }
     let cli = Cli::parse();
-    let cwd = std::env::current_dir()?;
+    let cwd = command_folder(&cli.command)?;
     let assets = embedded::EmbeddedAssets;
-    if matches!(
-        cli.command,
-        Command::Update {
-            portal_only: true,
-            ..
-        }
-    ) {
-        return update_portal_only(&assets, &cwd);
+    if let Some(result) = update_without_registry(&cli.command, &assets, &cwd) {
+        return result;
     }
 
     warn_on_version_skew(&cli.command, &cwd);
@@ -576,7 +700,7 @@ fn run() -> anyhow::Result<()> {
             if !yes {
                 decide_pr_template(&cwd, &mut report)?;
             }
-            print_block!(report.block());
+            say_report(&report);
             cmd::present::provision_state_root_or_warn();
             report_workspace(&cwd, workspace_step)?;
         }
@@ -623,6 +747,8 @@ fn run() -> anyhow::Result<()> {
         Command::Estimate(args) => std::process::exit(cmd::estimate::run(&args)),
         Command::Present(args) => std::process::exit(cmd::present::run(&args)),
         Command::Report(args) => std::process::exit(cmd::report::run(&args)),
+        Command::Board(args) => std::process::exit(cmd::board::run(&args)),
+        Command::Goal(args) => std::process::exit(cmd::goal::run(&args)),
     }
     Ok(())
 }

@@ -155,6 +155,28 @@ impl Shown {
         self.0
     }
 
+    /// The text as a JSON string, quotes included. Every character outside
+    /// printable ASCII is a `\u` escape, so the terminal rule of the printers
+    /// has nothing left to change in it.
+    #[must_use]
+    pub fn quoted(&self) -> Self {
+        let mut out = String::from("\"");
+        for character in self.0.chars() {
+            match character {
+                '"' | '\\' => out.extend(['\\', character]),
+                ' '..='~' => out.push(character),
+                _ => {
+                    for unit in character.encode_utf16(&mut [0; 2]) {
+                        // Writing to a String cannot fail.
+                        let _ = fmt::Write::write_fmt(&mut out, format_args!("\\u{unit:04x}"));
+                    }
+                }
+            }
+        }
+        out.push('"');
+        Self(out)
+    }
+
     /// Appends `other`.
     pub fn push(&mut self, other: &Shown) {
         self.0.push_str(&other.0);
@@ -319,6 +341,14 @@ mod tests {
             Shown::defined("summary", &["Summary"]).unwrap().as_str(),
             "Summary"
         );
+    }
+
+    #[test]
+    fn a_quoted_text_is_ascii_and_reads_back_as_json() {
+        let text = "a \"b\" \\ \n\u{1b}\u{7f}\u{e9}\u{1f600}";
+        let quoted = Shown::path(text).quoted();
+        assert!(quoted.bytes().all(|byte| matches!(byte, b' '..=b'~')));
+        assert_eq!(serde_json::from_str::<String>(&quoted).unwrap(), text);
     }
 
     #[test]

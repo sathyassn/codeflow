@@ -11,6 +11,7 @@
 //! D22).
 
 pub mod docs;
+mod own_date;
 pub mod portal;
 
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ use std::path::Path;
 
 use thiserror::Error;
 
+use crate::remedy::Finding;
+use crate::workgraph::lifecycle::Verdict;
 use crate::workgraph::{
     is_canonical_task_format_id, is_stable_work_target, is_valid_epic_format_id,
     is_valid_spec_format_id, is_valid_task_format_id,
@@ -63,6 +66,15 @@ pub struct ValidationWarning {
 }
 
 impl ValidationWarning {
+    /// A `place` or `first` value `work next` does not read.
+    fn order(field: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            field: field.into(),
+            message: message.into(),
+            clearing: &crate::remedy::RECORD_SHAPE,
+        }
+    }
+
     /// The warning for the record at `path`, with its remedy filled in.
     #[must_use]
     pub fn finding(&self, path: &Path) -> crate::remedy::Finding {
@@ -142,13 +154,7 @@ pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
     let record_sets = [
         (
             crate::workgraph::layout::epic_record_files(&pm_root),
-            validate_epic_frontmatter
-                as fn(
-                    &Path,
-                    &ValidateOptions,
-                    Frontmatter,
-                    Option<&mut ValidationCache>,
-                ) -> (Vec<ValidationError>, Vec<ValidationWarning>),
+            validate_epic_frontmatter as RecordValidator,
             is_valid_epic_format_id as fn(&str) -> bool,
         ),
         (
@@ -228,6 +234,45 @@ pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
     report
 }
 
+/// Validate the complete workgraph for `validate --docs`.
+#[must_use]
+pub fn validate_docs_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
+    validate_workgraph(repo_root)
+}
+
+/// Apply the docs command's severity to a tree or range lifecycle judgment.
+#[must_use]
+pub fn docs_lifecycle_findings(verdict: Verdict) -> (Vec<String>, Vec<Finding>) {
+    (verdict.errors, verdict.warnings)
+}
+
+/// Validate an explicitly selected work record for `validate --docs`.
+///
+/// # Errors
+///
+/// Returns `ValidateError` on I/O or frontmatter parsing failures.
+pub fn validate_doc_record(
+    path: &Path,
+    opts: &ValidateOptions,
+    cache: &mut ValidationCache,
+) -> Result<(Vec<ValidationError>, Vec<ValidationWarning>), ValidateError> {
+    let name = path.file_name().unwrap_or_default().as_encoded_bytes();
+    let validator: RecordValidator = if name.starts_with(b"TSK-") {
+        validate_task_frontmatter
+    } else if name.starts_with(b"EPC-") {
+        validate_epic_frontmatter
+    } else {
+        validate_spec_frontmatter
+    };
+    let content = std::fs::read(path)?;
+    Ok(validator(
+        path,
+        opts,
+        parse_frontmatter(&content)?,
+        Some(cache),
+    ))
+}
+
 fn supported_identity(
     data: &HashMap<String, serde_yaml::Value>,
     valid: fn(&str) -> bool,
@@ -261,6 +306,12 @@ impl Default for ValidateOptions {
 /// A record's parsed front matter and the body after it, as
 /// [`parse_frontmatter`] returns them.
 type Frontmatter = (HashMap<String, serde_yaml::Value>, Vec<u8>);
+type RecordValidator = fn(
+    &Path,
+    &ValidateOptions,
+    Frontmatter,
+    Option<&mut ValidationCache>,
+) -> (Vec<ValidationError>, Vec<ValidationWarning>);
 
 /// Parse YAML frontmatter only, without allocating or returning the body.
 ///
@@ -557,6 +608,18 @@ fn validate_sections(body: &[u8], required: &[String]) -> Vec<ValidationError> {
     errs
 }
 
+fn standalone_reason_problem(has_epic: bool, reason: &str) -> Option<ValidationError> {
+    let message = match (has_epic, reason.trim().is_empty()) {
+        (false, true) => "required when epic_id is null",
+        (true, false) => "must be null when epic_id is present",
+        _ => return None,
+    };
+    Some(ValidationError {
+        field: "standalone_reason".into(),
+        message: message.into(),
+    })
+}
+
 pub(crate) fn canonical_identity(
     path: &Path,
     data: &HashMap<String, serde_yaml::Value>,
@@ -714,17 +777,10 @@ fn validate_task_frontmatter(
 
     let epic_id = get_string_field(&data, "epic_id");
     let standalone_reason = get_string_field(&data, "standalone_reason");
-    match (epic_id.is_empty(), standalone_reason.trim().is_empty()) {
-        (true, true) => errs.push(ValidationError {
-            field: "standalone_reason".into(),
-            message: "required when epic_id is null".into(),
-        }),
-        (false, false) => errs.push(ValidationError {
-            field: "standalone_reason".into(),
-            message: "must be null when epic_id is present".into(),
-        }),
-        _ => {}
-    }
+    errs.extend(standalone_reason_problem(
+        !epic_id.is_empty(),
+        &standalone_reason,
+    ));
     if !epic_id.is_empty() && !is_valid_epic_format_id(&epic_id) {
         errs.push(ValidationError {
             field: "epic_id".into(),
@@ -732,6 +788,7 @@ fn validate_task_frontmatter(
         });
     }
     errs.extend(task_parent_line_error(&data));
+    warns.extend(task_order_warnings(&data));
 
     // Enum validations.
     errs.extend(validate_enum(&data, "status", TASK_STATUS_VALUES));
@@ -750,23 +807,10 @@ fn validate_task_frontmatter(
     // Section checks.
     errs.extend(validate_sections(&body, &opts.task_required_sections));
 
-    // Legacy checkbox records keep this rule; a record whose Closeout carries
-    // an acceptance block records its results there instead (R-50, R-54).
     let body_text = String::from_utf8_lossy(&body);
-    let has_acceptance_block = crate::workgraph::record_text::acceptance_blocks(&body_text)
-        .iter()
-        .any(|block| !block.is_superseded());
-    if get_string_field(&data, "status") == "complete"
-        && body_text.contains("- [ ]")
-        && !has_acceptance_block
-    {
-        errs.push(ValidationError {
-            field: "body".into(),
-            message: "complete task still has unchecked acceptance criteria".into(),
-        });
-    }
+    errs.extend(unchecked_legacy_criteria(&data, &body_text));
 
-    warns.extend(deliverables_warning(&data, &body_text));
+    warns.extend(task_body_warnings(&data, &body_text));
     let repo_root = record_repo_root(path);
     let (outcome_errors, outcome_warnings) = outcome_findings(
         &data,
@@ -778,7 +822,7 @@ fn validate_task_frontmatter(
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
 
-    errs.extend(awaiting_selection_errors(
+    errs.extend(awaiting_selection_findings(
         &data,
         &body_text,
         repo_root.as_deref(),
@@ -801,6 +845,33 @@ fn validate_task_frontmatter(
     (errs, warns)
 }
 
+/// Legacy checkboxes carry the results when a task has no active acceptance block.
+fn unchecked_legacy_criteria(
+    data: &HashMap<String, serde_yaml::Value>,
+    body: &str,
+) -> Option<ValidationError> {
+    (get_string_field(data, "status") == "complete"
+        && body.contains("- [ ]")
+        && !crate::workgraph::record_text::acceptance_blocks(body)
+            .iter()
+            .any(|block| !block.is_superseded()))
+    .then(|| ValidationError {
+        field: "body".into(),
+        message: "complete task still has unchecked acceptance criteria".into(),
+    })
+}
+
+/// The warnings an open task's body earns: no deliverables named, or an
+/// estimate that plans by a day of its own (TSK-1837).
+fn task_body_warnings(
+    data: &HashMap<String, serde_yaml::Value>,
+    body: &str,
+) -> impl Iterator<Item = ValidationWarning> {
+    deliverables_warning(data, body)
+        .into_iter()
+        .chain(own_date::own_date_warning(data, body))
+}
+
 /// An open task names what it delivers and where it goes; a closed record
 /// is history and never warns (sathyassn/codeflow#40).
 fn deliverables_warning(
@@ -820,12 +891,11 @@ fn deliverables_warning(
 
 /// The Outcome rule (TSK-435) for one task or epic, and an epic's
 /// Deliverables: a record whose status is terminal is never flagged; an
-/// open record that states its Outcome is clean. Otherwise the project's
-/// adoption marker decides: a record created after adoption (its uid not
-/// listed) is refused, a record present at adoption or one with no uid
-/// warns, a project with no marker warns, and a marker that cannot be
-/// read refuses. An epic created after adoption also warns when it names
-/// no Deliverables.
+/// open record that states its Outcome is clean. An unreadable adoption
+/// marker blocks a record with a missing Outcome. With a readable marker,
+/// records created after adoption block until their Outcome is filled, and
+/// older open records warn. An epic created after adoption also warns when
+/// it names no Deliverables.
 fn outcome_findings(
     data: &HashMap<String, serde_yaml::Value>,
     body: &str,
@@ -835,7 +905,8 @@ fn outcome_findings(
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     use crate::workgraph::outcome::{Adoption, MARKER_KEY};
     use crate::workgraph::record_text::{epic_names_deliverables, outcome_line, OutcomeLine};
-    const RAW: &str = "a template token in an Outcome must be in a code span, such as `` `<who>` ``; a raw token, including an escaped, entity-encoded or respaced one, is refused";
+    const RAW: &str =
+        "a template token in an Outcome must be in a code span, such as `` `<who>` ``";
 
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -918,7 +989,7 @@ fn record_repo_root(record: &Path) -> Option<std::path::PathBuf> {
 /// context starts: it is `blocked` with the reason "awaiting selection" and
 /// the referenced plan or decision path as its revisit event, and that path
 /// exists.
-fn awaiting_selection_errors(
+fn awaiting_selection_findings(
     data: &std::collections::HashMap<String, serde_yaml::Value>,
     body: &str,
     repo_root: Option<&Path>,
@@ -937,13 +1008,6 @@ fn awaiting_selection_errors(
     if get_string_field(data, "status") != "blocked" {
         fail("a join awaiting selection is `blocked`".into());
     }
-    let blocker = crate::workgraph::record_text::parse_blocker(body).unwrap_or_default();
-    if blocker.reason != "awaiting selection" {
-        fail("its `## Blocker` reason is `awaiting selection`".into());
-    }
-    if blocker.revisit.trim_matches('`') != path {
-        fail(format!("its `## Blocker` revisit event is `{path}`"));
-    }
     if let Some(root) = repo_root {
         let relative = Path::new(&path);
         if relative.is_absolute()
@@ -956,6 +1020,13 @@ fn awaiting_selection_errors(
                 "`{path}` must be a path that exists in the repository"
             ));
         }
+    }
+    let blocker = crate::workgraph::record_text::parse_blocker(body).unwrap_or_default();
+    if blocker.reason != "awaiting selection" {
+        fail("its `## Blocker` reason is `awaiting selection`".into());
+    }
+    if blocker.revisit.trim_matches('`') != path {
+        fail(format!("its `## Blocker` revisit event is `{path}`"));
     }
     errs
 }
@@ -1044,6 +1115,28 @@ fn task_parent_line_error(data: &HashMap<String, serde_yaml::Value>) -> Option<V
             field: field.into(),
             message: "only an epic record declares the line it lands on; remove it from the task and declare it on the task's epic".into(),
         })
+}
+
+/// The order fields of a task (TSK-1838): `place` belongs on the epic, and a
+/// `first` mark on an open task holds exactly `by`, `reason` and `at`. A mark
+/// on a complete or cancelled task has ended and is not judged. Both keys
+/// are new, and a project may use either for something of its own, so another
+/// value warns and is left out of the order.
+fn task_order_warnings(data: &HashMap<String, serde_yaml::Value>) -> Vec<ValidationWarning> {
+    use crate::workgraph::first_mark::{is_closed, parse_first, FIRST_FIELD, PLACE_FIELD};
+    let mut found = Vec::new();
+    if data.get(PLACE_FIELD).is_some_and(|value| !value.is_null()) {
+        found.push(ValidationWarning::order(
+            PLACE_FIELD,
+            "a place belongs to the feature and is not read here; remove it from the task and set it on the task's epic",
+        ));
+    }
+    if !is_closed(&get_string_field(data, "status")) {
+        if let Err(message) = parse_first(data.get(FIRST_FIELD)) {
+            found.push(ValidationWarning::order(FIRST_FIELD, message));
+        }
+    }
+    found
 }
 
 /// Validate an epic markdown file at the given path.
@@ -1140,6 +1233,10 @@ fn validate_epic_frontmatter(
             message,
         });
     }
+    let place = crate::workgraph::first_mark::PLACE_FIELD;
+    if let Err(message) = crate::workgraph::first_mark::parse_place(data.get(place)) {
+        warns.push(ValidationWarning::order(place, message));
+    }
 
     let body_text = String::from_utf8_lossy(&body);
     let (outcome_errors, outcome_warnings) = outcome_findings(
@@ -1151,6 +1248,7 @@ fn validate_epic_frontmatter(
     );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
+    warns.extend(own_date::own_date_warning(&data, &body_text));
 
     (errs, warns)
 }
@@ -2032,6 +2130,115 @@ Criteria
                     && e.message.contains("only an epic record declares")),
                 refused,
                 "{value}: {errors:?}"
+            );
+        }
+    }
+
+    /// TSK-1838: an epic's `place` is a whole number or absent; a task never
+    /// carries `place`; an open task's `first` mark holds by, reason and a
+    /// UTC time; a closed task's mark has ended and is not judged. Another
+    /// value warns, since 4.3.1 read neither key.
+    #[test]
+    fn order_fields_validate_place_on_epics_and_the_first_mark_on_open_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let epic = dir.path().join("EPC-022.md");
+        for (value, noted) in [
+            ("1", false),
+            ("1000000", false),
+            ("Copenhagen", true),
+            ("null", false),
+            ("0", true),
+            ("1000001", true),
+            ("-1", true),
+            ("\"2\"", true),
+            ("1.5", true),
+        ] {
+            let content =
+                valid_epic_content().replacen("---\n", &format!("---\nplace: {value}\n"), 1);
+            std::fs::write(&epic, content).unwrap();
+            let (errors, warnings) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            assert_eq!(
+                warnings.iter().any(|w| w.field == "place"),
+                noted,
+                "{value}: {warnings:?}"
+            );
+            assert!(errors.iter().all(|e| e.field != "place"), "{errors:?}");
+        }
+        let task = dir.path().join("TSK-022.md");
+        let good = "{by: ana, reason: outage, at: \"2026-12-27T15:04:05Z\"}";
+        for (status, field, value, noted) in [
+            ("in_progress", "first", "true", true),
+            ("in_progress", "place", "2", true),
+            ("in_progress", "first", good, false),
+            (
+                "in_progress",
+                "first",
+                "{by: ana, at: \"2026-12-27T15:04:05Z\"}",
+                true,
+            ),
+            (
+                "in_progress",
+                "first",
+                "{by: ana, reason: outage, at: yesterday}",
+                true,
+            ),
+            ("complete", "first", "{by: ana}", false),
+            ("cancelled", "first", "{by: ana}", false),
+        ] {
+            let content = valid_task_content()
+                .replacen(
+                    "status: \"in_progress\"",
+                    &format!("status: \"{status}\""),
+                    1,
+                )
+                .replacen("---\n", &format!("---\n{field}: {value}\n"), 1);
+            std::fs::write(&task, content).unwrap();
+            let (errors, warnings) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert!(errors.iter().all(|e| e.field != field), "{errors:?}");
+            assert_eq!(
+                warnings.iter().any(|w| w.field == field),
+                noted,
+                "{status} {field}: {value}: {warnings:?}"
+            );
+        }
+    }
+
+    /// Optional `priority` is validated against the 4.3.1 enum when present
+    /// and remains optional when omitted.
+    #[test]
+    fn priority_is_optional_and_checked_against_the_enum() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = dir.path().join("TSK-022.md");
+        let epic = dir.path().join("EPC-022.md");
+        for (value, valid) in [
+            ("", true),
+            ("\"low\"", true),
+            ("\"normal\"", true),
+            ("\"high\"", true),
+            ("\"critical\"", true),
+            ("\"urgent-ish\"", false),
+            ("7", false),
+        ] {
+            let replace_priority = |content: String| {
+                if value.is_empty() {
+                    content.replace("priority: \"high\"\n", "")
+                } else {
+                    content.replace("priority: \"high\"", &format!("priority: {value}"))
+                }
+            };
+            std::fs::write(&task, replace_priority(valid_task_content())).unwrap();
+            let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert_eq!(
+                errors.iter().all(|e| e.field != "priority"),
+                valid,
+                "task {value}: {errors:?}"
+            );
+            std::fs::write(&epic, replace_priority(valid_epic_content())).unwrap();
+            let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            assert_eq!(
+                errors.iter().all(|e| e.field != "priority"),
+                valid,
+                "epic {value}: {errors:?}"
             );
         }
     }

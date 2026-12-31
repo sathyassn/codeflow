@@ -118,6 +118,12 @@ pub fn hidden_tag_message(name: &str, label: &str, line: &str) -> String {
 const SERVES: &str = "(serves ";
 
 impl Criterion {
+    /// Whether the author explicitly marked the criterion as requiring proof.
+    #[must_use]
+    pub fn is_marked_must(&self) -> bool {
+        self.own_text().starts_with("(must)")
+    }
+
     /// The parts of `text`: the head, then each sub-bullet with its
     /// wrapped lines, each with the sub-bullet it starts with.
     fn parts(&self) -> impl Iterator<Item = (Option<&SubItem>, &str)> {
@@ -575,6 +581,12 @@ fn section(body: &str, heading: &str) -> Option<Vec<ScannedLine>> {
     Some(scanned.split_off(start + 1))
 }
 
+/// The visible text lines of the level-two section `heading`, outside
+/// fences and comments, for a reader outside this module (TSK-1859).
+pub(crate) fn section_lines(body: &str, heading: &str) -> Option<Vec<String>> {
+    section_text(body, heading)
+}
+
 /// The visible text lines of a section, outside fences and comments.
 fn section_text(body: &str, heading: &str) -> Option<Vec<String>> {
     section(body, heading).map(|lines| {
@@ -584,6 +596,48 @@ fn section_text(body: &str, heading: &str) -> Option<Vec<String>> {
             .map(|line| line.visible)
             .collect()
     })
+}
+
+/// The reviewer named by a visible approving row for this full commit.
+#[must_use]
+pub fn reviewer_naming_commit(body: &str, heading: &str, commit: &str) -> Option<String> {
+    let lines: Vec<_> = body.lines().collect();
+    let scanned = scan_record(&lines);
+    let mut headings = scanned
+        .iter()
+        .filter_map(|line| line.heading.as_deref())
+        .filter(|name| name.eq_ignore_ascii_case(heading));
+    let name = headings.next()?;
+    if headings.next().is_some() {
+        return None;
+    }
+    let (start, end) = section_span(&scanned, &format!("## {name}"))?;
+    scanned[start + 1..end]
+        .iter()
+        .filter(|line| line.kind == LineKind::Text)
+        .filter(|line| line.visible.trim_start().starts_with('|'))
+        .find_map(|line| {
+            let cells: Vec<_> = line
+                .visible
+                .split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            let [reviewer, scope @ .., verdict] = cells.as_slice() else {
+                return None;
+            };
+            if matches!(
+                verdict.to_ascii_lowercase().as_str(),
+                "approve" | "approved"
+            ) && scope.iter().any(|cell| {
+                cell.split(|c: char| !c.is_ascii_hexdigit())
+                    .any(|token| token == commit)
+            }) {
+                Some((*reviewer).to_string())
+            } else {
+                None
+            }
+        })
 }
 
 /// Whether the body has the level-two section `heading` as visible text.
@@ -682,6 +736,30 @@ pub fn outcome_line(body: &str) -> OutcomeLine {
     } else {
         OutcomeLine::Unfilled
     }
+}
+
+/// The text of the `## Closeout` section as written, without its comment
+/// lines and without blank lines at either end; `None` when the section is
+/// missing or holds nothing else.
+#[must_use]
+pub fn closeout_text(body: &str) -> Option<String> {
+    let text = section_markdown(body, "## Closeout")?;
+    let text = text.trim_matches(|c| c == '\n' || c == '\r' || c == ' ' || c == '\t');
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Preserve the criteria, outcome, blocker and results as written,
+/// including legacy closeout text and superseded acceptance blocks.
+pub(crate) fn completion_text_unchanged(before: &str, after: &str) -> bool {
+    [
+        "## Acceptance Criteria",
+        "## Outcome",
+        "## Blocker",
+        "## Closeout",
+        "## Reviews",
+    ]
+    .iter()
+    .all(|heading| section_markdown(before, heading) == section_markdown(after, heading))
 }
 
 /// The Markdown of a section as written, with its comment lines blank;
@@ -1859,6 +1937,16 @@ pub fn outcome_word(value: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// TSK-1837: an after-release window may name an event, not a day; the
+    /// rule asks for a window, never for a date.
+    #[test]
+    fn a_deferral_whose_window_is_an_event_stays_valid() {
+        let result = CriterionResult {
+            outcome: "deferred".into(),
+            evidence: "owner: release lead; window: after the first 20 adopter installs; follow-up: TSK-009".into(),
+        };
+        assert!(after_release_problems("AC-1", &result, "TSK-009").is_empty());
+    }
     #[test]
     fn acceptance_syntax_preserves_unicode_whitespace_in_values() {
         let criteria = parse_criteria(
@@ -2274,6 +2362,15 @@ their sources, or the `init_e2e` case that renders them (journey).";
     }
 
     #[test]
+    fn changing_a_structured_blocker_is_not_a_prose_repair() {
+        let before = "## Description\n\nWork.\n\n## Closeout\n\nDone.\n";
+        let after = "## Description\n\nWork.\n\n## Blocker\n\n- reason: waiting\n- owner: support\n- revisit: 2026-12-31\n\n## Closeout\n\nDone.\n";
+        assert!(parse_blocker(after).unwrap().missing().is_empty());
+        assert!(!completion_text_unchanged(before, after));
+        assert!(!completion_text_unchanged(after, before));
+    }
+
+    #[test]
     fn blocker_and_cancellation_report_missing_fields() {
         let body = "## Blocker\n- reason: waiting\n- owner: <person>\n\n## Closeout\n- cancelled: dropped\n";
         let blocker = parse_blocker(body).unwrap();
@@ -2374,6 +2471,30 @@ their sources, or the `init_e2e` case that renders them (journey).";
         ] {
             assert!(problems.contains(needle), "{needle}: {problems}");
         }
+    }
+
+    /// 4.3.1 took a waiver by a planning amendment for every criterion and
+    /// read no `journey` value where the record has no journey criterion.
+    #[test]
+    fn a_closeout_the_last_release_took_still_closes() {
+        let criteria = parse_criteria(
+            "## Acceptance Criteria\n\n- AC-1 (must) The tool shall act.\n- AC-2 The tool shall read.\n",
+        );
+        assert!(criteria.errors.is_empty(), "{:?}", criteria.errors);
+        let close = |first: &str| {
+            let block = parse_acceptance(&format!(
+                "acceptance:\n  reviewed: {}\n  review: https://example.test/review\n  criteria:\n    AC-1: {first}\n    AC-2: verified | unit\n  journey: not shown | no command changed\n  not_verified: none\n  follow_ups: none: nothing deferred\n  verdict: approved\n",
+                "a".repeat(40)
+            ))
+            .unwrap();
+            check_acceptance(&block, &criteria.items)
+        };
+        assert_eq!(close("waived | 0123abc"), Vec::<String>::new());
+        let refused = close("waived | the service was retired").join("\n");
+        assert!(
+            refused.contains("AC-1 is waived without the planning amendment commit"),
+            "{refused}"
+        );
     }
 
     #[test]

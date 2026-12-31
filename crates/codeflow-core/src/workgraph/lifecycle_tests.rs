@@ -318,6 +318,24 @@ fn a_verb_refuses_exactly_what_the_hand_edit_is_refused_for() {
     assert!(verb_errors[0].contains("a complete record needs an acceptance block"));
 }
 
+/// TSK-1859: a landing mark is never proof on its own. A complete record
+/// whose Closeout carries only `- landed:` with a commit that does not
+/// exist still needs its acceptance block.
+#[test]
+fn a_landing_mark_alone_does_not_complete_a_task() {
+    let (repo, base) = project();
+    let made_up = format!("- landed: {} on main, 2026-12-28", "b".repeat(40));
+    repo.write(TASK_PATH, &task("TSK-001", "complete", CRITERIA, &made_up));
+    let verdict = repo.judge(&base);
+    assert!(
+        verdict
+            .errors
+            .iter()
+            .any(|e| e.contains("a complete record needs an acceptance block")),
+        "{verdict:?}"
+    );
+}
+
 #[test]
 fn no_verb_writes_in_progress_and_a_hand_edit_to_it_is_refused() {
     let (repo, base) = project();

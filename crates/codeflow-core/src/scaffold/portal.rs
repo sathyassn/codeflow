@@ -23,8 +23,8 @@ use crate::shown;
 
 const ASSET_PREFIX: &str = "docs-portal/starter/";
 const MANIFEST_ASSET: &str = "docs-portal/manifest.json";
-const STATE_PATH: &str = ".codeflow/docs-portal.json";
-const BASELINE_ROOT: &str = ".codeflow/.docs-portal-baseline";
+pub(super) const STATE_PATH: &str = ".codeflow/docs-portal.json";
+pub(super) const BASELINE_ROOT: &str = ".codeflow/.docs-portal-baseline";
 const TRANSACTION_LOCK_PATH: &str = ".codeflow/.docs-portal.lock";
 const TRANSACTION_PATH: &str = ".codeflow/.docs-portal-transaction";
 const TRANSACTION_STAGE_PREFIX: &str = ".docs-portal-transaction-stage-";
@@ -1147,7 +1147,6 @@ where
 /// Returns an error when the repository is not initialized, the selected path
 /// is unsafe, the embedded bundle/state is invalid, or a managed update cannot
 /// be applied without violating the never-clobber contract.
-#[allow(clippy::too_many_lines)] // One transactional reconciliation pipeline; splitting would obscure rollback/state ordering.
 pub fn setup_portal(
     source: &dyn AssetSource,
     repo_root: &Path,
@@ -1163,12 +1162,26 @@ pub fn setup_portal(
     setup_portal_locked(source, repo_root, portal_root)
 }
 
-#[allow(clippy::too_many_lines)]
 fn setup_portal_locked(
     source: &dyn AssetSource,
     repo_root: &PortalIo,
     portal_root: &Path,
 ) -> Result<Report, ScaffoldError> {
+    let (report, mutations) = reconcile_portal(source, repo_root, portal_root)?;
+    if let Some(mutations) = mutations {
+        mutations.commit(repo_root, &validate_portal_root(portal_root)?)?;
+    }
+    Ok(report)
+}
+
+/// The report of a portal update and the changes it commits; no changes
+/// after a transfer or a conflict. Writes nothing.
+#[allow(clippy::too_many_lines)]
+fn reconcile_portal(
+    source: &dyn AssetSource,
+    repo_root: &PortalIo,
+    portal_root: &Path,
+) -> Result<(Report, Option<PortalMutationPlan>), ScaffoldError> {
     let relative_root = validate_portal_root(portal_root)?;
     if let Some(metadata) = repo_root.inspect(&path_text(&relative_root))? {
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -1195,7 +1208,10 @@ fn setup_portal_locked(
         .as_ref()
         .is_some_and(|state| state.runtime_ownership == RuntimeOwnership::Transferred)
     {
-        return Ok(transferred_report(&path_text(&relative_root), "update"));
+        return Ok((
+            transferred_report(&path_text(&relative_root), "update"),
+            None,
+        ));
     }
     let manifest_bytes = source
         .read(MANIFEST_ASSET)
@@ -1445,7 +1461,7 @@ fn setup_portal_locked(
             }
         }
         report.notes.push(Shown::fixed("Portal update stopped without changes. Rehome supported customization, explicitly restore reviewed managed bytes, or use codeflow portal transfer --confirm. Ownership is never transferred automatically."));
-        return Ok(report);
+        return Ok((report, None));
     }
     let state = PortalState {
         schema_version: 2,
@@ -1456,8 +1472,58 @@ fn setup_portal_locked(
         files: next_files,
     };
     plan_state(repo_root, &state, &mut mutations)?;
-    mutations.commit(repo_root, &relative_root)?;
-    Ok(report)
+    Ok((report, Some(mutations)))
+}
+
+/// One file a portal update writes or removes: its path, the content now
+/// and the content after.
+pub(super) type PortalChange = (String, Option<Vec<u8>>, Option<Vec<u8>>);
+
+/// What [`update_adopted_portal`] would report and change, without the
+/// transaction lock and writing nothing. `None` when no portal is adopted.
+///
+/// # Errors
+///
+/// As [`update_adopted_portal`], and a refusal when an earlier portal update
+/// was interrupted: only the update itself can finish it, and what it leaves
+/// decides the plan.
+pub(super) fn plan_adopted_portal(
+    source: &dyn AssetSource,
+    repo_root: &Path,
+) -> Result<Option<(Report, Vec<PortalChange>)>, ScaffoldError> {
+    let io = PortalIo::open(repo_root)?;
+    let interrupted = io
+        .entries(".codeflow", 4096)
+        .map_err(|e| ScaffoldError::io(io.join(".codeflow"), e))?
+        .iter()
+        // Transaction names are ASCII, so any other name is not one.
+        .filter_map(|entry| entry.to_str())
+        .any(|name| {
+            TRANSACTION_PATH.strip_prefix(".codeflow/") == Some(name)
+                || name.starts_with(TRANSACTION_STAGE_PREFIX)
+                || name.starts_with(TRANSACTION_CLEANUP_PREFIX)
+        });
+    if interrupted {
+        return Err(ScaffoldError::invalid(
+            Shown::path(TRANSACTION_PATH),
+            Shown::fixed(
+                "an earlier portal update was interrupted; run `codeflow update --portal-only` to finish it, then plan again",
+            ),
+        ));
+    }
+    let Some(bytes) = read_state_bytes(&io)? else {
+        return Ok(None);
+    };
+    let root = state::recovery_root(&bytes)
+        .map_err(|detail| ScaffoldError::invalid(Shown::path(STATE_PATH), detail))?;
+    let (report, mutations) = reconcile_portal(source, &io, Path::new(&root))?;
+    let changes = mutations
+        .map(|plan| plan.mutations.into_values())
+        .into_iter()
+        .flatten()
+        .map(|mutation| (mutation.path, mutation.before, mutation.after))
+        .collect();
+    Ok(Some((report, changes)))
 }
 
 /// Reconcile an adopted portal during ordinary `codeflow update`.

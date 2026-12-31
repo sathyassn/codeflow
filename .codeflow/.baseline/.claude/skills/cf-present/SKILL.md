@@ -118,7 +118,9 @@ as a **shape** (carrier first), not a form to pad.
 - `codeflow present list` / `codeflow present show <session-id>` find and
   inspect this project's sessions. Do not reopen a user-ended review
   without a fresh invitation; start a new session when the work changed
-  materially.
+  materially. `show` opens a closed review again when it holds a draft the
+  reviewer did not send, and you then see a `session_reopened` event; run it
+  for such a review only when the reviewer asks.
 - Use `codeflow present update <session-id> <document.json>` for a meaningful
   content revision. Preserve stable block IDs for conceptually unchanged
   blocks so anchored feedback can be explained across revisions.

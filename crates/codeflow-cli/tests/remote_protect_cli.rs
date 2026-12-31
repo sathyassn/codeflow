@@ -142,7 +142,7 @@ fn the_dry_run_names_the_three_rulesets_and_reads_no_host() {
         "ruleset codeflow authority checks on ~DEFAULT_BRANCH:",
         "a pull request with one approval",
         "ruleset codeflow line checks on refs/heads/release/**:",
-        "status: dry-run",
+        "status: o Dry run",
     ] {
         assert!(report.contains(expected), "{expected}: {report}");
     }
@@ -242,7 +242,7 @@ fn two_runs_write_the_owned_rulesets_once_and_never_the_foreign_one() {
     let first = codeflow(dir.path(), Some(&bin), &["remote", "protect"]);
     let report = text(&first);
     assert!(first.status.success(), "{report}");
-    assert!(report.contains("status: applied"), "{report}");
+    assert!(report.contains("status: done Applied"), "{report}");
     for name in [
         "created ruleset 'codeflow authority updates' (1001) on ~DEFAULT_BRANCH: only bypass actors update it, bypass: RepositoryRole 5 (always)",
         "created ruleset 'codeflow authority checks' (1002) on ~DEFAULT_BRANCH",

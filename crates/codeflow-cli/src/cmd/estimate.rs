@@ -132,7 +132,7 @@ fn outcomes(options: &codeflow_core::estimate::outcomes::Options, json: bool) ->
         // Values exact, no hidden character in the bytes (TSK-388).
         println_block!(codeflow_core::git::TextBlock::json(&text));
     } else {
-        print_block!(report.render());
+        print_styled!(report.render_styled(codeflow_core::terminal::stdout_style()));
     }
     i32::from(!report.is_clean())
 }

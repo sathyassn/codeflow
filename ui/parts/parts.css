@@ -1,0 +1,89 @@
+/* cf-ui parts: rules for the React parts that the sheet of the look does not have yet. Load it after cf-ui.css.
+   Roles only, no literal colour. Lengths that follow the density use --cf-pad and --cf-gap. */
+
+/* ---------- a title that opens something ---------- */
+.cfc-open { display: inline; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.cfc-open:hover { text-decoration: underline; }
+.cfc-tr .cfc-open.cfc-t { min-height: var(--cf-size-19); }
+
+/* ---------- board ---------- */
+/* A hidden label in a column takes its place from the board. Without this it widens the page where the board scrolls sideways. */
+.cfc-board { position: relative; }
+/* A board can have ten columns. On a wide page each keeps a width that holds a card, and the board scrolls sideways. */
+@container (min-width: 981px) { .cfc-board { grid-template-columns: repeat(var(--cols, 4), minmax(var(--cf-size-51), 1fr)); overflow-x: auto; padding-bottom: var(--cf-space-8); } }
+/* A card that is a button. */
+button.cfc-task { width: 100%; border: 0; font-family: inherit; text-align: left; cursor: pointer; }
+button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(var(--cf-lift)); }
+.cfc-task > small { color: var(--cf-text-muted); font-size: var(--cf-fs-1); }
+.cfc-column-e { padding: var(--cf-space-6) var(--cf-space-10) var(--cf-space-10); font-size: var(--cf-fs-1); }
+
+/* ---------- list ---------- */
+.cfc-rows-l { list-style: none; margin: 0; padding: 0; }
+.cfc-hd > button[data-sort] { color: var(--cf-text); font-weight: var(--cf-fw-semibold); }
+.cfc-hd > button[data-sort="ascending"]::after { content: "\2191"; }
+.cfc-hd > button[data-sort="descending"]::after { content: "\2193"; }
+
+/* ---------- due date with its history ---------- */
+.cfc-due { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--cf-space-6) var(--cf-space-10); }
+.cfc-due > small { font-size: var(--cf-fs-1); white-space: nowrap; }
+
+/* ---------- priority that the source does not hold ---------- */
+.cfc-pri[data-v="unknown"] { color: var(--cf-text-muted); }
+.cfc-place[data-none] { font-weight: var(--cf-fw-regular); color: var(--cf-text-muted); }
+
+/* ---------- text that an agent wrote ---------- */
+/* A reason or the last known state beside a state sign. It moves to its own line where the place is narrow. */
+:is(.cfc-st, .cfc-chip) > small { font-size: var(--cf-fs-1); font-weight: var(--cf-fw-regular); }
+.cfc-st:has(> small) { flex-wrap: wrap; row-gap: 0; white-space: normal; }
+/* ---------- an entry of the queue, and a command to copy ---------- */
+.cfc-entry { flex-wrap: wrap; row-gap: var(--cf-space-8); }
+.cfc-entry > .cfc-grow { flex: 1 1 var(--cf-size-49); min-width: 0; }
+.cfc-command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cf-space-10) var(--cf-space-14); }
+.cfc-command > .cfc-term { flex: 1 1 var(--cf-basis-2); min-width: 0; padding: var(--cf-space-10) var(--cf-space-14); border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); }
+.cfc-command > [role="status"]:empty { display: none; }
+.cfc-reported { display: grid; gap: var(--cf-space-6); min-width: 0; padding: var(--cf-space-12) var(--cf-space-14); border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
+/* The text is not ours: a word longer than the line breaks inside, here and in the reason beside a state. */
+.cfc-reported > p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+:is(.cfc-st, .cfc-chip, .cfc-entry) > small, .cfc-left-out > .cfc-item { min-width: 0; overflow-wrap: anywhere; }
+.cfc-left-out { margin: var(--cf-space-6) 0 0; }
+.cfc-left-out > .cfc-item { min-height: 0; padding-inline: 0; }
+
+/* ---------- delivery card and project row ---------- */
+.cfc-delivery { gap: var(--cf-space-12); padding-bottom: var(--cf-pad); }
+.cfc-delivery > :not(.cfc-card-h) { padding-inline: var(--in); }
+.cfc-delivery > .cfc-card-h { padding-bottom: 0; }
+.cfc-delivery-m { display: grid; gap: var(--cf-space-3); }
+.cfc-delivery-m > .cfc-list { margin: 0; }
+.cfc-delivery-m > .cfc-list > .cfc-item { min-height: 0; padding-inline: 0; }
+.cfc-delivery-m > p { margin: 0; }
+.cfc-project { flex-wrap: wrap; gap: var(--cf-space-10) var(--cf-gap); }
+.cfc-project > .cfc-grow { flex: 1 1 var(--cf-size-51); min-width: 0; }
+.cfc-project > .cfc-stackbar { flex: 1 1 var(--cf-basis-1); min-width: var(--cf-size-42); }
+
+/* ---------- menu of a filter, opened by Base UI ---------- */
+.cfc-float { z-index: 40; }
+.cfc-float > .cfc-menu { min-width: var(--cf-size-52); max-width: calc(100vw - var(--cf-size-19)); max-height: var(--available-height, var(--cf-size-vh-1)); overflow: auto; }
+.cfc-menu > [role="menuitemcheckbox"] { cursor: pointer; }
+.cfc-menu > [role="menuitemcheckbox"]::after { content: ""; width: var(--cf-size-5); height: var(--cf-size-8); margin: 0 var(--cf-space-6) var(--cf-space-5) var(--cf-space-8); border: solid transparent; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.cfc-menu > [role="menuitemcheckbox"][aria-checked="true"] { font-weight: var(--cf-fw-semibold); }
+.cfc-menu > [role="menuitemcheckbox"][aria-checked="true"]::after { border-color: currentColor; }
+.cfc-menu > [data-highlighted] { background: var(--cf-tone-in); }
+.cfc-menu > :focus-visible { outline: 2px solid var(--cf-focus); outline-offset: -2px; }
+
+/* ---------- side panel ---------- */
+.cfc-side-back { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--cf-text) var(--cf-mix-5), transparent); }
+.cfc-side { box-sizing: border-box; position: fixed; z-index: 41; inset: var(--cf-space-14) var(--cf-space-14) var(--cf-space-14) auto; width: min(var(--cf-size-54), calc(100vw - var(--cf-size-19))); overflow: auto; color: var(--cf-text); transition: transform var(--cf-dur-2) var(--cf-ease), opacity var(--cf-dur-2) var(--cf-ease); }
+.cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: translateX(var(--cf-move-2)); opacity: 0; }
+.cfc-side-h { display: flex; align-items: center; justify-content: space-between; gap: var(--cf-space-14); }
+.cfc-side-h > :first-child { margin: 0; }
+@media (max-width: 520px) {
+  .cfc-side { inset: auto 0 0 0; width: 100%; max-height: var(--cf-size-vh-2); border-end-start-radius: 0; border-end-end-radius: 0; }
+  .cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: translateY(var(--cf-move-2)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cfc-side, .cfc-side-back, button.cfc-task { transition: none !important; }
+  .cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: none; }
+  button.cfc-task:hover { transform: none; }
+}
+:root[data-cf-motion="off"] .cfc-side[data-starting-style], :root[data-cf-motion="off"] .cfc-side[data-ending-style] { transform: none; }
+@media (forced-colors: active) { .cfc-side, .cfc-reported { outline: 1px solid CanvasText; outline-offset: -1px; } }

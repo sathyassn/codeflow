@@ -15,6 +15,539 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
   after a reload only once the page has the answer to the submission and the
   browser can store the draft.
 
+## [4.4.0] - 2026-12-31
+
+CodeFlow closes a task once its reviewed work is on the default branch and
+shows which checks stopped work and how often. A repository can choose the
+shared design `cf-ui`, and `codeflow update --plan` shows what an update
+would change before it does. An unsent review is kept, and `git.pr_one_task`
+defaults to blocking in new projects while existing projects keep theirs.
+
+### Added
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow board export` writes the state of the work of a repository as
+  one JSON document (`board/v1`).** The document holds the goal, the
+  deliveries in order, the epics and the tasks. The state of each task is
+  calculated from Git, the local test runs, the review records and, when
+  online, the host's pull requests and checks. No field in the document is
+  written by a person or an agent. A source that is missing or older than
+  24 hours gives `unknown` with its reason. A task whose record is complete
+  but whose work is not found on `main` is marked `not_proven`. The same
+  repository at the same commit gives the same bytes with `--offline`, and
+  the document carries a SHA-256 digest of its canonical form. See
+  `docs/architecture/work-boards.md`.
+
+<!-- codeflow:release-impact minor -->
+- **Another program can ask `codeflow work start` whether a task may start,
+  without a fetch or a write.** `--no-fetch` judges from what the clone
+  holds and changes nothing: no fetch, claim, lock, cache, file or ref. It
+  reports how old the copies of the target and `main` are. `--json` prints
+  one `work-start/v1` document on stdout for every answer, a refusal
+  included, answering three questions (delivery, place and proof) with yes,
+  no or unknown, each with its reason and the next command. Exit codes: 0
+  ready, 1 refused, 2 error, 3 unknown. Arguments the command cannot parse
+  print its usage on stderr instead, with no document, and exit 2. Without
+  either flag, `work start` behaves as before. See `docs/cli.md`, "Asking
+  work start from another program".
+
+<!-- codeflow:release-impact minor -->
+- **A repository can choose the shared cf-ui design.** Set
+  `parts = [...]` under `[ui]` in `.codeflow/project.toml` to any of
+  `"skill"`, `"web"` and `"terminal"`. Any other value in that section gets a
+  warning that lists the allowed names, and nothing of cf-ui is installed; the
+  section stays as it is, so a project that used `[ui]` for something else goes
+  on. Once parts are installed, a wrong value stops `init` and `update` instead,
+  because taking it for "no part" would delete them. Without a `[ui]` section,
+  or without its `parts` key, nothing of cf-ui is installed. `codeflow init` and
+  `codeflow update` install the chosen parts:
+  - `"skill"` installs the `cf-ui` skill at `.claude/skills/cf-ui/SKILL.md`
+    and `.agents/skills/cf-ui/SKILL.md`, and its references, page templates
+    and scripts (`check.py`, `new.py`, `look.py`, `bundle.py`,
+    `theme_css.py`) under `.codeflow/ui/cf-ui/`;
+  - `"web"` installs the board and parts sources under `.codeflow/ui/`
+    (`board/`, `parts/`, `package.json`, `tsconfig.json`, `MANIFEST.json`);
+  - `"skill"` or `"web"` installs the look under `.codeflow/ui/look/`: the
+    style sheets, script, fonts, icons and example data;
+  - any of the three installs the sign and state tables
+    `.codeflow/ui/look/terminal.json` and `.codeflow/ui/look/states.json`.
+
+  `codeflow update` keeps these files current. When you have changed one and
+  the shipped version changed too, update keeps your file and writes the new
+  version beside it as `<file>.new`; later updates stop until you resolve
+  it. The two `cf-ui` skill files are merged instead, and get a `.new` only
+  when the merge conflicts. Limit: at the
+  minimal tier the `cf-ui` skill itself is not installed yet; `"skill"`
+  there installs only the look and the two tables.
+
+<!-- codeflow:release-impact minor -->
+- **The session guidance names cf-ui only where the repository chose it.**
+  The rules shown again after a compaction, a resume or a fork list the
+  `cf-ui` skill only when `[ui] parts` in `.codeflow/project.toml` chose
+  it. A wrong value there is reported first, and the usual guidance
+  follows as if no part were chosen.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow report checks` shows which checks stopped work, how often, and
+  what recorded test runs cost.** Over the last 14 days, or `--since` and
+  `--until`, it counts the stops of each rule from the refusals ledger,
+  whether a hook or a guard stopped the work, and repeats within ten
+  minutes, and sums the local gate run records. Harm prevented, the last
+  real find and whether a stop was right are shown as `not known`. `--json`
+  prints the `checks/v1` document. The command only reads and always exits
+  0 for what it finds.
+  - `--json` is valid JSON for every value, also when a rule or plane holds
+    a hidden character.
+  - Only the marker that recording began dates the refusals log for this
+    report; a log with refusals but no marker is `partial`, its start
+    `not known`.
+  - A refusal whose rules are missing or damaged counts under
+    `rule not named`.
+  - The day of a test run is the start time the run recorded, never the
+    file's time; a record without one counts under `day_not_known`.
+  - A run without target durations makes the time `not known`, never 0.
+  - A date that is no calendar date is refused, naming it.
+
+<!-- codeflow:release-impact minor -->
+- **The edit guard warns when a session edits a file in another work folder.**
+  An edit by a file tool in another worktree of the same repository, or in its
+  main folder, is made and named, with the same file in the session's own
+  folder, such as `.worktrees/w/src/new.rs` for an edit of `src/new.rs` in the
+  main folder. A session in the main folder that edits a file in a linked
+  worktree gets the warning too. To refuse such edits, set
+  `git.other_checkout_writes` to `"block"` under `"git"` in
+  `.codeflow/policy.json`, once every `codeflow` you run and pin is 4.4.0 or
+  later: an older one refuses a policy file that names the key. The rule covers
+  file tools only; a shell command that writes into another worktree is held
+  only by a sandbox that confines writes to the session's folder. Repositories
+  whose settings predate the edit guard's hook entry get it with
+  `codeflow update`.
+
+<!-- codeflow:release-impact minor -->
+- **CodeFlow closes a finished task when its reviewed work is on the
+  default branch.** `codeflow work settle --write` closes a task by itself
+  only when its record has one filled acceptance block and no open line,
+  the reviewed commit is on the default branch, and the reviewed change is
+  still there. It writes status `complete` and a Closeout item
+  `- landed: <commit> on <target>, <day>`. A complete task with an
+  `Open: AC-n: <why>` line opens again, and an epic closes when its tasks
+  are closed and `epic status` accepts the close. Every other task with
+  work that names it gets one line: close it or write what is open.
+  Nothing is refused for a wrong state: `codeflow validate` reports it as a
+  note, and the landing hooks print one line for each named task that is
+  open with no open line, and write no record. A task is named by
+  `(TSK-NNN)` in a commit subject, a `Task:`, `Tasks:` or `Refs:` line, or
+  a merged task branch; a plain mention names nothing. CodeFlow 4.3.0 and
+  older write nothing: their `work next` shows
+  such a task as "merged but not closed".
+
+<!-- codeflow:release-impact minor -->
+- **A task left open for lack of a current review says how to close it.**
+  When no current review names the reviewed result, the reason CodeFlow
+  gives for leaving the task open ends with "review the landed result
+  again"; a new review of the landed result lets it close.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow update --plan` shows what an update would add, change, delete or
+  keep in your project, and writes nothing.** Add `--json` for scripts; the plan
+  is for the version of the binary you run, and for another version it names the
+  binary to use.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow task close` closes open tasks whose Closeout acceptance block
+  passes completion checks.** It checks the whole batch before writing any
+  record, prints each refusal beside its task id, and exits 1 if any task is
+  refused.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow status --closures` lists open tasks with landing evidence or an
+  unresolvable integration line.** Using merge history and host checks, it
+  shows which tasks can close, which landed on their line, and why any other
+  listed task stays open.
+
+### Changed
+
+<!-- codeflow:release-impact minor -->
+- **Work runs by its order and needs, not by a planned day.** The shipped templates, rules and skills say: ready work starts at once, an estimate is agent hours left, and a day stands only where the user or an outside party sets it, with who set it named. A deferred repair names an owner, a date and a follow-up task, and the epic estimate gives the remaining hours, the order and any outside dates in place of a milestone date.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow validate --docs` warns when a new record plans by a day of its own.** An open task or epic created from 27 December 2026 whose `## Estimate` holds a milestone date, or a day that names nobody who set it, gets a warning with the form to use. Only a real calendar day counts, each day needs its own source, and the warning shows the line without its HTML comment. Older records give the same result as before.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow orient` names the oldest open task of a line instead of its age in days.** The note about a task record without a creation date is gone.
+
+<!-- codeflow:release-impact minor -->
+- **Integration-line landings use targeted and quick tests, while every merge
+  to `main` owes the full test on the exact version merged.** The shipped
+  rules, skills, rows and guides separate three runs: before a merge to `main`,
+  run the full test locally or by manual start on exactly the version merged
+  and name its result in the pull request (the shipped GitHub workflow
+  `codeflow-ci.yml` runs `essential` on pull requests and `full` nightly or on
+  manual dispatch); before a landing on an integration line, targeted tests and
+  `codeflow test --mode quick` with the candidate's own checks (`codeflow
+  integrate` or hosted line checks) are enough; and the long suites run at
+  night. Evidence counts only for the exact version it ran on.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow work next` now lists ready tasks with the most waiting open work
+  first, after a person's mark and the feature's place, breaking ties by task
+  id.** Both text output and `--json` (`waiting_tasks`) show how many open
+  tasks wait on each ready task directly or through others, while blocked,
+  waiting and other states keep their order.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow work next` orders ready tasks by a person's mark and by the
+  feature's place before waiting work.** An epic's `place` puts its tasks
+  first, smaller first, and lifts the ready work an earlier feature waits on;
+  `codeflow work first TSK-NNN --by <name> --reason <text>` marks one task to
+  go before everything else in the repository and `--clear` takes the mark
+  away. Text and `--json` name the place, the mark and what decided it, and
+  any ignored mark. The name in a mark is what the caller gives and is shown
+  as such; it is not checked. A
+  record that already uses `place` or `first` for something else gets a warning
+  from `codeflow validate`, and the value is not read.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow work next` no longer stops at a record it cannot read.** It
+  leaves the record out, names its file and why, lists the rest and exits 1
+  (`skipped` in `--json`). A task record larger than 4 MiB counts as one it
+  cannot read. For a record in the working tree it says the list
+  may be incomplete for a target only that record names; `codeflow status`
+  and the session start count the records left out in one line. The
+  exit is the one 4.3.1 gave, which printed no list, so a script that reads
+  the list also reads the exit.
+
+<!-- codeflow:release-impact minor -->
+- **The old `priority` field of task and epic records does not set work
+  order.** As in 4.3.1, `codeflow work next` does not read it; use an epic's
+  `place` or the `first` mark instead. The field stays optional on records,
+  and `codeflow validate` still checks its value when present, as in 4.3.1.
+
+<!-- codeflow:release-impact minor -->
+- **Command results now start with a sign and a word.** `codeflow ci`,
+  `doctor`, `validate`, `test`, `pr`, `ids`, `policy`, `integrate` and
+  `orient` print each verdict as a sign beside a fixed word, from the shared
+  cf-ui sign table. In a terminal the sign is a symbol in colour (for
+  example `✓ Passed`, `✕ Failed`); in a pipe or a file, or when `NO_COLOR`
+  is set and not empty, it is plain text with no escape codes: `ok Passed`,
+  `x Failed`, `! Warning`, `- Note`. Examples of the change:
+  - `codeflow ci`: `clean — …` is now `ok Passed: … check(s) passed`;
+    `FAILED — N blocking, M warning(s)` is now `x Failed: N blocking, M
+    warning(s)`; `N warning(s) only; proceeding` is now `! Warning: N
+    warning(s) only; proceeding`;
+  - `codeflow doctor`: the badges `ok`, `warn`, `note` and `FAIL` are now
+    `ok Passed`, `! Warning`, `- Note` and `x Failed`;
+  - `codeflow test`: `target NAME: passed` and `FAILED` are now
+    `ok Passed` and `x Failed`; `codeflow pr`: `PASS` is now `ok Passed`,
+    `FAIL` is now `x Failed` and `SHADOW warning` is now `! Shadow warning`.
+
+  Exit codes and `--json` output are unchanged. A script that searches the
+  human output for the old words (`clean`, `FAILED`, `PASS`, `FAIL`,
+  `warn`, `note`) must search for the new plain forms, or better, read the
+  exit code or `--json`.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow test` writes the time each run started into `run.json`**, as
+  `started_at` in UTC. The field is new; no other field changes.
+
+<!-- codeflow:release-impact patch -->
+- **The refusals ledger is read more strictly, and `codeflow report
+  ceremony` reads it the same way.**
+  - Each ledger file is read only when it is a regular file of at most
+    64 MiB, never through a link at the file or its `refusals/` folder and
+    never waiting on a pipe or device; otherwise the ledger counts as
+    unreadable.
+  - A line that is not valid UTF-8 counts as one broken line and the rest
+    is read; before, it made the whole ledger unreadable.
+  - A refusal whose rules are damaged now counts; before, it was skipped
+    as a broken line.
+  - `report ceremony` still dates the ledger from its earliest valid
+    event, as before; only `report checks` requires the marker that
+    recording began.
+
+<!-- codeflow:release-impact minor -->
+- **A task can complete when another task or epic record changed after
+  its review.** In 4.3.1, completing a task was refused when any path
+  besides the task's own record changed between the reviewed commit and the
+  head. Now a change to another task or epic record at its usual place
+  under `project-management/`, kept as an ordinary file, is accepted when
+  its acceptance criteria read the same, when the whole record was added,
+  or when a record that the branch itself added after its base with the
+  target is removed again. A record that the target already holds counts
+  as a change when it is removed, moved or renamed, even when it keeps its
+  id and its text. The same holds for a record of the target that the
+  branch moved or renamed before the review and removed after it, because
+  a record is known by its file name, its id and its uid at any path on
+  the target, and for a standalone task that nothing depends on. Once the
+  epic line carries the completion, the line is read as it stood before
+  that work landed on it, so the branch's own follow-up record can still
+  be removed. After a squashed landing, an intervening merge or commit
+  with a pull request number on the target line's trusted first-parent
+  history is not judged there; untrusted merges, untrusted commits with a
+  pull request number, commits without a pull request number, and the
+  completing commit itself are all judged by the same path and record
+  audit. A program, a link or any other
+  file there still counts. Up to the landing, a change to code, or to
+  another record's criteria, still refuses completion where
+  `git.work_records` is `"block"`, and warns where it is `"warn"`; what is
+  not judged
+  after a landing stands under the known limits. A
+  reviewed pin that a later task builds on still covers only changes to
+  its own record's status and Closeout.
+
+<!-- codeflow:release-impact patch -->
+- **Known limits until 4.4.1.** Some later changes are judged too
+  leniently. After a squashed landing, trusted intervening merges and
+  trusted intervening commits with a pull request number on the target
+  line are not judged for removed target records or changes to another
+  task's criteria (untrusted intervening commits and the completing commit
+  itself are judged).
+  After a merge landing, later merges are not judged, and in later commits
+  only changes outside the planning records are. A record that the target
+  added after the branch began, kept by the squash and removed later, can
+  be taken for the branch's own record. In four other cases completion asks for a new
+  review: when a branch removes its own follow-up record after the review
+  and is then squashed; when a record of the target cannot be read; when
+  the work reached the line by a fast-forward and the branch removed its
+  own follow-up record; and when, after a squash, a commit without a pull
+  request number changes another task's criteria.
+  `codeflow work settle --write` can end with exit 0 and print `wrote` when a
+  record could not be written, because the disk is full, another process holds
+  the lock or the record changed. The line then also says `not written`, and in
+  `--json` the entry in `written` has `"path": null`. `codeflow work release`
+  stops for a worktree on another file system than the repository's Git
+  folder when it has files to move aside.
+
+<!-- codeflow:release-impact patch -->
+- **Before changing a name, guide or skill, find the tests that refer to it.**
+  Run them before merging the change into another branch. If a build is
+  unavailable, list the tests in the handover and wait for them to pass.
+
+<!-- codeflow:release-impact minor -->
+- **`git.pr_one_task` defaults to `"block"` for new projects, and `block`
+  rules now stop `pre-push` under `git.test_gate_on_push` at `"warn"`, `"off"`
+  or `"allow"`.** New projects receive `"pr_one_task": "block"` in
+  `.codeflow/policy.json`, while existing projects that omit the key keep
+  `"warn"` as in 4.3.1. `pr_one_task` judges a pull request body, so it
+  counts only where `codeflow ci` classifies a pull request: in the hosted
+  check of a pull request, or when `codeflow ci` is given the body
+  (`--pr-body`, `--pr-body-file` or `CODEFLOW_PR_BODY`). The commit hooks and
+  the push do not judge it.
+  In 4.3.1, at `git.test_gate_on_push = "warn"`, a rule the project had
+  explicitly set to `"block"` already stopped the push, while a rule standing
+  at `"block"` by the built-in default was lowered to `"warn"` and printed; at
+  `"off"` or `"allow"`, neither `codeflow ci` nor the release preflight ran.
+  From 4.4.0, rules standing at `"block"` by the built-in default stop the
+  push at `"warn"` too; at `"off"` or `"allow"`, `codeflow ci` over the pushed
+  range still runs and its rules at `"block"` refuse, while the release
+  preflight does not run then. A range check that gives no verdict (it
+  cannot start, a signal ends it, or it fails with another exit code) stops
+  the push too, at every level of `git.test_gate_on_push`; in 4.3.1 it
+  only warned at `"warn"`. A missing required footer
+  (`git.commit_required_footers`) keeps its own level at a push, as in
+  4.3.1. Unless `git.commit_body` is set to `"block"`, the footer finding is
+  lowered to the level of `git.commit_body`, where set, and to that of
+  `git.test_gate_on_push`. So at a push it can warn, or not show at all,
+  while CI still refuses it. Projects that set `git.test_gate_on_push` to
+  `"warn"`, `"off"` or `"allow"` while relying on default `"block"` rules (or
+  `"block"` rules skipped at `"off"` or `"allow"`) will notice this change.
+  Whoever wants such a finding only printed at push sets that rule itself to
+  `"warn"` and keeps `git.test_gate_on_push` at `"warn"` or `"block"`. At
+  `"off"` or `"allow"`, a finding at `"warn"` of a rule the policy can set
+  is not printed at all; a warning without such a key is still printed.
+  Setting a rule to `"warn"` lowers it everywhere (commit hook, `codeflow
+  ci` and hosted check), not only at push. The range check runs where the
+  pushed range can be resolved, and is judged by the policy on the
+  destination's default branch. Whether the release preflight runs
+  is read from the policy the hook starts with. The four commit and hygiene
+  defaults (`git.root_checkout_commits`, `git.commit_format`,
+  `git.ai_attribution` and `git.commit_emoji`), unreadable pull request
+  bodies, unclassified pull requests, ledger citations, `validate --docs` and
+  lifecycle checks keep 4.3.1's refusal behaviour.
+
+<!-- codeflow:release-impact minor -->
+- **Acceptance criteria can be marked `(must)`.** Taking an acceptance
+  criterion out of a task still needs a reason in the pull request body, as in
+  4.3.1. A task pull request that takes a `(must)` mark off, or removes its own
+  task's record with such criteria, gets a warning, which 4.3.1 did not give.
+  All criteria keep 4.3.1's waiver requirement (a planning amendment commit
+  SHA, except `(after release)` which must be `deferred`) and journey
+  requirement (`journey: verified` unless `(after release)`).
+
+<!-- codeflow:release-impact minor -->
+- **A non-exempt single-task pull request with non-record changes refuses
+  completing a sibling task when it also completes its own task and
+  `git.work_records` is `"block"`.** When its own task stays open or
+  `git.work_records` is `"warn"`, only `work.one_task` warns. When the
+  sibling's record already stands on the target, `work.criteria_frozen`
+  still refuses the change to it on its own, as in 4.3.1.
+
+<!-- codeflow:release-impact patch -->
+- **Prose-only repairs to task records already completed on the default branch
+  keep their published completion binding.** Editing body prose outside
+  frontmatter and the `Acceptance Criteria`, `Outcome`, `Blocker`, `Closeout`
+  and `Reviews` sections without reopening passes without a retired remote
+  home line or re-binding across an older shared base.
+
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **A task whose request was squashed can be closed.** The acceptance
+  binding also holds when a single commit on the target's first-parent line
+  names the request, changes only what the reviewed branch changed, and has
+  the reviewed content in every one of those files, or when the review was
+  made on the landed commit itself. Later changes by other work do not undo
+  it. A squashed landing that names the task but holds other content is
+  refused, naming the first file that differs, where `git.work_records` is
+  `"block"`. A later commit that changes only planning records no longer
+  counts against it, as long as each other task's or epic's record keeps
+  its acceptance criteria the same or is added whole, and only a record
+  the branch added itself is removed.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow integrate` and `codeflow init --workspace` no longer write over
+  ignored files.** Git deletes an ignored file or folder when the branch it
+  checks out has an entry at that place, and it keeps no copy. Both commands
+  now compare the ignored files with every state they will write, before they
+  change anything, and stop with the name of each one in the way, in the
+  first worktree that has any. That covers
+  an ignored folder where a file goes, an ignored file where a folder goes,
+  an ignored link, and a name that differs only in case when `core.ignoreCase`
+  is true or the file system ignores case; on macOS also a name that differs
+  only in its Unicode form. Move the named files out of the working tree, or
+  commit them, and run the command again.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow work release` saves patches that Git can apply, whatever your
+  Git settings, and checks before the reset that it can save the work.** An
+  external diff program, a text conversion, forced colour or another prefix no
+  longer changes the saved patches. Before the reset, release applies both
+  patches to a scratch copy and checks that they give back the staged and the
+  working content exactly. It stops, with the name of each file, when ignored
+  content is where the reset writes, or, on macOS and Linux, when a file the
+  reset rewrites or removes carries an extended attribute, which the bundle
+  does not save. Copy
+  such a file out or commit the work, and run the command again. Four marks the
+  system sets itself do not stop it, and the bundle does not save them either:
+  the quarantine, provenance and last-used marks on macOS and the SELinux label
+  on Linux. Release names each file that carries one, with its marks: as a
+  warning before the reset, and in its output beside the recovery bundle. It
+  cannot tell an SELinux label you gave a file from the system's default, so it
+  names every label and stops for none. Before the reset, release moves every
+  file the reset would rewrite and every new file it saved into a folder beside
+  the recovery bundle. A file you saved again in the meantime keeps its new
+  content there and is named in the output. Anything else untracked, such as an
+  empty folder, stays where it is and is named too.
+
+<!-- codeflow:release-impact patch -->
+- **A spike branch outside its scope is named even when the tracking
+  state cannot be read.** Before, `codeflow ci` blocked on the unreadable
+  tracking state without judging the paths of a `spike/` branch. Now, when
+  it can list the range, it also blocks with the spike finding, which names
+  the first path outside the spike's scope. Because the task record
+  cannot be read then, only findings under `docs/research/` count as
+  inside the scope.
+
+<!-- codeflow:release-impact minor -->
+- **A review you have not sent is kept when the window closes, when the agent
+  runs `codeflow present close`, when the agent's process ends, and when the
+  computer sleeps.** The service saves your notes with their pictures, the
+  verdict and the summary with the session, readable only by you, and
+  `codeflow present show <session-id>` brings them back. A closed review that
+  holds such a draft opens again, and the agent sees a `session_reopened`
+  event in `codeflow present responses list`. The page asks before the window
+  closes only while something is not saved yet, and says so when a save
+  fails. A review with a saved draft is not closed for being idle. One window at
+  a time saves the draft and can send or end the review; a second window
+  opened only to look does not take the writing while the first one is still
+  heard from. A form answer is not limited to the writing window. Once the
+  writing window leaves, an unchanged read-only window refreshes from the
+  saved draft and becomes editable on its own. A read-only window with
+  diverging edits of its own
+  keeps what it shows and waits for **Edit here**, which loads the saved
+  draft and keeps the words it had not saved in a block "Not saved from this
+  window" with a Copy button. When the saved draft names the review being
+  sent, the service stores the review and then takes it out of the draft,
+  two writes under one lock. If taking it out fails, the stored review
+  stays. Sending the same review again does not store it twice, and tries
+  once more to take out what is left of it in the draft.
+  The raw service bundle limit is 1,150,000 bytes to accommodate draft recovery.
+
+<!-- codeflow:release-impact patch -->
+- **End review and Submit review name what would not be sent, and wait for
+  your answer.** End review now sends a verdict you chose without notes, when
+  that verdict needs none, where it used to drop it. Both name each form
+  answer you entered and did not send; End review also waits for an answer
+  on its way and names one kept for a question that changed. An open note
+  with unsaved changes still holds both, as before.
+
+<!-- codeflow:release-impact patch -->
+- **A reload keeps a form answer you have not sent, and the pictures of your
+  draft notes.** The answer is saved with the review draft and comes back in
+  its form. When the question changed in a newer version, the page names
+  your answer with its text instead of dropping it.
+
+<!-- codeflow:release-impact patch -->
+- **A closed review is no longer deleted by itself while it holds a review or
+  an answer the agent has not fetched, or a draft you have not sent.** When
+  the limits under `[retention]` in `.codeflow/present/config.toml` are
+  passed all the same, CodeFlow keeps these reviews, and names each one it
+  keeps and why when the size or count limit is passed. A review that
+  another operation holds at that moment is kept too, but not named.
+  `codeflow present clear` still removes what you select.
+
+<!-- codeflow:release-impact patch -->
+- **Every draft note you removed can be brought back until you send the
+  review, also after a reload.** Undo brings back the last removed note each
+  time you press it; before, it held only the last one, and a reload ended it.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow update` keeps files that were in place before it recorded
+  them.** A file that was already in place with the shipped content when
+  update or init 4.4.0 or later first recorded it now stays when it is no
+  longer shipped or its `[ui]` part is dropped, and update names it once in its
+  output. A file recorded by an older codeflow counts as written by
+  codeflow. An update that was cut off
+  before it saved its record no longer leaves files behind that a later run
+  cannot remove, and dropping a file whose `.new` proposal is still open keeps
+  your file and the proposal, named in the output, instead of stopping the
+  update.
+
+### Security
+
+<!-- codeflow:release-impact patch -->
+- **The shell guard warns about the command forms it recognizes that end other
+  sessions' programs by name.** They are `pkill`, `killall`, and a `kill`
+  whose process numbers come from `pgrep`, `pidof`, `xargs` or a variable. The
+  command runs and the warning names a safer form: `kill <pid>` with the number
+  of a process you started written literally. That form gives no warning,
+  and neither does `kill -0`, which only checks whether a process exists,
+  with literal numbers or with stored ones such as `$pid` after `--`. Nor
+  does `pkill -P <pid>` for the children of one process, with the number
+  written literally, without `-v`, and not for `0` or `1`. To refuse these commands, set
+  `security.process_kill` to `"block"` under `"security"` in
+  `.codeflow/policy.json`, once every `codeflow` you run and pin is 4.4.0 or
+  later: an older one refuses a policy file that names the key. The rule looks
+  at the command line, not into a script file, and does not cover service
+  managers such as `launchctl` or `systemctl`.
+
+<!-- codeflow:release-impact patch -->
+- **The browser checks of the docs portal start Chromium with its sandbox.**
+  An adopted portal gets this at its next `codeflow update`; on a machine that
+  does not let Chromium start that way, such as some Linux systems,
+  `npm run browser:verify` counts that part as not run and ends with exit
+  code 3.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal and its starter use js-yaml 4.3.3.** The older 4.3.2
+  could use up all memory on a small YAML file (GHSA-2xrw-5p2q-h55j). Run
+  `codeflow update` and then `npm run deps:install` in the portal folder; if
+  you took the portal over with `codeflow portal transfer`, you update its
+  packages yourself, then run
+  `npm run build && node scripts/runtime-scripts.mjs dist` there.
+
+[4.4.0]: https://github.com/sathyassn/codeflow/compare/v4.3.1...v4.4.0
+
 ## [4.3.1] - 2026-12-29
 
 The in-session guards stop refusing three kinds of harmless commands: the text

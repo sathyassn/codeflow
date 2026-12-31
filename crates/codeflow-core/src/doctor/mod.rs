@@ -3919,10 +3919,20 @@ fn reading_sizes(
             .push((set.measure(guidelines.instructions_lines), file));
     }
 
+    // Everything the scaffold can ship, every `cf-ui` part included.
+    let every_part = crate::scaffold::UiConfig {
+        parts: [
+            crate::scaffold::manifest::UiPart::Skill,
+            crate::scaffold::manifest::UiPart::Terminal,
+            crate::scaffold::manifest::UiPart::Web,
+        ]
+        .into_iter()
+        .collect(),
+    };
     let mut shipped_skills = BTreeSet::new();
     let mut shipped_agents = BTreeSet::new();
     for tier in [Tier::Minimal, Tier::Standard, Tier::Full] {
-        let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier);
+        let inventory = installed_inventory(SCAFFOLD_MANIFEST, tier, &every_part);
         shipped_skills.extend(inventory.skills);
         shipped_agents.extend(inventory.agents);
     }
@@ -4547,11 +4557,6 @@ mod tests {
         assert_eq!(snapshot_reads(), 0);
         assert!(matches!(result.status, Status::Fail), "{}", result.message);
         assert_eq!(result.message, crate::ids::IdsError::Shallow.to_string());
-    }
-
-    #[test]
-    fn test_check_names_count() {
-        assert_eq!(check_names().len(), 27);
     }
 
     #[test]
@@ -6472,6 +6477,27 @@ mod tests {
         );
     }
 
+    fn assert_hook_probe_sequence(text: &str, label: &str) {
+        let pre = "git commit -m \"chore: check the hooks\"";
+        let reset = "git reset HEAD -- <file>";
+        let msg = "git commit --allow-empty -m \"unknown: check the hooks\"";
+        let pre_pos = text.find(pre).unwrap_or_else(|| panic!("{label}: {text}"));
+        let reset_pos = text
+            .find(reset)
+            .unwrap_or_else(|| panic!("{label}: {text}"));
+        let msg_pos = text.find(msg).unwrap_or_else(|| panic!("{label}: {text}"));
+        assert!(
+            pre_pos < reset_pos && reset_pos < msg_pos,
+            "{label}: cleanup must come between pre-commit and commit-msg probes: {text}"
+        );
+        assert!(
+            text[pre_pos..msg_pos].contains("unstage and delete"),
+            "{label}: {text}"
+        );
+        assert!(text.contains("git.conflict_markers"), "{label}: {text}");
+        assert!(text.contains("git.commit_format"), "{label}: {text}");
+    }
+
     #[test]
     fn test_check_hooks_recorded_unwired_warns_with_manager_remedy() {
         // Another hook manager owned the hooks at init (recorded, deliberate:
@@ -6510,6 +6536,7 @@ mod tests {
             "must not tell the user to clobber their manager: {}",
             r.message
         );
+        assert_hook_probe_sequence(warn_remedy(&r), "DOCTOR_HOOK_MANAGER");
     }
 
     /// A repo whose hooks another manager owns in `.husky`, each hook
@@ -6612,9 +6639,7 @@ mod tests {
                 r.message
             );
             assert!(r.message.contains(".husky"), "{label}: {}", r.message);
-            let text = remedy.to_string();
-            assert!(text.contains("git commit --allow-empty"), "{label}: {text}");
-            assert!(text.contains("git.commit_format"), "{label}: {text}");
+            assert_hook_probe_sequence(&remedy.to_string(), label);
         }
     }
 

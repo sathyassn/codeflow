@@ -1041,9 +1041,44 @@ enum Mode {
     Strict,
 }
 
+/// A lifecycle finding classified where the check produces it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LifecycleProblem {
+    /// The record omits presentation or uses the wrong form.
+    Shape(String),
+    /// The record or history fails a lifecycle requirement.
+    State(String),
+}
+
+impl LifecycleProblem {
+    fn message(&self) -> &str {
+        match self {
+            Self::Shape(message) | Self::State(message) => message,
+        }
+    }
+}
+
+/// A lifecycle problem and the record it concerns, when it has one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LifecycleFinding {
+    pub path: Option<String>,
+    pub problem: LifecycleProblem,
+}
+
+impl std::fmt::Display for LifecycleFinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(path) = &self.path {
+            write!(f, "{path}: ")?;
+        }
+        f.write_str(self.problem.message())
+    }
+}
+
 /// The findings of one judgement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
+    problems: Vec<LifecycleFinding>,
+    /// The blocking findings as text for callers that apply the existing gate.
     pub errors: Vec<String>,
     /// Warnings, each with the step that clears it (R-80).
     pub warnings: Vec<Finding>,
@@ -1053,28 +1088,59 @@ pub struct Verdict {
 }
 
 impl Verdict {
+    /// Findings subject to the caller's gate, with their original classification.
+    #[must_use]
+    pub fn problems(&self) -> &[LifecycleFinding] {
+        &self.problems
+    }
+
     #[must_use]
     pub fn is_clean(&self) -> bool {
         self.errors.is_empty()
     }
 
-    fn apply(&mut self, mode: Mode, path: &str, problems: Vec<String>) {
-        let problems = problems
-            .into_iter()
-            .map(|problem| format!("{path}: {problem}"));
+    fn apply_state(&mut self, mode: Mode, path: &str, problems: Vec<String>) {
+        self.apply(
+            mode,
+            path,
+            problems.into_iter().map(LifecycleProblem::State),
+        );
+    }
+
+    fn add_state_errors(&mut self, problems: impl IntoIterator<Item = String>) {
+        self.problems
+            .extend(problems.into_iter().map(|message| LifecycleFinding {
+                path: None,
+                problem: LifecycleProblem::State(message),
+            }));
+    }
+
+    fn apply(
+        &mut self,
+        mode: Mode,
+        path: &str,
+        problems: impl IntoIterator<Item = LifecycleProblem>,
+    ) {
+        let findings = problems.into_iter().map(|problem| LifecycleFinding {
+            path: Some(path.to_string()),
+            problem,
+        });
         match mode {
             Mode::Exempt => {}
-            Mode::Lenient => self.warnings.extend(problems.map(|problem| {
+            Mode::Lenient => self.warnings.extend(findings.map(|finding| {
                 Finding::new(
-                    problem,
+                    finding.to_string(),
                     remedy::RECORD_BASELINE_EXEMPT.with(&[("path", path)]),
                 )
             })),
-            Mode::Strict => self.errors.extend(problems),
+            Mode::Strict => self.problems.extend(findings),
         }
     }
 
     fn sort(&mut self) {
+        self.problems.sort();
+        self.problems.dedup();
+        self.errors = self.problems.iter().map(ToString::to_string).collect();
         self.errors.sort_by(|a, b| crate::ids::compare_ids(a, b));
         self.errors.dedup();
         self.warnings.sort_by(Finding::by_text);
@@ -1425,19 +1491,26 @@ fn same_completion(made: &AcceptanceBlock, new: &FencedAcceptance) -> bool {
 ///
 /// `historical` says the record was already complete at the migration
 /// baseline and has had no transition or criteria change since (R-83).
-fn state_problems(
+pub(crate) fn state_problems(
     record: &RecordView,
     graph: &Graph,
     is_new: bool,
     historical: bool,
-) -> Vec<String> {
+) -> Vec<LifecycleProblem> {
     let mut problems = Vec::new();
     if !record.is_legacy() && record.kind != RecordKind::Spec {
-        problems.extend(record.criteria.errors.iter().cloned());
+        problems.extend(
+            record
+                .criteria
+                .errors
+                .iter()
+                .cloned()
+                .map(LifecycleProblem::State),
+        );
         if is_new && record.criteria.uses_checkboxes() {
-            problems.push(
+            problems.push(LifecycleProblem::State(
                 "new records list criteria as `- AC-n <criterion>` without a checkbox".into(),
-            );
+            ));
         }
     }
     match record.kind {
@@ -1445,67 +1518,81 @@ fn state_problems(
         RecordKind::Epic => problems.extend(epic_state_problems(record, graph)),
         RecordKind::Spec => {
             match &record.open_questions {
-                Err(message) => problems.push(message.clone()),
+                Err(message) => problems.push(LifecycleProblem::State(message.clone())),
                 Ok(Some(open)) if record.status == "approved" && !open.is_empty() => {
-                    problems.push(format!(
+                    problems.push(LifecycleProblem::State(format!(
                         "an approved spec leaves no open question; still open: {}",
                         open.join("; ")
-                    ));
+                    )));
                 }
                 Ok(_) => {}
             }
             if record.status == "implemented" && is_new {
-                problems.push(
+                problems.push(LifecycleProblem::State(
                     "`implemented` is derived and is refused as a written value on a spec created after the migration baseline"
                         .into(),
-                );
+                ));
             }
         }
     }
     problems
 }
 
-fn task_state_problems(task: &RecordView, graph: &Graph, historical: bool) -> Vec<String> {
+fn task_state_problems(
+    task: &RecordView,
+    graph: &Graph,
+    historical: bool,
+) -> Vec<LifecycleProblem> {
     let mut problems = Vec::new();
     match task.status.as_str() {
         "blocked" => match parse_blocker(&task.body) {
-            None => problems
-                .push("a blocked task needs a `## Blocker` with reason, owner and revisit".into()),
+            None => problems.push(LifecycleProblem::State(
+                "a blocked task needs a `## Blocker` with reason, owner and revisit".into(),
+            )),
             Some(blocker) => {
                 let missing = blocker.missing();
                 if !missing.is_empty() {
-                    problems.push(format!("the Blocker is missing {}", missing.join(", ")));
+                    problems.push(LifecycleProblem::State(format!(
+                        "the Blocker is missing {}",
+                        missing.join(", ")
+                    )));
                 }
             }
         },
         "cancelled" => problems.extend(cancellation_problems(task)),
         "complete" if !task.is_legacy() => {
-            problems.extend(completion_problems(task, historical));
+            problems.extend(
+                completion_problems(task, historical)
+                    .into_iter()
+                    .map(LifecycleProblem::State),
+            );
             for (spec, successor) in superseded_specs(task, graph) {
-                problems.push(format!(
+                problems.push(LifecycleProblem::State(format!(
                     "acceptance cannot cite superseded spec {spec}; move the task to {successor}"
-                ));
+                )));
             }
         }
         _ => {}
     }
     for block in task.superseded_blocks() {
         if let Err(error) = &block.parsed {
-            problems.push(format!("superseded acceptance block: {error}"));
+            problems.push(LifecycleProblem::State(format!(
+                "superseded acceptance block: {error}"
+            )));
         }
     }
     problems
 }
 
-fn cancellation_problems(record: &RecordView) -> Vec<String> {
+fn cancellation_problems(record: &RecordView) -> Vec<LifecycleProblem> {
     let missing = parse_cancellation(&record.body).missing();
     if missing.is_empty() {
         Vec::new()
     } else {
-        vec![format!(
+        vec![LifecycleProblem::State(format!(
             "a cancelled record needs Closeout lines `- cancelled: <reason>` and `- scope: <where the scope went>` (missing {})",
             missing.join(", ")
-        )]
+        ))]
     }
 }
 
@@ -1564,9 +1651,12 @@ fn superseded_specs(task: &RecordView, graph: &Graph) -> Vec<(String, String)> {
         .collect()
 }
 
-fn epic_state_problems(epic: &RecordView, graph: &Graph) -> Vec<String> {
+fn epic_state_problems(epic: &RecordView, graph: &Graph) -> Vec<LifecycleProblem> {
     match epic.status.as_str() {
-        "complete" => epic_close_problems(epic, graph),
+        "complete" => epic_close_problems(epic, graph)
+            .into_iter()
+            .map(LifecycleProblem::State)
+            .collect(),
         "cancelled" => cancellation_problems(epic),
         _ => Vec::new(),
     }
@@ -2316,12 +2406,12 @@ pub fn judge_change(
     context: ChangeContext<'_>,
 ) -> Verdict {
     let mut verdict = Verdict::default();
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         transition_problems(before, after),
     );
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         context_problems(before, after, context),
@@ -2335,10 +2425,10 @@ pub fn judge_change(
                 || is_recompletion(Some(old), after)
                 || context.reopened.is_some_and(|ids| ids.contains(&after.id)))
         {
-            verdict.apply(Mode::Strict, &after.path, reopen_problems(Some(old), after));
+            verdict.apply_state(Mode::Strict, &after.path, reopen_problems(Some(old), after));
         }
     }
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         frozen_spec_problems(before, after, context),
@@ -2364,10 +2454,12 @@ pub fn judge_change(
         .is_some_and(|brought| brought.legacy.contains_key(&after.id))
     {
         // Listed as information instead (SPC-013 R-120, TSK-140 AC-13).
-        state.retain(|problem| !problem.starts_with(NO_BLOCK));
+        state.retain(|problem| {
+            !matches!(problem, LifecycleProblem::State(message) if message.starts_with(NO_BLOCK))
+        });
     }
     verdict.apply(mode, &after.path, state);
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         relationship_problems(after, graph),
@@ -2401,9 +2493,7 @@ fn with_outcome_marker(
     base: &str,
     head: Option<&str>,
 ) -> Result<Verdict, String> {
-    verdict
-        .errors
-        .extend(outcome_marker_errors(repo_root, base, head)?);
+    verdict.add_state_errors(outcome_marker_errors(repo_root, base, head)?);
     verdict.sort();
     Ok(verdict)
 }
@@ -2469,10 +2559,10 @@ fn judge_range_against(
         );
     }
     for (path, problem) in history_problems {
-        verdict.apply(Mode::Strict, &path, vec![problem]);
+        verdict.apply_state(Mode::Strict, &path, vec![problem]);
     }
     verdict.warnings.extend(baseline.warning());
-    verdict.errors.extend(baseline.errors());
+    verdict.add_state_errors(baseline.errors());
     // Lazily build one shared status-step index (and tip graph for working-tree
     // runs) reused across every changed/touched record in this range (TSK-1760).
     let base_oid = resolve_commit(&repo, base).ok().flatten();
@@ -2555,11 +2645,11 @@ fn judge_range_against(
         };
         for one in judged {
             verdict
-                .errors
-                .extend(one.errors.into_iter().filter(|error| {
+                .problems
+                .extend(one.problems.into_iter().filter(|finding| {
                     lifted
                         .as_ref()
-                        .is_none_or(|lifted| !error.starts_with(lifted))
+                        .is_none_or(|lifted| !finding.to_string().starts_with(lifted))
                 }));
             verdict.warnings.extend(one.warnings);
         }
@@ -2594,7 +2684,7 @@ fn add_steps(
     at_base: Option<&RecordView>,
 ) {
     if let Some(steps) = steps {
-        verdict.apply(Mode::Strict, &record.path, steps.problems);
+        verdict.apply_state(Mode::Strict, &record.path, steps.problems);
     }
     if let Some(notice) = at_base.and_then(|old| unblock_notice(old, record)) {
         verdict.notices.push(notice);
@@ -2827,6 +2917,47 @@ fn landing_paths(
         commit = parent;
     }
     Ok(None)
+}
+
+/// Task IDs the request completes from its merge base with the target.
+///
+/// # Errors
+///
+/// Returns an error when the merge base, its records or reopen history cannot be read.
+pub fn task_completions_in_range(
+    repo: &Repository,
+    base: &str,
+    head: &str,
+    candidates: &Graph,
+) -> Result<Vec<String>, String> {
+    if candidates.records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let commit = |revision: &str| {
+        repo.revparse_single(revision)
+            .and_then(|object| object.peel_to_commit())
+            .map(|commit| commit.id())
+            .map_err(|error| format!("{revision}: {}", error.message()))
+    };
+    let anchor = history::merge_base(repo, commit(base)?, commit(head)?)
+        .map_err(|error| format!("no merge-base of {base} and {head}: {}", error.message()))?
+        .to_string();
+    let before = Graph::from_revision(repo, &anchor)?;
+    let reopened = reopened_in_range(repo, &anchor, Some(head), candidates)?;
+    Ok(candidates
+        .tasks()
+        .filter(|task| {
+            if task.status != "complete" {
+                return false;
+            }
+            let previous = before.records.get(&task.id);
+            previous.is_none_or(|old| old.status != "complete")
+                || reopened.contains(&task.id)
+                || (previous.is_some_and(|old| old.content != task.content)
+                    && is_recompletion(previous, task))
+        })
+        .map(|task| task.id.clone())
+        .collect())
 }
 
 /// Complete tasks whose status left `complete` inside this range, including
@@ -3238,16 +3369,16 @@ pub fn validate_lifecycle(repo_root: &Path) -> Verdict {
     let graph = match Graph::from_worktree(repo_root) {
         Ok(graph) => graph,
         Err(error) => {
-            return Verdict {
-                errors: vec![error],
-                ..Verdict::default()
-            }
+            let mut verdict = Verdict::default();
+            verdict.add_state_errors([error]);
+            verdict.sort();
+            return verdict;
         }
     };
     let baseline = Baseline::load(repo_root);
     let mut verdict = Verdict::default();
     verdict.warnings.extend(baseline.warning());
-    verdict.errors.extend(baseline.errors());
+    verdict.add_state_errors(baseline.errors());
     for record in graph.records.values() {
         // A reopen after the baseline is a transition: the record is judged
         // in full from then on (R-83).
@@ -3266,7 +3397,7 @@ pub fn validate_lifecycle(repo_root: &Path) -> Verdict {
                 mode != Mode::Strict && baseline.completed_before(record),
             ),
         );
-        verdict.apply(
+        verdict.apply_state(
             Mode::Strict,
             &record.path,
             relationship_problems(record, &graph),

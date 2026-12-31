@@ -1,0 +1,9 @@
+$ {{command}}
+
+{{name of the thing}}  {{how many checks, how long}}
+
+✓ {{what is fine}}        {{6 of 6}}
+△ {{what needs a look}}   {{what is odd}}
+✕ {{what is wrong}}       {{what it is now}}
+
+Next  {{the one command that helps}}

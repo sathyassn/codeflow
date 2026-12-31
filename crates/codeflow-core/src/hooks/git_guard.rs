@@ -20954,13 +20954,32 @@ mod tests {
 
     #[test]
     fn test_pr_body_file_missing_refuses() {
-        // An unreadable publication body cannot be certified.
+        // An unreadable publication body cannot be certified, even when every
+        // active hygiene scan is set to warn.
         let p = default_policy();
-        let cmd = "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'";
-        let violations = evaluate(cmd, &ctx(&p, "feat/x"));
-        assert!(violations
-            .iter()
-            .any(|v| v.rule == "git.pr_body" && v.message.contains("cannot read")));
+        let all_warn = GitPolicy {
+            ai_attribution: PolicyLevel::Warn,
+            commit_emoji: PolicyLevel::Warn,
+            policy_characters: PolicyLevel::Warn,
+            ..default_policy()
+        };
+        for policy in [&p, &all_warn] {
+            for cmd in [
+                "gh pr create --body-file -",
+                "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'",
+            ] {
+                let violations = evaluate(cmd, &ctx(policy, "feat/x"));
+                assert!(
+                    violations.iter().any(|v| {
+                        v.rule == "git.pr_body"
+                            && v.level == PolicyLevel::Block
+                            && v.message.contains("cannot read")
+                    }),
+                    "{cmd}: {violations:?}"
+                );
+                assert!(blocks(&violations), "{cmd}");
+            }
+        }
     }
 
     // -- gh pr merge (ADR-0007) --
@@ -29217,6 +29236,43 @@ mod sed_grammar_tests {
                 "sed -i '' '/^import/d' \"$file\"",
                 "p=.codeflow/policy.json; sed -i '/^import/d' \"$p\"",
                 "p=.codeflow/policy.json; sed -i '' '/^import/d' \"$p\"",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1830 AC-4: a `sed` range to the last line (`/## Acceptance/,$p`)
+    /// reads an ordinary file, alone and with a second command on the line,
+    /// which the 4.1.0 guard refused as naming a hook file: its words did not
+    /// line up with the arguments, so the single-quoted `$p` read as a word
+    /// the shell fills in and the script as a glob. The same range that
+    /// writes a hook file, by a `w` command or in place, stays refused; a
+    /// plain read of one is allowed by design.
+    #[test]
+    fn a_sed_range_to_the_last_line_reads_an_ordinary_file() {
+        let (_dir, root) = project();
+        let tasks = root.join("project-management/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        std::fs::write(tasks.join("TSK-1741.md"), "# x\n\n## Acceptance Criteria\n").unwrap();
+        assert_allowed(
+            &[
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md",
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md | head -3",
+                "ls project-management/tasks/TSK-1741.md; sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md | head -3",
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md 2>/dev/null | head -40",
+                "git show HEAD:project-management/tasks/TSK-1741.md | sed -n '/## Acceptance/,$p'",
+                // The plain read of a protected hook file stays allowed.
+                "sed -n '/## Acceptance/,$p' .git/hooks/pre-commit",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "sed -n '/## Acceptance/,$w .git/hooks/pre-commit' project-management/tasks/TSK-1741.md",
+                "sed -n '/## Acceptance/,$w .git/hooks/pre-commit' project-management/tasks/TSK-1741.md | head -3",
+                "sed -i '/## Acceptance/,$d' .git/hooks/pre-commit",
+                "sed -i '' '/## Acceptance/,$d' .git/hooks/pre-commit | head -3",
+                "sed -i '/## Acceptance/,$d' .codeflow/policy.json",
             ],
             &root,
         );

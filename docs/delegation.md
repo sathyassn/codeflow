@@ -1,4 +1,4 @@
-# Delegation and Herdr
+# Delegation
 
 <!-- Guide layer. Reader: an operator who wants a second model's opinion or
      work. Sources: docs/capabilities.md (cross-vendor-delegation,
@@ -29,9 +29,9 @@ in its own interactive session under your own login.
 
 ## Architecture
 
-Every peer runs as its own interactive CLI in a Herdr tab, whichever host
-you start in, and every route ends in the same gates. The rule is stated once
-in `cf-model-orchestrator/resources/routing/transport.md`.
+Every peer runs as its own interactive CLI session, whichever host you start
+in, and every route ends in the same gates. The rule is stated once in
+`cf-model-orchestrator/resources/routing/transport.md`.
 
 - **A Codex peer** runs the interactive Codex CLI, on the local Codex
   app-server when it runs. A reply counts as Codex only with its native
@@ -39,16 +39,13 @@ in `cf-model-orchestrator/resources/routing/transport.md`.
 - **A Claude peer** runs the interactive `claude` CLI, and CodeFlow's
   delegate lifecycle proves each turn started, was accepted and ended.
 - **A Grok peer** runs the interactive Grok Build CLI.
-- **Fallbacks:** from Claude Code, the official Codex plugin is an optional
-  fallback for a Codex peer; tmux is the last fallback, only when no Herdr
-  server is reachable.
-- **Herdr** is a terminal host with named tabs. Each peer gets its own tab
-  labelled `cf/<repo>/<work>/<kind>/<nn>`, where the kind is `claude`, `codex`
-  or `grok`. Your agent never types into your pane and never closes a tab it
-  did not create.
-- A Herdr `idle` or `done` status is not turn completion. Completion comes
-  from the seat's confirmed turn and its native session, or from the
-  lifecycle records.
+- **Codex plugin:** from Claude Code, the official Codex plugin is an
+  optional route for a Codex peer.
+- Your agent never types into your pane and never closes a session it did
+  not start. Completion comes from the seat's confirmed turn and its native
+  session, or from the lifecycle records, never from a host's status.
+- Herdr is not a recommended host. Its procedure stands only in the shipped
+  `cf-herdr` skill.
 - CodeFlow never launches a harness or delivers a prompt itself. It writes the
   lifecycle records and waits on them, and the host does the rest.
 - A delegate edits only in a worktree on a feature branch. The git hooks bind
@@ -95,12 +92,12 @@ matching skill for the host you are in.
    lifecycle itself with `codeflow doctor --check delegate-roundtrip`.
 3. Log in yourself with `codex login`, and log in to `claude` in its own
    session. CodeFlow never automates login.
-4. Run a Herdr server, which hosts each peer in a tab. The official Codex
-   plugin for Claude Code is optional.
+4. Give the peer its own interactive session under your login. The official
+   Codex plugin for Claude Code is optional.
 5. For an opinion, run `/cf-consult` and name the paths, diff or question and
    the criteria to judge by.
 6. For work, start a worktree on a feature branch first, then run
-   `/cf-delegate` scoped to it. The peer's tab works in that worktree.
+   `/cf-delegate` scoped to it. The peer works in that worktree.
 7. Read your agent's synthesis. It lists where it agrees and disagrees with
    the peer, each point backed by its own evidence.
 
@@ -111,40 +108,3 @@ Check the result:
   behind it and the worktree diff unchanged.
 - A delegate worked when its commits sit on the feature branch and pass the
   same gates.
-
-### Host a peer in Herdr
-
-When a Herdr server is running, your agent hosts the peer in a new named tab
-in your project's workspace, whether the agent itself runs inside Herdr or
-not.
-
-1. Check that `herdr status server` reports `status: running`. With no
-   server reachable, the agent uses tmux and reports that path as degraded.
-2. Ask for the consult or delegate. The agent first lists what exists with
-   `herdr workspace list`, `herdr tab list --workspace "$WS"` and
-   `herdr agent list`, where `$WS` is the project's workspace.
-3. It creates the tab without taking focus with
-   `herdr tab create --workspace "$WS" --label "cf/<repo>/<work>/<kind>/<nn>" --cwd "$PWD" --no-focus`.
-4. It starts the peer with
-   `herdr agent start "cf-<repo>-<work>-<k><nn>" --kind <claude|codex|grok> --pane <pane-id> -- <native-args>`.
-5. A new peer can first ask to trust the folder or the project's hooks.
-   The agent answers folder trust for the task's own folder only and skips
-   any update offer. Hook trust stays yours
-   ([ADR-0075's 2026-10-03 amendment](decisions/ADR-0075-agent-sessions-refuse-instead-of-prompting-under.md)):
-   every hook prompt, and every Grok trust prompt, waits for you in the
-   seat's Herdr tab, or its tmux pane under the fallback. The agent may tell
-   you whether the hook files match the target and the managed copy; that
-   is information, not a grant.
-6. It delivers the prompt with the `cf-herdr` delivery script, which sends
-   the exact file and confirms the turn started. For a Claude peer it arms
-   the prompt first and then waits with
-   `codeflow delegate wait ... --until terminal`.
-7. A follow-up on the same work reuses the same tab. When the work is done,
-   the agent closes only the tab it created.
-
-Hosting worked when:
-
-- a `cf/` tab appears beside yours with the peer running
-- your own pane keeps focus
-- the agent reports the tab label, agent name and the peer's native thread or
-  session id

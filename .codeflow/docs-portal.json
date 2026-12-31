@@ -26,7 +26,7 @@
     },
     "package-lock.json": {
       "ownership": "managed",
-      "pristine_sha256": "432c9676f8f4c3c15e90a509cef3459783f4c552e9d76313d06ee35cf3874786"
+      "pristine_sha256": "837b0bc55c6bd9b6b44081cacff7988a85f5afc0d26ab8e42d8d5a8f843e2a0a"
     },
     "package.json": {
       "ownership": "managed",
@@ -70,7 +70,7 @@
     },
     "scripts/browser-verify.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "893be630445459917fa8eda36aab6a914b97041580a0e3d71dd490ff1e2380b0"
+      "pristine_sha256": "bdf366556a7960e27ac299e844dc589ed24303748e72e17435a3045eae8800ab"
     },
     "scripts/child-lifecycle.mjs": {
       "ownership": "managed",
@@ -118,15 +118,15 @@
     },
     "scripts/process-environment.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "a2fe9a138aeba430675425acd182bb9effe7e260bdf48171976980e9ebd4ef69"
+      "pristine_sha256": "c262118032d96183be817f8cfd1a2a72a7e824c57a28e436e27e4d2fc3feafca"
     },
     "scripts/publication.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "a29b8b953be616f63295fb80adf1331769154941c27d4ddd1de5f35c354c5e7f"
+      "pristine_sha256": "1245528def69a489e10c547f9e6fea8a0534412fb7f871ca763286b89f4f4123"
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
-      "pristine_sha256": "ce8928d085b17c54891a1c9f8bb02483fadc602e197310f3158e79e4392ee1f0"
+      "pristine_sha256": "81d3ec9659ed70b413459f6fecdcda5c889a31e47b0bff4363a66200d7134976"
     },
     "scripts/runtime-scripts.mjs": {
       "ownership": "managed",
@@ -138,7 +138,7 @@
     },
     "scripts/workflow.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "c15271b6fe8b91ba9d05399c22a2c2b6bd864c6c6d8963d22f514eb6708e12b0"
+      "pristine_sha256": "c3689261419f43c1907065cc424b7c84406f6325af1c6fbed4ff3609dd99fde0"
     },
     "src/components/PortalColumns.astro": {
       "ownership": "managed",
@@ -230,11 +230,11 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "5e235453b287730e193aeb7615157572065cde8e4054b5a6788ed672d808a961"
+      "pristine_sha256": "77abac351f2604a264ba93dee1fcd289a8413936f1f45074155380ab587f487c"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "e2e4e3bab06bb13f151c8123768142a4a0cebe1e93f2a55d9d0150a6a3fe2a37"
+      "pristine_sha256": "539d15394441d436720f17966e8296ff62b1134e3ea8bb7519597bc22499f775"
     },
     "tests/chrome.test.mjs": {
       "ownership": "managed",
@@ -242,7 +242,7 @@
     },
     "tests/composition-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "11bc305840024e60e7300d802d92d50a81bf1f244ee4e1fb6d6cbf83d5979e49"
+      "pristine_sha256": "f10001798a30a1deb94d7076954a5b5c65ad530bdb7028d60144358da290042e"
     },
     "tests/composition.test.mjs": {
       "ownership": "managed",
@@ -250,7 +250,7 @@
     },
     "tests/figure-gate.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "000c37d6b37c86c1ec5bf0d364da2374fabf513cddac1f2e89266504410154d8"
+      "pristine_sha256": "f9fbb514492e4de2994e9b73fabbe6cef3a0373e9bba5075d52e3ff38dbfa75f"
     },
     "tests/figure-grammar.test.mjs": {
       "ownership": "managed",
@@ -258,7 +258,7 @@
     },
     "tests/figure-rules-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "d933a1554d0449af3afb4514e77e6bf0b8c38f905b06b429cf8e7c8cf4dd68b6"
+      "pristine_sha256": "f129ce4cff503293e6af9461a636a15b76893afcc10db981c740a5585ebb830d"
     },
     "tests/fixtures/altitude-words.json": {
       "ownership": "managed",
@@ -414,7 +414,7 @@
     },
     "tests/page-anatomy-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "cba4340436a7694c21dc2c9b232ffc8996407b335399c1d7b173ab8990f86b16"
+      "pristine_sha256": "897f114d31fcec2d687689881671583612d84807cbb0dd72823739f8d62c9add"
     },
     "tests/page-shapes.mjs": {
       "ownership": "managed",
@@ -430,7 +430,7 @@
     },
     "tests/search-check.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "a5bd0d7eadefc553d0138c6ed5889aa321c10e7a9880ae8aa163e7c89375fe92"
+      "pristine_sha256": "5593838d2256256b180a777026e7cd1641499ad8cff1c40a9e45d118f3d363a1"
     },
     "tests/site-server.test.mjs": {
       "ownership": "managed",

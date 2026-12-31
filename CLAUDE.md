@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.3.1 -->
+<!-- codeflow:managed:begin scaffold=4.4.0 -->
 @AGENTS.md
 
 ## Routing gate

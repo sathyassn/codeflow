@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import { gunzipSync } from "node:zlib";
 import { compareDeterministicText, portablePathKey, safeRelative, sha256 } from "./lib.mjs";
+import { hardenedChildEnvironment } from "./process-environment.mjs";
 
 const PUBLICATION_LIVE_PATHS = new Set([".portal/generated", "src/content/docs", "public"]);
 const COMMITTED_FILE_MODES = new Set([0o644, 0o755]);
@@ -1107,7 +1108,7 @@ async function searchablePages(root, artifacts, language, refuse) {
 async function trySearch(root, language, pages) {
   const base = `${pathToFileURL(path.join(await realpath(root), "pagefind")).href}/`;
   return new Promise((resolve) => {
-    const worker = new Worker(`(${searchInWorker})();`, { eval: true, workerData: { base, language, pages } });
+    const worker = new Worker(`(${searchInWorker})();`, { eval: true, env: hardenedChildEnvironment(), workerData: { base, language, pages } });
     // The first answer counts. The time only ends a script that hangs.
     const settle = (problem) => { clearTimeout(hang); resolve(worker.terminate().then(() => problem)); };
     const hang = setTimeout(() => settle(`it gave no answer within ${SEARCH_TRIAL.hangMs / 1000} seconds`), SEARCH_TRIAL.hangMs);

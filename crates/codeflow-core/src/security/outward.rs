@@ -470,6 +470,9 @@ pub(crate) struct InterpreterCall {
     pub(crate) chdir: Vec<String>,
     /// The inline code the call carries, as read for the code checks.
     pub(crate) code: Vec<String>,
+    /// The interpreter family that runs the code ([`interpreter_family`]),
+    /// or `None` when the call's program is unknown.
+    pub(crate) family: Option<String>,
     /// The `xargs` or `find -exec` that runs the interpreter, if one does.
     pub(crate) supplier: Option<Supplier>,
 }
@@ -861,6 +864,7 @@ fn visit(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Parsed) {
                     cwd: step.cwd.clone(),
                     chdir: Vec::new(),
                     code: input.iter().cloned().collect(),
+                    family: None,
                     supplier: None,
                 });
             }
@@ -3425,6 +3429,7 @@ fn record_extended_interpreter(
             Vec::new()
         },
         code: out.code[first..].to_vec(),
+        family: Some(name.to_string()),
         supplier: out.supplier.clone(),
     });
     true
@@ -3521,6 +3526,7 @@ fn record_interpreter(
             cwd: cwd.map(Path::to_path_buf),
             chdir,
             code: out.code[code_from..].to_vec(),
+            family: Some(name.to_string()),
             supplier: out.supplier.clone(),
         });
     }

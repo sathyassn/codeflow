@@ -849,6 +849,72 @@ fn clears_worktree_delete() {
 }
 
 #[test]
+fn clears_other_checkout_write() {
+    let dir = ci_repo(r#"{"git":{"other_checkout_writes":"block"}}"#);
+    let root = dir.path();
+    git(
+        root,
+        &["worktree", "add", "-q", ".worktrees/w", "-b", "feat/w"],
+    );
+    let linked = root.join(".worktrees/w");
+    let edit = |cwd: &Path| {
+        let payload = serde_json::json!({
+            "tool_name": "Write",
+            "tool_input": {"file_path": linked.join("seed.txt"), "content": "x"},
+            "cwd": cwd,
+        })
+        .to_string();
+        hook_with_stdin(cwd, &["hook", "edit-guard"], payload.as_bytes())
+    };
+    let before = edit(root);
+    let printed = block(&before, "git.other_checkout_writes").to_string();
+    assert_prints_row(&printed, "OTHER_CHECKOUT_WRITE");
+    let step = printed_command(&printed, "OTHER_CHECKOUT_WRITE", None);
+    assert_passes(root, "git-guard", &step);
+    assert!(run_printed(root, &step, &[], &[]).contains("feat/w"));
+    // The session the remedy names, in the folder it names.
+    let after = edit(&linked);
+    assert!(!after.contains("git.other_checkout_writes"), "{after}");
+}
+
+/// As shipped the rule warns, also on a worktree it cannot read; dropping
+/// the record of the folder that is gone clears it.
+#[test]
+fn clears_other_checkout_unread() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    let elsewhere = ci_repo(DEFAULTS);
+    let shell = elsewhere.path();
+    git(
+        root,
+        &["worktree", "add", "-q", ".worktrees/w", "-b", "feat/w"],
+    );
+    std::fs::write(root.join(".git/worktrees/w/gitdir"), "nowhere\n").unwrap();
+    // The session started in `root`; its shell has moved, so no other rule
+    // reads the broken record first.
+    let edit = || {
+        let payload = serde_json::json!({
+            "tool_name": "Write",
+            "tool_input": {"file_path": shell.join("seed.txt"), "content": "x"},
+            "cwd": shell,
+        })
+        .to_string();
+        let mut hook = command(exe().to_str().unwrap(), shell);
+        hook.args(["hook", "edit-guard", "--contract", "3"])
+            .env("HOME", home())
+            .env("USERPROFILE", home())
+            .env("CLAUDE_PROJECT_DIR", root);
+        text(&fed(hook, payload.as_bytes()))
+    };
+    let before = edit();
+    let printed = block(&before, "git.other_checkout_writes").to_string();
+    assert_prints_row(&printed, "OTHER_CHECKOUT_UNREAD");
+    git(root, &["worktree", "prune"]);
+    let after = edit();
+    assert!(!after.contains("git.other_checkout_writes"), "{after}");
+}
+
+#[test]
 fn clears_guard_unclassifiable() {
     let dir = with_origin();
     let root = dir.path();
@@ -912,6 +978,35 @@ fn clears_guard_alias() {
         },
     );
     git(root, &["sync", "-q"]);
+}
+
+// The remedy's way, a kill of the session's own program by its number,
+// passes the guard and ends that program. The refused line is never run;
+// the only process ended is the one this test started (TSK-1830).
+#[cfg(unix)]
+#[test]
+fn clears_process_kill() {
+    let dir = ci_repo(r#"{"security":{"process_kill":"block"}}"#);
+    let root = dir.path();
+    let printed = refused(
+        root,
+        "exec-guard",
+        "pkill -f cargo",
+        "security.process_kill",
+        "PROCESS_KILL",
+    );
+    assert!(printed.contains("`kill <pid>`"), "{printed}");
+    let mut own = Command::new("sleep").arg("300").spawn().unwrap();
+    let step = format!("kill {}", own.id());
+    assert_passes(root, "exec-guard", &step);
+    assert_passes(root, "git-guard", &step);
+    let ran = Command::new("sh")
+        .args(["-c", &step])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(ran.success(), "{step}");
+    assert!(!own.wait().unwrap().success(), "the program ended");
 }
 
 // The interactive lane the remedy names starts with `codeflow delegate

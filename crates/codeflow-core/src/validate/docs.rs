@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::capability::{parse_capabilities, CAPABILITY_STATUS_VALUES};
-use crate::validate::{get_string_field, parse_frontmatter};
+use crate::validate::{get_string_field, parse_frontmatter, standalone_reason_problem};
 use crate::workgraph::{is_valid_epic_format_id, is_valid_spec_format_id, is_valid_task_format_id};
 
 /// Legal ADR status values (charter §5; ADR template).
@@ -921,51 +921,35 @@ fn index_task_records(records: &[TaskGraphRecord], report: &mut DocsLintReport) 
 }
 
 fn lint_task_parent(record: &TaskGraphRecord, doc_graph: &DocGraph, report: &mut DocsLintReport) {
-    match record.epic_id.as_deref() {
-        Some(epic_id) => {
-            if doc_graph.epics.is_none() && is_valid_epic_format_id(epic_id) {
-                report.unchecked(EPICS_LAYER, epic_id);
-            }
-            if !is_valid_epic_format_id(epic_id)
-                || doc_graph
-                    .epics
-                    .as_ref()
-                    .is_some_and(|ids| !ids.contains(epic_id))
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!(
-                        "task {} references epic {epic_id}, but no matching epic exists",
-                        record.id
-                    ),
-                });
-            }
-            if record
-                .standalone_reason
-                .as_deref()
-                .is_some_and(|reason| !reason.trim().is_empty())
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!("task {} has both epic_id and standalone_reason", record.id),
-                });
-            }
+    if let Some(epic_id) = record.epic_id.as_deref() {
+        if doc_graph.epics.is_none() && is_valid_epic_format_id(epic_id) {
+            report.unchecked(EPICS_LAYER, epic_id);
         }
-        None => {
-            if record
-                .standalone_reason
-                .as_deref()
-                .is_none_or(|reason| reason.trim().is_empty())
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!("standalone task {} requires standalone_reason", record.id),
-                });
-            }
+        if !is_valid_epic_format_id(epic_id)
+            || doc_graph
+                .epics
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(epic_id))
+        {
+            report.issues.push(DocsLintIssue {
+                file: record.file.clone(),
+                line: 1,
+                message: format!(
+                    "task {} references epic {epic_id}, but no matching epic exists",
+                    record.id
+                ),
+            });
         }
+    }
+    if let Some(error) = standalone_reason_problem(
+        record.epic_id.is_some(),
+        record.standalone_reason.as_deref().unwrap_or_default(),
+    ) {
+        report.issues.push(DocsLintIssue {
+            file: record.file.clone(),
+            line: 1,
+            message: error.to_string(),
+        });
     }
 }
 

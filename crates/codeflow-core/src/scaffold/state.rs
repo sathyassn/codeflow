@@ -64,6 +64,15 @@ impl ProjectState {
         root.join(PROJECT_TOML)
     }
 
+    /// Write the release rule's adoption marker (SPC-013 R-120) the first
+    /// time an `update` of the release that brings the rule runs: once set,
+    /// it is never rewritten, and no table is ever written. The one place
+    /// `update` and its plan set the marker, so the release rule's bridge
+    /// keeps its owners (`release_bridge_contract`).
+    pub fn mark_release_adopted(&mut self) {
+        self.release_rules.get_or_insert(1);
+    }
+
     #[must_use]
     pub fn exists(root: &Path) -> bool {
         Self::path(root).exists()
@@ -97,13 +106,18 @@ impl ProjectState {
     ///
     /// IO failures, or an existing file that is not valid TOML.
     pub fn store(&self, root: &Path) -> Result<(), ScaffoldError> {
+        write_record(root, PROJECT_TOML, self.next_text(root)?.as_bytes())
+    }
+
+    /// The text [`Self::store`] writes, over the file as it is now.
+    pub(super) fn next_text(&self, root: &Path) -> Result<String, ScaffoldError> {
         let ours = toml::Table::try_from(self).map_err(|_| {
             ScaffoldError::invalid(
                 Shown::path(PROJECT_TOML),
                 Shown::fixed("the project state could not be written as TOML"),
             )
         })?;
-        // Read without following a link, as the write below refuses one.
+        // Read without following a link, as the write refuses one.
         let merged = match read_beneath_root(root, PROJECT_TOML)? {
             Some(existing) => {
                 let mut table: toml::Table = toml::from_str(&existing).map_err(|e| {
@@ -119,13 +133,12 @@ impl ProjectState {
             }
             None => ours,
         };
-        let text = state_text(&merged).map_err(|_| {
+        state_text(&merged).map_err(|_| {
             ScaffoldError::invalid(
                 Shown::path(PROJECT_TOML),
                 Shown::fixed("the project state could not be written as TOML"),
             )
-        })?;
-        write_record(root, PROJECT_TOML, text.as_bytes())
+        })
     }
 }
 
@@ -504,6 +517,123 @@ impl FeedbackConfig {
     }
 }
 
+/// The `[ui]` section of `project.toml`: which parts of the shared design
+/// module `cf-ui` this repository installs (`["skill", "terminal", "web"]`).
+///
+/// User-owned like `[scaffold]` and `[reading]`: [`ProjectState::store`]
+/// round-trips it verbatim as a foreign key. When the section or its `parts`
+/// key is absent, the repository gets nothing of `cf-ui` (`parts = []`) until
+/// it explicitly names the parts it wants.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UiConfig {
+    pub parts: std::collections::BTreeSet<super::manifest::UiPart>,
+}
+
+impl UiConfig {
+    /// Reads `[ui]` from `project.toml`. A missing file, section, or `parts`
+    /// key yields the default (empty: no `cf-ui` parts).
+    ///
+    /// # Errors
+    ///
+    /// IO failures other than not-found, invalid TOML, a non-table `[ui]`,
+    /// a non-array `ui.parts`, or an unknown part name (refused with the
+    /// allowed names `skill, terminal, web`).
+    pub fn load(root: &Path) -> Result<Self, ScaffoldError> {
+        let Some(text) = read_beneath_root(root, PROJECT_TOML)? else {
+            return Ok(Self::default());
+        };
+        let table: toml::Table = toml::from_str(&text).map_err(|e| {
+            ScaffoldError::invalid(
+                Shown::path(PROJECT_TOML),
+                Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
+            )
+        })?;
+        Self::of(&table).map_err(|detail| ScaffoldError::invalid(Shown::path(PROJECT_TOML), detail))
+    }
+
+    /// The parts `init` and `update` install, and a warning where the section
+    /// does not name them in the form `cf-ui` reads. A project may have used
+    /// `[ui]` for something else before 4.4.0, so such a section stays as it
+    /// stands and installs nothing. Once parts are installed it is a mistake
+    /// in this project's choice: reading it as "no part" would delete them,
+    /// so it refuses.
+    ///
+    /// # Errors
+    ///
+    /// IO failures other than not-found, invalid TOML, and a wrong `[ui]`
+    /// where this project has parts of `cf-ui` installed.
+    pub fn for_sync(root: &Path) -> Result<(Self, Option<Shown>), ScaffoldError> {
+        let Some(text) = read_beneath_root(root, PROJECT_TOML)? else {
+            return Ok((Self::default(), None));
+        };
+        let table: toml::Table = toml::from_str(&text).map_err(|e| {
+            ScaffoldError::invalid(
+                Shown::fixed(PROJECT_TOML),
+                Shown::place(&crate::scaffold::ParsePlace::toml(&text, &e)),
+            )
+        })?;
+        let detail = match Self::of(&table) {
+            Ok(ui) => return Ok((ui, None)),
+            Err(detail) => detail,
+        };
+        let installed = InstalledManifest::load_or_default(root, "")?;
+        if installed
+            .files
+            .keys()
+            .any(|dest| dest.starts_with(".codeflow/ui/"))
+        {
+            return Err(ScaffoldError::invalid(Shown::fixed(PROJECT_TOML), detail));
+        }
+        let warning = shown!(
+            "{}: {}; the section stays as it is and no part of cf-ui was installed",
+            Shown::fixed(PROJECT_TOML),
+            detail
+        );
+        Ok((Self::default(), Some(warning)))
+    }
+
+    /// The parts `[ui]` names in `table`, or what is wrong with the section.
+    fn of(table: &toml::Table) -> Result<Self, Shown> {
+        let Some(section) = table.get("ui") else {
+            return Ok(Self::default());
+        };
+        let section = section
+            .as_table()
+            .ok_or_else(|| Shown::fixed("ui: expected a table"))?;
+        let Some(raw_parts) = section.get("parts") else {
+            return Ok(Self::default());
+        };
+        let entries = raw_parts.as_array().ok_or_else(|| {
+            Shown::fixed(
+                "ui.parts: expected an array of strings; allowed parts are skill, terminal, web",
+            )
+        })?;
+        let mut parts = std::collections::BTreeSet::new();
+        for (index, value) in entries.iter().enumerate() {
+            let name = value.as_str().ok_or_else(|| {
+                shown!(
+                    "ui.parts[{}]: expected a string; allowed parts are skill, terminal, web",
+                    Shown::count(index)
+                )
+            })?;
+            let part = name.parse::<super::manifest::UiPart>().map_err(|()| {
+                shown!(
+                    "ui.parts[{}]: unknown ui part; allowed parts are skill, terminal, web",
+                    Shown::count(index)
+                )
+            })?;
+            parts.insert(part);
+        }
+        Ok(Self { parts })
+    }
+
+    /// Whether `part` is selected by this repository.
+    #[must_use]
+    pub fn includes(&self, part: super::manifest::UiPart) -> bool {
+        self.parts.contains(&part)
+    }
+}
+
 /// One record in `.codeflow/manifest.json`.
 ///
 /// `sha256` semantics by ownership class:
@@ -530,6 +660,13 @@ pub struct InstalledManifest {
     pub scaffold_version: String,
     /// dest path (project-root relative) → record.
     pub files: std::collections::BTreeMap<String, InstalledFile>,
+    /// Recorded paths whose file was already there, with the shipped bytes,
+    /// when codeflow first recorded it: codeflow did not write them, so it
+    /// never deletes them. A path not listed (every record written before
+    /// 4.4.0 among them) counts as a file codeflow wrote. The key is left
+    /// out while empty, and a binary that does not know it ignores it.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub preexisting: std::collections::BTreeSet<String>,
 }
 
 impl InstalledManifest {
@@ -539,7 +676,21 @@ impl InstalledManifest {
             schema_version: 1,
             scaffold_version: scaffold_version.to_string(),
             files: std::collections::BTreeMap::new(),
+            preexisting: std::collections::BTreeSet::new(),
         }
+    }
+
+    /// Whether codeflow found the file at `dest` already there when it first
+    /// recorded it.
+    #[must_use]
+    pub fn is_preexisting(&self, dest: &str) -> bool {
+        self.preexisting.contains(dest)
+    }
+
+    /// Drops the record of `dest`, and its mark as found.
+    pub fn forget(&mut self, dest: &str) {
+        self.files.remove(dest);
+        self.preexisting.remove(dest);
     }
 
     #[must_use]
@@ -565,9 +716,14 @@ impl InstalledManifest {
     ///
     /// IO or serialization failures.
     pub fn store(&self, root: &Path) -> Result<(), ScaffoldError> {
+        write_record(root, INSTALLED_MANIFEST, self.text()?.as_bytes())
+    }
+
+    /// The text [`Self::store`] writes.
+    pub(super) fn text(&self) -> Result<String, ScaffoldError> {
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        write_record(root, INSTALLED_MANIFEST, text.as_bytes())
+        Ok(text)
     }
 }
 
@@ -581,11 +737,10 @@ impl Baseline {
     }
 
     /// Repo-relative baseline path, for the symlink guard.
-    fn rel(dest: &str) -> String {
+    pub(super) fn rel(dest: &str) -> String {
         format!("{BASELINE_DIR}/{dest}")
     }
 
-    ///
     /// # Errors
     ///
     /// Returns an error when the baseline cannot be read safely or decoded.
@@ -593,11 +748,29 @@ impl Baseline {
         read_beneath_root(root, &Self::rel(dest))
     }
 
+    /// Reads the baseline copy as raw bytes (for binary or text files).
+    ///
+    /// # Errors
+    ///
+    /// IO failures, or a symlinked baseline path (refused, not followed).
+    pub fn read_bytes(root: &Path, dest: &str) -> Result<Option<Vec<u8>>, ScaffoldError> {
+        read_bytes_beneath_root(root, &Self::rel(dest))
+    }
+
     /// # Errors
     ///
     /// IO failures, or a symlinked baseline path (refused, not followed).
     pub fn write(root: &Path, dest: &str, content: &str) -> Result<(), ScaffoldError> {
-        write_record(root, &Self::rel(dest), content.as_bytes())
+        Self::write_bytes(root, dest, content.as_bytes())
+    }
+
+    /// Writes raw bytes to the baseline copy (for binary or text files).
+    ///
+    /// # Errors
+    ///
+    /// IO failures, or a symlinked baseline path (refused, not followed).
+    pub fn write_bytes(root: &Path, dest: &str, content: &[u8]) -> Result<(), ScaffoldError> {
+        write_record(root, &Self::rel(dest), content)
     }
 
     /// Removes the baseline copy for `dest`. A missing baseline is not an error.

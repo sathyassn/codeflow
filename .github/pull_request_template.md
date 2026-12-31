@@ -47,8 +47,8 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
      summary lines in a fenced block, never a full log. A task PR pastes its
      targeted tests; once ready, a code PR also cites its
      `codeflow test --mode quick` run for the head tree, and a draft owes
-     none. The full gate on the landing candidate is cited by run id and
-     revision when the batch lands; a standalone PR is its own candidate.
+     none. Evidence counts only for the exact head it ran on; a
+     full gate this pull request owes is cited by run id and revision.
      Coverage when the range is code: the measured TOTAL from the project's
      command; name revision, command, metric, and scope; CI PASS alone is
      insufficient; unmeasured is a stated gap. New tests: count and suites.
@@ -84,8 +84,7 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
 
 ## Release impact
 
-<!-- Required on a PR into a protected branch or whose range carries a
-     breaking commit; elsewhere optional, and checked whenever present.
+<!-- Required on every PR in this repository, docs and planning included.
      Impact is the change level a consumer sees; the project's release
      policy maps it to a version and names the level a break takes.
      Breaking states compatibility. Choose each value; never leave the
@@ -100,18 +99,20 @@ Task: `TSK-NNN | EPC-NNN | EPC-001, EPC-002 | <unit name>`
 - Migration: `none`, steps, or "see Breaking change"
 
 <!-- Judged by `codeflow ci`'s one evaluator, which `scripts/release.py`
-     calls on every PR,
-     docs and planning included: keep this section here.
+     calls on every PR in this repository, docs and planning included: keep
+     this section here.
      A major pending entry needs Breaking: yes. The
      adjacent changelog annotations are the one version input: put a
      codeflow:release-impact patch|minor|major HTML marker directly before
-     each pending changelog entry, which a unique bold label identifies, and
-     Impact must equal the highest one this PR adds or edits. Declared
-     impact cannot be below conventional commit markers. A
-     watched contract path needs Breaking stated; a path match does not prove
-     a break. When this PR removes pending content or lowers the target, add
-     a Withdrawal field that says what was removed and why the remaining net
-     contract permits it; do not add Withdrawal to ordinary PRs. -->
+     each pending changelog entry (or `none` where an entry carries no
+     version bump; valid markers are `none|patch|minor|major`), which a
+     unique bold label identifies, and Impact must equal the highest one
+     this PR adds or edits. Declared impact cannot be below conventional
+     commit markers. A watched contract path needs Breaking stated; a path
+     match does not prove a break. When this PR removes pending content or
+     lowers the target, add a Withdrawal field that says what was removed and
+     why the remaining net contract permits it; do not add Withdrawal to
+     ordinary PRs. -->
 
 <!-- Conditional sections: add each as a `##` sibling after its parent only
      when its condition holds. A PR type never cancels a condition; a mixed

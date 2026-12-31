@@ -38,7 +38,8 @@ since, is read by nothing.
 A run writes its record and each target's logs and report copies into
 `<target>/codeflow-gate/<run id>/`, and a full run with a revision copies
 that folder to `~/.codeflow/gate-runs/<repo>/<run id>/`. The record,
-`run.json`, lists in `outcomes` every target the run was given with its
+`run.json`, holds in `started_at` the UTC time the run started (RFC 3339;
+records written before 4.4.0 have none) and lists in `outcomes` every target the run was given with its
 `name`, `state` (`passed`, `failed`, `stalled`, `timed_out`,
 `cleanup_incomplete`, `not_run`, `skipped_in_ci` or `skipped`) and
 `duration_ms`; its `results` hold each run target's exit code and captured
@@ -255,3 +256,60 @@ The evidence fields are recorded in
 [ADR-0085](decisions/ADR-0085-gate-selection-requires-evidence-for-the-exact-c.md);
 the withdrawal of selection credit in
 [ADR-0089](decisions/ADR-0089-local-gate-runs-earn-no-selection-credit.md).
+
+### The push set
+
+The `pre-push` hook runs the push set: `codeflow ci` over the pushed range,
+and the release preflight where the project adopted it. It runs no test-config
+target and no `codeflow validate --docs`, so a push is a backup; cite
+`codeflow test --mode quick` when the pull request is made ready. It is
+controlled by `git.test_gate_on_push`, which this repository sets to `block`:
+
+| `git.test_gate_on_push` from 4.4.0 | What happens |
+|---|---|
+| `warn` | Rules at `block` by default stop the push too; setting a rule to `warn` on the destination's default branch lowers it everywhere (commit hook, `codeflow ci` and hosted check), not only at push. |
+| `off` or `allow` | At `off` or `allow`, `codeflow ci` over the pushed range still runs and its rules at `block` refuse; the release preflight does not run then. |
+
+- The range is bound to what is pushed.
+- An existing protected or `integration/` branch starts at its advertised tip.
+- A branch with a declared target starts at the merge base with that target's
+  advertised tip, read from the task record.
+- The hook names what it left to CI, such as an unresolved range.
+
+### Reporting checks and test runs
+
+- `codeflow report checks` reads the same refusals ledger as `codeflow report
+  ceremony` (default: last 14 days, or `--since` and optional `--until`) and
+  aggregates existing local gate test run records (`target/codeflow-gate` and
+  `~/.codeflow/gate-runs`), deduplicated by `run_id`. For each rule, ordered
+  most frequent first, it reports stop counts, whether stops came from a hook
+  or a guard, and repeats of the same rule within ten minutes. Harm prevented,
+  last real find and whether a stop was right are always shown as `not known`.
+  `--json` emits the versioned `checks/v1` document, where every unjudged or
+  never-recorded value (including stop counts when recording never began, and
+  test run counts and time when no record exists) is `"not known"` in the field
+  itself and only `window.until` may be `null`. The command is read-only,
+  uses no network, never prints command text, paths or messages from the log,
+  reports empty logs, recording that began inside the window and broken lines
+  in words, and exits 0 regardless of what it finds.
+  - `--json` is valid JSON for every value: a hidden character in a rule or a
+    plane is written as a JSON `\u` escape.
+  - Only the marker that recording began dates the start of the refusals
+    log for this report. A log with refusals but no marker reports
+    `partial`, with `recording_since` `"not known"`, and its counts are a
+    floor. `codeflow report ceremony` keeps dating the log from its
+    earliest valid event.
+  - A refusal whose rules are missing or damaged counts as a stop under the
+    rule `rule not named`.
+  - Each ledger file is read only when it is a regular file of at most
+    64 MiB, never through a link and never waiting on a pipe or device;
+    otherwise the log is reported unreadable. A line that is not valid UTF-8
+    counts as one broken line and the rest is read.
+  - The day of a test run is the `started_at` time the gate writes into
+    `run.json`, never the file's time. A record without a valid
+    `started_at` (older records, a broken value or a time in the future) is
+    left out and counted in `test_runs.day_not_known`.
+  - A run with a verdict but no target durations makes the time
+    `"not known"`, in the total and in its mode's `duration_ms`.
+  - A `--since` or `--until` that is no calendar date, or lies outside 1970
+    to 9999, is refused with a message that names it (exit 2).

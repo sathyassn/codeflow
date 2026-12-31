@@ -784,9 +784,10 @@ fn update_preserves_deny_write_protections_and_doctor_warns_without_blocking() {
     .unwrap();
 
     // `run_in_home` asserts exit code 0, proving the warning is non-blocking.
+    // Doctor prints the level as its cf-ui sign and word (TSK-1844).
     let before = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
     assert!(
-        before.contains("warn")
+        before.contains("! Warning  startup-files:")
             && before.contains("/**/.git/config.lock")
             && before.contains("/**/write.tmp")
             && before.contains("bwrap")
@@ -845,7 +846,7 @@ fn update_preserves_deny_write_protections_and_doctor_warns_without_blocking() {
     // `.git/config.lock` protection was kept intact.
     let after = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
     assert!(
-        after.contains("warn")
+        after.contains("! Warning  startup-files:")
             && after.contains("/**/.git/config.lock")
             && after.contains("cap concurrent Linux seats")
             && after.contains("retry/backoff"),
@@ -2434,8 +2435,9 @@ fn a_4_0_0_project_gains_the_saved_state_denies_on_update() {
     let settings = root.join(".claude/settings.json");
 
     let before = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
+    // Doctor prints the level as its cf-ui sign and word (TSK-1844).
     assert!(
-        before.contains("warn") && before.contains("saved shell state"),
+        before.contains("! Warning  startup-files:") && before.contains("saved shell state"),
         "doctor does not report the missing entries:\n{before}"
     );
     assert!(

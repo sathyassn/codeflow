@@ -760,7 +760,15 @@ class GateContracts(unittest.TestCase):
                 'defines an `essential` mode, else `codeflow test --mode quick --strict`',
                 verify,
             )
-            self.assertIn('primary runs the full gate once on the exact landing candidate', source)
+            self.assertIn(
+                'For an integration-line batch, targeted checks and the candidate gate are enough and the long suites run nightly',
+                source,
+            )
+            self.assertIn(
+                'before every merge to main (including a records-only pull request), the full test runs on that exact version.',
+                source,
+            )
+            self.assertNotIn('No full test is owed for each landing batch', source)
         self.assertEqual(read('assets/base/claude/workflows/pipeline.workflow.js'), read('.claude/workflows/pipeline.workflow.js'))
 
     def test_browser_targets_keep_each_unique_proof_once(self):

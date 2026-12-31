@@ -16,14 +16,14 @@ const expectedNpm = "11.17.0";
 // Node version while changing gzip bytes; the full tree check remains the proof.
 const expectedCompression = Object.freeze({ zlib: "1.4-02826db", brotli: "1.2.1" });
 
-// Each budget is the measurement taken when TSK-087 removed the diagram
+// The original budgets use the measurement taken when TSK-087 removed the diagram
 // renderer, plus 10% and rounded up to the next 5,000 B, so the room it freed
 // cannot return without a reviewed budget change.
 export const budgets = Object.freeze({
-  // Raised from 1,105,000 B for the End review verdict repair of 4.3.0: main
-  // measured 1,104,990 B, the repair 1,105,259 B (269 B more, for sending a
-  // verdict at End review); the growth is rounded up to the next 5,000 B.
-  raw_corpus_bytes: 1_110_000, // measured 1,001,817 B at TSK-087
+  // Covers both the 4.3.0 End review verdict repair and the 4.4.0 draft store,
+  // recovery block and send IDs protecting unsent review text.
+  // Measured 1,121,747 B on 27 December 2026 before the 4.3.0 verdict merge.
+  raw_corpus_bytes: 1_150_000,
   largest_raw_chunk_bytes: 205_000, // measured 186,275 B
   brotli_corpus_bytes: 295_000, // measured 263,687 B
   largest_brotli_chunk_bytes: 145_000, // measured 131,206 B

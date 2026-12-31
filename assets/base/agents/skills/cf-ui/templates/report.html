@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/report.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: report. It answers: What happened since the last time, and what must I do about it?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="book" aria-hidden="true"></span><b>{{Report}}</b><span class="cfc-quiet cfc-grow">{{day or week}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{What changed, in one line}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<details class="cfc-fold" id="know" open><summary><b>What's new</b><span class="cfc-count">{{3}}</span><span class="cfc-fold-sum"><span><b>{{2}}</b> merged</span></span></summary><div class="cfc-fold-b"><ul class="cfc-points"><li><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span>{{What was merged}}</span><span class="cfc-row" data-gap="s"><span class="cfc-chip" data-line>{{project}}</span></span></li>
+<li><i class="cfc-mark" data-state="overdue" role="img" aria-label="Overdue"></i><span>{{What slipped}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>{{2 days overdue}}</span></span></li>
+<li><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span>{{What needs you}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">{{today}}</span></span></li>
+</ul>
+</div></details>
+<div class="cfc-cols" data-align="start"><div class="cfc-card" data-pad><b class="cfc-big">{{62}}</b><span>tasks merged in 7 days<br><span class="cfc-quiet cfc-small">{{9 in the last 24 hours}}</span></span></div><div class="cfc-card" data-pad><b class="cfc-big">{{66}}</b><span>tasks completed in 7 days<br><span class="cfc-quiet cfc-small">{{7 in the last 24 hours, 2 are not merged yet}}</span></span></div></div>
+<div class="cfc-folds"><div class="cfc-row"><span><span class="cfc-quiet ">By project</span></span><button type="button" class="cfc-btn" data-variant="quiet" data-size="s" data-cf-foldall>Collapse all</button></div><details class="cfc-fold" id="g1" open><summary><b>{{Project one}}</b><span class="cfc-count">{{4}}</span><span class="cfc-fold-sum"><span><b>{{1}}</b> overdue</span></span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>{{What happened}}</b><small>{{task or proof}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{Thu 18:10}}</span></span></li>
+<li class="cfc-item"><i class="cfc-mark" data-state="overdue" role="img" aria-label="Overdue"></i><span class="cfc-grow"><b>{{What slipped, and why}}</b><small>{{task}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>{{2 days overdue}}</span></span></li>
+</ul>
+</details>
+<details class="cfc-fold" id="g2"><summary><b>{{Project two}}</b><span class="cfc-count">{{2}}</span><span class="cfc-fold-sum"><span>all OK</span></span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span class="cfc-grow"><b>{{What happened}}</b><small>{{task or proof}}</small></span></li>
+</ul>
+</details>
+</div>
+<section class="cfc-card" data-level="flat"><div class="cfc-card-h"><h2>Data sources</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="git-branch" aria-hidden="true"></i><span class="cfc-grow"><b>{{Repository or source}}</b><small>{{what was read}}</small></span><span class="cfc-fresh"><i class="cfc-icon" data-icon="refresh-cw" aria-hidden="true"></i>{{own Git}} {{12:54}}</span></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

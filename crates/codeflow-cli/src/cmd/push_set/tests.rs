@@ -830,6 +830,92 @@ fn round_two_hook_supplied_ci_context_errors_keep_their_block() {
     );
 }
 
+/// Runs `script` as the check binary under a push gate at `gate`, with
+/// `--run-level` for a range check or without it, and returns the one
+/// violation it leaves.
+#[cfg(unix)]
+fn unfinished_check(
+    script: Option<&str>,
+    gate: codeflow_core::hooks::PolicyLevel,
+    range_check: bool,
+) -> Violation {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("ci-fixture");
+    // No script: the binary is not there, so the check cannot start.
+    if let Some(script) = script {
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let policy = GitPolicy {
+        test_gate_on_push: gate,
+        ..Default::default()
+    };
+    let level = gate.to_string();
+    let args: Vec<&str> = if range_check {
+        vec!["ci", "--run-level", &level, "--into=main"]
+    } else {
+        vec!["ci", "--into=main"]
+    };
+    let mut report = StageReport::default();
+    run_check_with(
+        &exe,
+        dir.path(),
+        &args,
+        None,
+        &policy,
+        &mut report,
+        &mut Vec::new(),
+    );
+    assert_eq!(report.violations.len(), 1, "{report:?}");
+    report.violations.remove(0)
+}
+
+/// A range check that gives no verdict stops the push at every push gate
+/// level: another exit code, a signal, or no start at all.
+#[cfg(unix)]
+#[test]
+fn a_range_check_without_a_verdict_stops_the_push_at_every_gate() {
+    use codeflow_core::hooks::PolicyLevel;
+    let cases = [
+        (Some("#!/bin/sh\nexit 3\n"), "exit code 3"),
+        (Some("#!/bin/sh\nkill -9 $$\n"), "a signal ended the check"),
+        (None, "could not start"),
+    ];
+    for gate in [PolicyLevel::Warn, PolicyLevel::Off, PolicyLevel::Allow] {
+        let tail = format!("so the push stops although git.test_gate_on_push is {gate}");
+        for (script, reason) in cases {
+            let failed = unfinished_check(script, gate, true);
+            assert_eq!(failed.level, PolicyLevel::Block, "{gate} {reason}");
+            assert!(
+                failed.message.contains(reason) && failed.message.contains(&tail),
+                "{gate} {reason}: {}",
+                failed.message
+            );
+        }
+    }
+}
+
+/// A check run without the push gate's level keeps that level when it
+/// gives no verdict; only a range check stops the push. (The release
+/// preflight has its own runner and keeps the gate's level too.)
+#[cfg(unix)]
+#[test]
+fn a_check_without_a_run_level_keeps_the_gate_level() {
+    use codeflow_core::hooks::PolicyLevel;
+    for gate in [PolicyLevel::Warn, PolicyLevel::Off] {
+        for script in [Some("#!/bin/sh\nexit 3\n"), None] {
+            let failed = unfinished_check(script, gate, false);
+            assert_eq!(failed.level, gate, "{failed:?}");
+            assert!(
+                !failed.message.contains("so the push stops"),
+                "{}",
+                failed.message
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn round_two_unavailable_destination_refuses_before_ci() {

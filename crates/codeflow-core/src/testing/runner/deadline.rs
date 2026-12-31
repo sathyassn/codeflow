@@ -59,6 +59,33 @@ impl TargetStatus {
             _ => "not run: prerequisite failed",
         }
     }
+
+    /// The cf-ui sign for this target outcome.
+    #[must_use]
+    pub fn sign(self) -> crate::terminal::Sign {
+        match self {
+            Self::Passed => crate::terminal::Sign::Approved,
+            Self::Failed => crate::terminal::Sign::Failed,
+            Self::Stalled | Self::TimedOut => crate::terminal::Sign::Overdue,
+            Self::CleanupIncomplete => crate::terminal::Sign::NeedsYou,
+            Self::NotConfirmed => crate::terminal::Sign::Unknown,
+            Self::NotRun => crate::terminal::Sign::Inactive,
+        }
+    }
+
+    /// The cf-ui terminal token (sign beside word) for this target outcome.
+    #[must_use]
+    pub fn token(self, style: crate::terminal::Style) -> crate::terminal::Token {
+        match self {
+            Self::Passed => self.sign().with_word("Passed", style),
+            Self::Failed => self.sign().token(style),
+            Self::Stalled => self.sign().with_word("Stalled", style),
+            Self::TimedOut => self.sign().with_word("Timed out", style),
+            Self::CleanupIncomplete => self.sign().with_word("Cleanup incomplete", style),
+            Self::NotConfirmed => self.sign().with_word("Not confirmed", style),
+            Self::NotRun => self.sign().with_word("Not run", style),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

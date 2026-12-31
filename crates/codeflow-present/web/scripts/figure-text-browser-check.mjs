@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright-core';
+import { startBrowser } from './browser-start.mjs';
 import { installedChrome } from './browser-executables.mjs';
 import { codeflowBinary } from './codeflow-binary.mjs';
 const repo = resolve(import.meta.dirname, '../../../..');
@@ -22,7 +23,7 @@ const input = join(root, 'document.json');
 await writeFile(input, JSON.stringify(doc));
 const failures = [];
 const check = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`); } catch (e) { failures.push(`${name}: ${e.message}`); console.error(`FAIL ${name}: ${e.message}`); } };
-const browser = await chromium.launch({ executablePath: await installedChrome(), headless: true });
+const browser = await startBrowser(chromium, { executablePath: await installedChrome() });
 const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
 let session;
 async function drag(page, locator, words) {

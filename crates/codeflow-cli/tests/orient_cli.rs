@@ -202,7 +202,8 @@ fn remote_lines_distinguish_sync_creation_and_inherited_history() {
     assert!(
         synced.contains("1 behind")
             && synced.contains(&format!("last sync {}", day(today - 2 * 86_400)))
-            && synced.contains("oldest unlanded task 10d")
+            && synced.contains("oldest unlanded task TSK-001")
+            && !synced.contains("10d")
             && synced.contains("sync overdue: codeflow line sync integration/synced"),
         "{synced}"
     );
@@ -467,7 +468,7 @@ fn copied_and_renamed_reflogs_do_not_prove_the_current_refs_creation() {
 }
 
 #[test]
-fn an_undated_task_record_is_named_and_hides_no_line_rows() {
+fn the_line_row_names_the_oldest_open_task_not_its_age() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     init(root, now());
@@ -485,9 +486,9 @@ fn an_undated_task_record_is_named_and_hides_no_line_rows() {
     git(root, &["branch", "integration/other"], now());
     let out = run(root, false);
     assert!(
-        row(&out, "dated").contains("oldest unlanded task")
-            && !row(&out, "dated").contains("oldest unlanded task none")
-            && out.contains("line records: integration/dated skipped, missing or invalid created date: TSK-002, TSK-003")
+        row(&out, "dated").contains("oldest unlanded task TSK-001")
+            && !out.contains("line records:")
+            && !out.contains("created date")
             && row(&out, "other").contains("fresh, no own commits")
             && !out.contains("integration lines unavailable"),
         "{out}"

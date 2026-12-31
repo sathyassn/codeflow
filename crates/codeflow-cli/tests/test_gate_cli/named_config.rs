@@ -59,7 +59,11 @@ fn the_named_config_is_the_only_config_read() {
     );
     let text = format!("{}{}", stdout(&own), stderr(&own));
     assert!(!own.status.success(), "{text}");
-    assert!(text.contains("target own: FAILED"), "{text}");
+    let failed = codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::Style::Plain);
+    assert!(
+        text.contains(&format!("target own: {}", failed.as_str())),
+        "{text}"
+    );
     assert!(dir.path().join("own-ran.txt").exists(), "{text}");
     std::fs::remove_file(dir.path().join("own-ran.txt")).unwrap();
     // With no repository config, and a stack detection would find, the named

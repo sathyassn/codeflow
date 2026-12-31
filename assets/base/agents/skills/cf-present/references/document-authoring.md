@@ -388,8 +388,11 @@ A `decision` row is the schema_version 2 decision, which is a form; the
 renders as before. Marking a form or a decision never answers it: with
 Comment on, a click on a field pins a note on the field and leaves its value,
 the draft and the stored answers as they were, and nothing is sent.
-Unsent review notes survive a reload of the tab until the session closes,
-without their excerpt pictures; a form's unsent answer does not.
+Unsent review notes, with their excerpt pictures, the verdict and the summary
+are saved with the session: they survive a reload, a closed window and a
+closed session, and `codeflow present show` brings them back. So does a
+form's unsent answer; when its question changed, the page names the answer
+with its text.
 
 Revision updates change document content only. Feedback lifecycle changes
 through review events. Accepted decisions are summarized to their canonical

@@ -27,12 +27,39 @@ pub trait AssetSource {
 /// use case).
 pub struct DirSource {
     root: PathBuf,
+    ui_root: Option<PathBuf>,
 }
 
 impl DirSource {
     #[must_use]
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            ui_root: None,
+        }
+    }
+
+    /// Supply an explicit root for `ui/...` assets beside `assets/`.
+    #[must_use]
+    pub fn with_ui(root: impl Into<PathBuf>, ui_root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            ui_root: Some(ui_root.into()),
+        }
+    }
+
+    fn resolve(&self, path: &str) -> PathBuf {
+        if let Some(rel) = path.strip_prefix("ui/") {
+            if let Some(ui_root) = &self.ui_root {
+                return ui_root.join(rel);
+            }
+            if self.root.file_name().is_some_and(|name| name == "assets") {
+                if let Some(parent) = self.root.parent() {
+                    return parent.join("ui").join(rel);
+                }
+            }
+        }
+        self.root.join(path)
     }
 }
 
@@ -40,7 +67,7 @@ impl AssetSource for DirSource {
     fn read(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
         // Only a proven missing asset is absent: a dangling link is one
         // that cannot be read.
-        let path = self.root.join(path);
+        let path = self.resolve(path);
         match std::fs::read(&path) {
             Ok(bytes) => Ok(Some(bytes)),
             Err(error)
@@ -105,19 +132,25 @@ pub(crate) fn read_shipped(
     Ok(read_text(source, path)?.map(AssetText))
 }
 
+/// Convenience: read an asset as raw bytes.
+pub(crate) fn read_bytes(
+    source: &dyn AssetSource,
+    path: &str,
+) -> Result<Option<Vec<u8>>, super::ScaffoldError> {
+    source.read(path).map_err(|_| {
+        super::ScaffoldError::invalid(
+            crate::shown!("asset {}", super::Shown::path(path)),
+            super::Shown::fixed("the binary could not read its embedded asset"),
+        )
+    })
+}
+
 /// Convenience: read an asset as UTF-8 text.
 pub(crate) fn read_text(
     source: &dyn AssetSource,
     path: &str,
 ) -> Result<Option<String>, super::ScaffoldError> {
-    source
-        .read(path)
-        .map_err(|_| {
-            super::ScaffoldError::invalid(
-                crate::shown!("asset {}", super::Shown::path(path)),
-                super::Shown::fixed("the binary could not read its embedded asset"),
-            )
-        })?
+    read_bytes(source, path)?
         .map(|bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 super::ScaffoldError::invalid(

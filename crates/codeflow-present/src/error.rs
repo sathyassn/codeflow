@@ -19,6 +19,10 @@ pub enum PresentError {
     SessionNotFound(String),
     #[error("presentation session is closed: {0}")]
     SessionClosed(String),
+    /// A window that does not write the review asked to change it; another
+    /// window writes now, and nothing was changed.
+    #[error("this review is open in another window")]
+    OtherWindow,
     /// `present update --expected-revision N` found another revision
     /// current (SPC-014 I5); nothing was written.
     #[error("expected revision {expected}, but revision {current} is current")]

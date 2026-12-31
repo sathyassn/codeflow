@@ -11,7 +11,7 @@ import { checkDocumentExcerpts, checkEntityCrops, checkCropBudget } from "./exce
 import { checkSelectionLifecycle } from "./selection-lifecycle-browser-check.mjs";
 import { checkIframeComments } from "./iframe-comment-browser-check.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
-import { cleanUpAfter, engineOptions, launchOrExplain } from "./browser-start.mjs";
+import { cleanUpAfter, engineOptions, launchOrExplain, startBrowser } from "./browser-start.mjs";
 import { storedNotes } from "./stored-notes.mjs";
 import { checkUnsentReview, holdPictures, startAreaNote } from "./unsent-review-browser-check.mjs";
 import { renderFigure } from "../src/figure-grammar.mjs";
@@ -51,7 +51,8 @@ const answerRequest = async (request, response) => {
       // The submit race needs room for four short notes and a body limit a
       // crop does not fit in, so fitting re-encodes it.
       const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 }
-        : fixture === "unsent" ? { max_text_utf16: 200 } : {};
+        // The unsent cases bring back removed notes, which takes three.
+        : fixture === "unsent" ? { max_notes: 3, max_text_utf16: 200 } : {};
       const html = fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits);
       response.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
@@ -170,7 +171,10 @@ async function closeOwned(name, instance) {
   process.stdout.write(`${name}: teardown passed: headless browser closed, its own profile under ${browserHome} removed\n`);
 }
 const executablePath = await findBrowser();
-const browser = await chromium.launch({ executablePath, headless: true });
+const browser = await startBrowser(chromium, { executablePath }).catch(async (error) => {
+  await rm(browserHome, { recursive: true, force: true });
+  throw error;
+});
 // Figure words are review text (TSK-443 AC-5): the fixture's canonical text
 // is the title, the drawn labels and the legend meanings, in the order
 // web/src/figure.ts reads them, so the guard there accepts the drawing.
@@ -481,8 +485,8 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   const network = await installNetworkAudit(context, page);
   const consoleErrors = [];
   page.on("console", (message) => {
-    if (message.type() === "error" && !isExpectedAttackConsoleError(message, origin)) {
-      consoleErrors.push(message.text());
+    if (message.type() === "error" && !isExpectedAttackConsoleError(message, origin) && !isDraftLoadRefusal(message, origin)) {
+      consoleErrors.push(`${message.text()} (${message.location().url})`);
     }
   });
   await recordPolicyViolations(page);
@@ -1155,6 +1159,15 @@ async function selectFixtureText(page) {
     selection?.removeAllRanges();
     selection?.addRange(range);
   });
+}
+
+/**
+ * This fixture stands for a service that keeps no drafts: the page asks for
+ * one when it opens, gets 404, and the browser logs that. No other address
+ * and no other status is accepted.
+ */
+function isDraftLoadRefusal(message, origin) {
+  return message.location().url === `${origin}/app/api/draft/load` && message.text().includes("status of 404");
 }
 
 function isExpectedAttackConsoleError(message, origin) {

@@ -443,7 +443,7 @@ fn minimal_floor_blocks_a_non_conventional_commit() {
     init(&root, "--minimal");
 
     // Direct hook invocation: bad message -> non-zero, good message -> zero.
-    let bad = root.join("bad-msg.txt");
+    let bad = root.join(".git/COMMIT_EDITMSG");
     std::fs::write(&bad, "this is not a conventional subject\n").unwrap();
     let bad_out = codeflow(&root, &["git-hook", "commit-msg", bad.to_str().unwrap()]);
     let bad_msg = format!(

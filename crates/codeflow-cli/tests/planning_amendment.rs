@@ -1061,7 +1061,7 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
         &["TSK-001 criteria delta: AC-1 changed"],
     );
 
-    // Own criterion removed: refused without a reason, accepted with one.
+    // Own criterion removed: the body gives the reason, or it is refused.
     let removed = "- AC-2 (journey) On a fresh project, the command shall succeed.\n";
     write(
         root,
@@ -1107,6 +1107,197 @@ fn a_task_pull_request_amends_its_own_record_with_a_reason_per_removal() {
         &["work.criteria_frozen", "TSK-002 changes its criteria"],
     );
     git(root, &["reset", "-q", "--hard", "HEAD~1"]);
+}
+
+/// A criterion the target's record marks `(must)` leaves a task pull request
+/// only with a reason in its body, as in 4.3.1; its mark taken off or
+/// changed to `(can follow)` warns, which 4.3.1 did not see. An unmarked
+/// criterion taken out without a reason only warns, naming the criterion. A
+/// task the branch adds itself is free, and the same id with a new text that
+/// keeps the mark is a criteria delta, as before.
+#[test]
+#[allow(clippy::too_many_lines)] // One fixture keeps each way out and its control.
+fn a_must_criterion_leaves_a_task_pull_request_only_with_a_reason() {
+    let dir = repo();
+    let root = dir.path();
+    let marked = "- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 When asked, the system shall print its help.\n";
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", Some("EPC-001"), "main", "todo", marked),
+    );
+    commit(root, "docs(records): mark TSK-001 AC-1 as must");
+    let branch = "task/TSK-001-work";
+    git(root, &["switch", "-C", branch, "main"]);
+    write(root, "src/lib.rs", "pub fn work() {}\n");
+    commit(root, "feat: work");
+    let start = git_out(root, &["rev-parse", "HEAD"]);
+    let with_criteria = |criteria: &str, message: &str| {
+        git(root, &["reset", "-q", "--hard", &start]);
+        write(
+            root,
+            &record_path("TSK-001"),
+            &task("TSK-001", Some("EPC-001"), "main", "todo", criteria),
+        );
+        commit(root, message);
+    };
+    let deleted = "- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 When asked, the system shall print its help.\n";
+    let reason = "- AC-1 removed: AC-2's journey covers the same command\n";
+
+    // Deleted: blocks without a reason in the body, passes with one.
+    with_criteria(deleted, "docs(records): drop AC-1");
+    assert_blocks(
+        &ci_body(root, branch, "Task: TSK-001", ""),
+        "a must criterion deleted",
+        &[
+            "work.criteria_removal",
+            "TSK-001 removes its criterion AC-1, and the PR body gives no reason for it",
+            "give the reason in the PR body",
+        ],
+    );
+    assert_passes(
+        &ci_body(root, branch, "Task: TSK-001", reason),
+        "a must criterion deleted with a reason",
+        &["TSK-001 removes AC-1, with the reason in the PR body"],
+    );
+
+    // The mark lost, or changed to `(can follow)`: warns.
+    for (what, criteria) in [
+        (
+            "the must mark removed",
+            marked.replace("(must) When run", "When run"),
+        ),
+        (
+            "the must mark changed to can follow",
+            marked.replace("(must) When run", "(can follow) When run"),
+        ),
+    ] {
+        with_criteria(&criteria, "docs(records): change AC-1's mark");
+        assert_passes(
+            &ci_body(root, branch, "Task: TSK-001", ""),
+            what,
+            &[
+                "work.criteria_removal (warn)",
+                "TSK-001 takes the `(must)` mark off its criterion AC-1",
+            ],
+        );
+    }
+
+    // An unmarked criterion needs the reason as well.
+    with_criteria(
+        &marked.replace("- AC-3 When asked, the system shall print its help.\n", ""),
+        "docs(records): drop AC-3",
+    );
+    assert_blocks(
+        &ci_body(root, branch, "Task: TSK-001", ""),
+        "an unmarked criterion removed without a reason",
+        &[
+            "work.criteria_removal",
+            "TSK-001 removes its criterion AC-3, and the PR body gives no reason for it",
+        ],
+    );
+
+    // The same id with a new text that keeps the mark: a criteria delta.
+    with_criteria(
+        &marked.replace("shall work.", "shall work on Linux."),
+        "docs(records): narrow AC-1",
+    );
+    let kept = ci_body(root, branch, "Task: TSK-001", "");
+    assert_passes(
+        &kept,
+        "the mark kept with a new text",
+        &["TSK-001 criteria delta: AC-1 changed"],
+    );
+    assert!(!kept.1.contains("work.criteria_removal"), "{}", kept.1);
+
+    // A task the branch adds itself is free: its must criterion may go, and
+    // the pull request passes. It is a standalone task, which carries its
+    // own record on its branch, and a maintainer registers its id.
+    let new_branch = "task/TSK-004-new";
+    git(root, &["switch", "-q", "-C", new_branch, "main"]);
+    write(
+        root,
+        &record_path("TSK-004"),
+        &task("TSK-004", None, "main", "todo", marked),
+    );
+    write(root, "src/lib.rs", "pub fn new_work() {}\n");
+    commit(root, "feat: new work with its record");
+    write(
+        root,
+        &record_path("TSK-004"),
+        &task("TSK-004", None, "main", "todo", deleted),
+    );
+    commit(root, "docs(records): drop AC-1 of the new task");
+    assert!(run(root, &["ids", "seed"]).0, "ids seed");
+    let free = ci_body(root, new_branch, "Task: TSK-004", "");
+    assert_passes(&free, "a task the branch adds itself", &[]);
+    assert!(!free.1.contains("work.criteria_removal"), "{}", free.1);
+    assert!(!free.1.contains("`(must)`"), "{}", free.1);
+}
+
+/// A task pull request that removes its own task's record whole, or
+/// replaces it with a record under a new number, takes the target's
+/// `(must)` criteria away with it: a warning names the old task and its
+/// criteria. An old task without a written mark gets no removal finding.
+#[test]
+fn a_removed_or_renumbered_task_record_names_its_must_criteria() {
+    let dir = repo();
+    let root = dir.path();
+    let marked = "- AC-1 (must) When run, the system shall work.\n- AC-2 (journey) On a fresh project, the command shall succeed.\n- AC-3 (must) When asked, the system shall print its help.\n";
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", Some("EPC-001"), "main", "todo", marked),
+    );
+    commit(root, "docs(records): mark TSK-001 AC-1 and AC-3 as must");
+    let branch = "task/TSK-001-work";
+    git(root, &["switch", "-C", branch, "main"]);
+    write(root, "src/lib.rs", "pub fn work() {}\n");
+    commit(root, "feat: work");
+    let start = git_out(root, &["rev-parse", "HEAD"]);
+
+    for (what, renumbered) in [
+        ("the task record removed whole", false),
+        ("the task record replaced by a new number", true),
+    ] {
+        git(root, &["reset", "-q", "--hard", &start]);
+        git(root, &["rm", "-q", &record_path("TSK-001")]);
+        if renumbered {
+            write(
+                root,
+                &record_path("TSK-005"),
+                &task("TSK-005", Some("EPC-001"), "main", "todo", CRITERIA),
+            );
+        }
+        commit(root, "docs(records): take TSK-001's record away");
+        assert_blocks(
+            &ci_body(root, branch, "Task: TSK-001", ""),
+            what,
+            &[
+                "work.criteria_removal (warn)",
+                "TSK-001 removes its record project-management/tasks/TSK-001.md, and with it AC-1, AC-3, which the target marks `(must)`",
+            ],
+        );
+    }
+
+    // An old task without a written mark keeps the answer it had: the
+    // branch names no visible task record, and no removal finding.
+    let unmarked = "task/TSK-002-work";
+    git(root, &["switch", "-q", "-C", unmarked, "main"]);
+    git(root, &["rm", "-q", &record_path("TSK-002")]);
+    write(root, "src/lib.rs", "pub fn other() {}\n");
+    commit(root, "docs(records): take TSK-002's record away");
+    let plain = ci_body(root, unmarked, "Task: TSK-002", "");
+    assert_blocks(
+        &plain,
+        "an old task without marks removed",
+        &[
+            "work.task_record",
+            "does not identify a visible task record",
+        ],
+    );
+    assert!(!plain.1.contains("work.criteria_removal"), "{}", plain.1);
+    assert!(!plain.1.contains("`(must)`"), "{}", plain.1);
 }
 
 /// TSK-451 AC-3: any change to an epic's or another task's record in a

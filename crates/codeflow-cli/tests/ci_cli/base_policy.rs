@@ -308,18 +308,22 @@ fn a_base_without_a_policy_is_judged_by_the_shipped_defaults() {
     write(
         root,
         POLICY,
-        r#"{"git": {"commit_format": "warn", "commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100}}"#,
+        r#"{"git": {"commit_format": "off", "commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100}}"#,
     );
     commit(root, "chore: adopt codeflow");
     write(root, "y.txt", "y\n");
     commit(root, FOUR_BULLETS);
     write(root, "z.txt", "z\n");
     commit(root, "add z without a type");
+    write(root, "w.txt", "w\n");
+    commit(root, "style: add w");
     let out = ci(root);
     let said = said(&out);
-    // The type still blocks as shipped; the body limits only warn.
+    // Built-in defaults block unknown commit types and plain subjects even
+    // when HEAD turns commit_format off or raises the body limits.
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(said.contains("git.commit_format (block)"), "{said}");
+    assert!(said.contains("commit type \"style\""), "{said}");
     assert!(said.contains("git.commit_body (warn)"), "{said}");
     assert!(
         said.contains(

@@ -302,9 +302,11 @@ With tracking on, `codeflow ci` classifies every pull request as one of:
 
 Related rules:
 
-- A pull request that names no task and no epic is refused whatever it
-  touches. The `Task: none` route is gone, and `git.direct_changes` is
-  accepted and ignored.
+- With tracking on, a pull request that names no task and no epic, on a
+  branch that carries none, is refused (every pull request names its task or
+  epic). A release range, an `integration/` branch and a change covered by a
+  secret-scan exemption are also refused without one. The `Task: none` route
+  is gone, and `git.direct_changes` is accepted and ignored.
 - Where tracking is inactive, the `Task:` line names the harness's tracked
   unit.
 - The range is one diff from the merge-base, and tracking is read at the
@@ -356,31 +358,36 @@ One readiness core judges a task for `work next`, `work claim`, `work start`,
 A pin that YAML reads as a number or as null is refused with the quote remedy.
 A pin left out keeps the edge unmet.
 
-- `work next` lists ready, then landed, waiting and blocked tasks, with
+- `work next` lists ready tasks first (the task a person marked with `work
+  first` and the ready tasks it needs, then by the feature's place, an epic's
+  `place` that an earlier feature waiting on the task can lift, then by how
+  many open tasks wait on them directly or through others, most first, then by
+  id, reporting the place, the mark and that count in text and `--json`), then
+  landed, waiting and blocked tasks in id order, with
   reasons from the refs as last fetched. A task whose branch has landed with
   work beyond its own record while the record is open is `landed`, never
   `ready` (TSK-1038).
-- Each state has one key for programs and one label for people, both in
-  `crates/codeflow-core/src/state_words.json`. Text output of `work next`,
-  `status`, `orient` and `estimate outcomes` prints the label; `--json`, record
-  files and command arguments keep the key. The labels were settled on
-  2026-12-23:
+- Each state has one key for programs and one cf-ui sign and label for people,
+  backed by `ui/look/states.json` and `ui/look/terminal.json` (embedded under
+  `crates/codeflow-core/src/look/` and pinned by a contract test). Text output
+  of `work next`, `status`, `orient`, and `estimate outcomes` prints the sign
+  and label (coloured on a colour terminal when `NO_COLOR` is unset or empty,
+  and in plain ASCII with zero escape bytes otherwise); `--json`, Markdown,
+  record files, and command arguments keep the key:
 
   | Key | Label |
   |---|---|
-  | `ready` | Ready |
+  | `ready` | To do |
   | `active`, in a record `in_progress` | In progress |
-  | `waiting` | Waiting |
-  | `blocked` | Blocked |
-  | `landed` | Merged, not closed |
+  | `waiting` | Waiting for others |
+  | `blocked` | On hold |
+  | `landed` | Merged |
   | `complete` | Done |
   | `cancelled` | Cancelled |
   | `invalid` | Record error |
 
-  The file also holds the labels for boards and agent sessions, which no
-  command prints yet. `status` counts what the records say on its `work (as
-  recorded)` line and the derived states on its `tasks` line, so one word can
-  show two numbers there.
+  `status` counts what the records say on its `work (as recorded)` line and the
+  derived states on its `tasks` line, so one word can show two numbers there.
 - `work claim` fetches, refuses a task a visible branch already carries, and
   pushes `task/TSK-NNN-<slug>` as an advisory claim.
 - Claim selects the live target tip and records its base in Git
@@ -427,6 +434,18 @@ only the sections the transition needs:
 - a `## Blocker` with reason, owner and revisit for a blocked task
 - Closeout lines `- cancelled:` and `- scope:` for a cancelled record
 - a fenced `yaml` acceptance block on completion
+- on reopening a closed task, the removal of its ended `first` mark, which the
+  verb reports; the new text is read back and every other field compared
+  first, and a mark the line edit cannot take out (an explicit `? first` key,
+  an anchor another field uses) refuses the reopen with why
+
+The status verbs and `codeflow work first` check the record's hash, then
+replace the file. Known limit: a save by an editor between that check and the
+replacement can be lost. The window exists for every record CodeFlow writes
+and is not repaired by TSK-1838.
+
+`codeflow work first --by <name>` writes the name the caller gives. CodeFlow
+does not check who that is, and `work next` shows it as "named by the caller".
 
 A complete task can be fixed in one PR:
 
@@ -657,7 +676,10 @@ For active CodeFlow durable work, the flow is on
 
 - one planning change at the breakdown
 - one pull request per task from `task/TSK-NNN-<slug>`
-- reviewed heads landing in small batches with one full gate
+- reviewed heads landing in small checked batches on an integration line
+  (targeted, quick and candidate checks); the long suites run nightly, and
+  every merge to `main` (including a pull request that holds only records)
+  runs the full test on the exact version merged
 - the operator merging `main`
 
 CodeFlow is the natural authority for finite repo-local gated work. Project
@@ -740,8 +762,8 @@ At each batch landing:
 - The primary inspects each landing merge: a clean merge does not reopen
   unit review; a hand-resolved product hunk returns its task to a whole-unit
   review at its new head.
-- The primary runs one full gate on the candidate before the line moves
-  (ADR-0076).
+- The primary checks the candidate, the combined version itself, before
+  the line moves; the members' own checks do not replace that.
 
 Missing seats degrade legibly to solo, and a mid-run failure blocks and
 escalates. Deterministic gates and the human-merged PR remain authoritative.

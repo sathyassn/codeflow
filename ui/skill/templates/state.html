@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: state. It answers: Why do I see nothing, or something old?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/fl-error.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="lanes" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">{{place}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<!-- Keep one of the four. -->
+<section class="cfc-card" data-level="up" data-pad><h1 class="cfc-h3">{{What could not be read}}</h1><ul class="cfc-points"><li><i class="cfc-mark" data-state="failed" role="img" aria-label="Failed"></i><span>{{What failed}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{12:53}}</span></span></li>
+<li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What still works}}</span></li>
+<li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>You see the last good state below</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{as of 11:40}}</span></span></li>
+</ul>
+<span class="cfc-row"><button type="button" class="cfc-btn" data-variant="primary">Try again</button></span></section>
+<div class="cfc-empty"><b>{{Nothing here yet, and why}}</b><p>{{The one next step}}</p><button type="button" class="cfc-btn" data-variant="primary">{{Do the next step}}</button></div>
+<div class="cfc-notice" role="status"><i class="cfc-icon" data-icon="wifi-off" aria-hidden="true"></i><div class="cfc-grow"><b>No connection since {{12:41}}</b><span class="cfc-quiet ">You see the state of that time. The page tries again by itself.</span></div></div>
+<div class="cfc-empty"><i class="cfc-icon" data-icon="lock" aria-hidden="true"></i><b>You may not see this</b><p>{{Why it is closed, who can open it}}</p><button type="button" class="cfc-btn" data-variant="primary">Ask for access</button></div>
+</main>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: status. It answers: How does it stand right now?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/ow-status.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="stack" aria-hidden="true"></span><b>{{Name of the page}}</b><span class="cfc-quiet cfc-grow">{{what, day}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{One of four projects is overdue}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-level="up" data-pad><dl class="cfc-say"><dt>Status</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span>{{What runs, 14 words at most}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="soon">{{until 27 Dec}}</span></span></li>
+<li><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span>{{What was just merged}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{Thu 21:02}}</span></span></li>
+</ul>
+</dd><dt>Waiting for</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span>{{What only the reader can decide}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">{{today, 17:00}}</span></span></li>
+</ul>
+</dd><dt>Upcoming</dt><dd><ul class="cfc-points"><li><i class="cfc-mark" data-state="planned" role="img" aria-label="Planned"></i><span>{{What comes after that}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="later">{{15 Jan}}</span></span></li>
+</ul>
+</dd></dl>
+</section>
+<div class="cfc-cols" data-cols="wide-side" data-align="start"><section class="cfc-card"><div class="cfc-card-h"><div class="cfc-stack" data-gap="s"><span class="cfc-row"><b class="cfc-big">{{78}} %</b><span>of all agreed work is merged or done<br><span class="cfc-quiet ">{{38}} of {{49}} tasks</span></span></span></div></div><div style="padding:0 var(--cf-pad) 14px"><figure class="cfc-prog" data-cfc="progress"><div class="cfc-prog-row"><span>{{Project one}}</span><span class="cfc-stackbar" role="img" aria-label="{{Project one}}: 21 Done, 2 Merged, 1 Ready to merge, 1 In progress, 5 To do, 1 On hold"><i data-k="done" style="--v:21" title="{{Project one}}: 21 done"></i><i data-k="merged" style="--v:2" title="{{Project one}}: 2 merged"></i><i data-k="ready-to-merge" style="--v:1" title="{{Project one}}: 1 ready to merge"></i><i data-k="in-progress" style="--v:1" title="{{Project one}}: 1 in progress"></i><i data-k="to-do" style="--v:5" title="{{Project one}}: 5 to do"></i><i data-k="on-hold" style="--v:1" title="{{Project one}}: 1 on hold"></i></span><span><b class="cfc-strong">23</b> <span class="cfc-quiet">of 31, 74 %</span></span></div><div class="cfc-prog-row"><span>{{Project two}}</span><span class="cfc-stackbar" role="img" aria-label="{{Project two}}: 14 Done, 1 Merged, 1 Needs review, 1 In progress, 2 To do"><i data-k="done" style="--v:14" title="{{Project two}}: 14 done"></i><i data-k="merged" style="--v:1" title="{{Project two}}: 1 merged"></i><i data-k="needs-review" style="--v:1" title="{{Project two}}: 1 needs review"></i><i data-k="in-progress" style="--v:1" title="{{Project two}}: 1 in progress"></i><i data-k="to-do" style="--v:2" title="{{Project two}}: 2 to do"></i></span><span><b class="cfc-strong">15</b> <span class="cfc-quiet">of 19, 79 %</span></span></div><figcaption class="cfc-key"><span><i data-k="done"></i>Done <b>35</b></span><span><i data-k="merged"></i>Merged <b>3</b></span><span><i data-k="ready-to-merge"></i>Ready to merge <b>1</b></span><span><i data-k="needs-review"></i>Needs review <b>1</b></span><span><i data-k="in-progress"></i>In progress <b>2</b></span><span><i data-k="to-do"></i>To do <b>7</b></span><span><i data-k="on-hold"></i>On hold <b>1</b></span></figcaption><p class="cfc-small cfc-quiet">Each task counts once. {{3}} cancelled tasks are not included.</p><details class="cfc-twin"><summary>Show as table</summary><div class="cfc-scroll"><table class="cfc-tbl"><caption class="cfc-vh">The same numbers</caption><thead><tr><th scope="col">Project</th><th scope="col" data-num>Done</th><th scope="col" data-num>Merged</th><th scope="col" data-num>Ready to merge</th><th scope="col" data-num>Needs review</th><th scope="col" data-num>In progress</th><th scope="col" data-num>To do</th><th scope="col" data-num>On hold</th><th scope="col" data-num>All</th></tr>
+</thead><tbody><tr><th scope="row">{{Project one}}</th><td data-num>21</td><td data-num>2</td><td data-num>1</td><td data-num>0</td><td data-num>1</td><td data-num>5</td><td data-num>1</td><td data-num>31</td></tr>
+<tr><th scope="row">{{Project two}}</th><td data-num>14</td><td data-num>1</td><td data-num>0</td><td data-num>1</td><td data-num>1</td><td data-num>2</td><td data-num>0</td><td data-num>19</td></tr>
+</tbody></table>
+</div></details>
+</figure>
+</div></section>
+<section class="cfc-card" data-pad><figure class="cfc-fig"><figcaption><span class="cfc-row"><b class="cfc-big">{{12}}</b><span>tasks merged<small style="display:block">{{in 3 days, 2 of them today}}</small></span></span></figcaption><div class="cfc-days" role="img" aria-label="Tasks merged: 4, 6, 2"><span>4<i style="--v:38"></i>23</span><span>6<i style="--v:57"></i>24</span><span>2<i style="--v:19"></i>25</span></div><details class="cfc-twin"><summary>Show as table</summary><div class="cfc-scroll"><table class="cfc-tbl"><caption class="cfc-vh">Tasks merged</caption><thead><tr><th scope="col">Day</th><th scope="col" data-num>Tasks merged</th></tr>
+</thead><tbody><tr><th scope="row">23 Dec</th><td data-num>4</td></tr>
+<tr><th scope="row">24 Dec</th><td data-num>6</td></tr>
+<tr><th scope="row">25 Dec</th><td data-num>2</td></tr>
+</tbody></table>
+</div></details>
+</figure>
+</section>
+</div>
+<section class="cfc-card" data-level="flat"><div class="cfc-card-h"><h2>Checks passed</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i><span class="cfc-grow"><b>{{What was checked}}</b><small>{{the result}}</small></span><span class="cfc-quiet ">{{today, 09:40}}</span></li>
+</ul>
+</section>
+<section class="cfc-card" data-level="flat"><div class="cfc-card-h"><h2>Data sources</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="git-branch" aria-hidden="true"></i><span class="cfc-grow"><b>{{Repository or source}}</b><small>{{what was read}}</small></span><span class="cfc-fresh"><i class="cfc-icon" data-icon="refresh-cw" aria-hidden="true"></i>{{own Git}} {{12:54}}</span></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 import { installedChrome, playwrightBuild } from "./browser-executables.mjs";
-import { engineOptions } from "./browser-start.mjs";
+import { engineOptions, isNotRun, notRunLine, NOT_RUN_EXIT, startBrowserProfile } from "./browser-start.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const binary = codeflowBinary(repo);
@@ -21,6 +21,7 @@ const engines = {
 const selected = process.env.CF_PRESENT_ENGINES?.split(",") ?? Object.keys(engines);
 const widths = process.env.CF_PRESENT_WIDTHS?.split(",").map(Number) ?? [1280,375];
 const results = [];
+const notRun = [];
 const manifest = JSON.parse(await readFile(join(repo,"crates/codeflow-present/assets/manifest.json"),"utf8"));
 for (const engine of selected) for (const width of widths) {
   const root = await mkdtemp(join(evidence,`${engine}-${width}-`));
@@ -47,7 +48,7 @@ for (const engine of selected) for (const width of widths) {
     const bootstrap = opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];
     assert.ok(id && bootstrap,opened);
     const [browser, executablePath] = engines[engine];
-    context = await browser.launchPersistentContext(join(root,"profile"),{executablePath,headless:true,viewport:{width,height:900},...await engineOptions(engine,root)});
+    context = await startBrowserProfile(browser,join(root,"profile"),{executablePath,viewport:{width,height:900},...await engineOptions(engine,root)});
     const page = context.pages()[0] ?? await context.newPage();
     const errors=[]; page.on("pageerror",e => { errors.push(e.message); console.error(`${engine} page error: ${e.message}`); });
     const requestedAssets = new Map();
@@ -147,6 +148,7 @@ for (const engine of selected) for (const width of widths) {
     results.push({assets,encodedBytes,engine,version:context.browser()?.version() ?? "persistent",width,checks:12,session:id});
     console.log(`${engine} ${width}px: 12 checks passed; open, comment, answer, reply, reopen, diff, carry, reload, delete, revision, route refusal, layout`);
   } catch(error) {
+    if (isNotRun(error)) { notRun.push(`${engine} ${width}px`); continue; }
     if (context) { const page = context.pages()[0]; if (page) await page.screenshot({path:join(evidence,`${engine}-${width}-failure.png`),fullPage:true}).catch(()=>{}); }
     throw error;
   } finally {
@@ -156,4 +158,5 @@ for (const engine of selected) for (const width of widths) {
   }
 }
 await writeFile(join(evidence,"results.json"),JSON.stringify(results,null,2)+"\n");
-console.log(`Conversation journey: ${results.length} engine/width runs passed`);
+if (notRun.length) { process.stdout.write(notRunLine(notRun,results.length)); process.exitCode = NOT_RUN_EXIT; }
+else console.log(`Conversation journey: ${results.length} engine/width runs passed`);

@@ -72,6 +72,13 @@ impl PolicyLevel {
         matches!(self, Self::Block | Self::Warn)
     }
 
+    /// Whether this is `warn`, the default of a level written only when
+    /// it differs.
+    #[must_use]
+    pub fn is_warn(&self) -> bool {
+        *self == Self::Warn
+    }
+
     /// The lower of two levels, in the order block, warn, allow, off.
     #[must_use]
     pub fn lower(self, other: Self) -> Self {
@@ -562,10 +569,11 @@ pub struct GitPolicy {
     /// Whether one pull request names one task: more than one `Task:` line or
     /// task id, a line that differs from the task the branch carries, or
     /// another new task record than its own. Accepts `block` or `warn`;
-    /// default `warn`. At `warn` the other checks judge the pull request by
-    /// the branch's task, else by the first one named, so none is skipped.
-    /// Read it through [`GitPolicy::pr_one_task_level`]. The shipped policy
-    /// file does not list it, so an older binary never meets the key.
+    /// built-in default `warn` for existing files that omit the key, while the
+    /// shipped policy sets `block` for new projects. At `warn` the other
+    /// checks judge the pull request by the branch's task, else by the first
+    /// one named, so none is skipped. Read it through
+    /// [`GitPolicy::pr_one_task_level`].
     pub pr_one_task: PolicyLevel,
     /// Minimum impact level for incompatibility (major by default).
     /// Pre-1.0 projects can explicitly choose minor.
@@ -591,13 +599,8 @@ pub struct GitPolicy {
     /// shipped policy file does not list it, so an older binary never meets
     /// the key.
     pub pr_body_max_words: u32,
-    /// The level of the adjustable work-record rules of SPC-013 R-80: the
-    /// acceptance block bound to the reviewed commit and the journey
-    /// criterion for adopter-facing ranges. Accepts `block` or `warn` only;
-    /// `off` does not exist (R-81). Default `block`. The transition rules
-    /// (Blocker, cancellation, acceptance block on completion) always block
-    /// and are not governed by this key. Read it through
-    /// [`GitPolicy::work_records_level`].
+    /// The level of CI's evidence check for tasks serving an epic journey.
+    /// Read it through [`GitPolicy::work_records_level`].
     pub work_records: PolicyLevel,
     /// The level of the planning checks `work start` and `codeflow ci` run
     /// once per task, on any work prefix (TSK-133): the visible workgraph is
@@ -685,6 +688,10 @@ pub struct GitPolicy {
     /// --hard`, `clean`, `stash drop`), judged by git-guard (TSK-172).
     /// Default `block`.
     pub discard_uncommitted: PolicyLevel,
+    /// A native file edit in another checkout of the same repository, judged
+    /// by edit-guard. Default `warn`: 4.3.1 had no such rule, so an update
+    /// refuses nothing new.
+    pub other_checkout_writes: PolicyLevel,
     /// Unsupported legacy key; discard checks do not read this list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clean_regenerable: Option<Vec<String>>,
@@ -859,6 +866,7 @@ impl Default for GitPolicy {
             security_review: PolicyLevel::Warn,
             dep_audit: PolicyLevel::Warn,
             discard_uncommitted: PolicyLevel::Block,
+            other_checkout_writes: PolicyLevel::Warn,
             clean_regenerable: None,
         }
     }
@@ -1134,6 +1142,14 @@ pub struct SecuritySection {
     /// operator's choice, applies the line's rule and verifies nothing.
     #[serde(skip_serializing_if = "TextGuard::is_strict")]
     pub text_guard: TextGuard,
+    /// Commands that end programs by name or pattern (`pkill`, `killall`,
+    /// `kill` given numbers from `pgrep`, `pidof` or `xargs`), which can end
+    /// the programs of every other session of the same account (TSK-1830).
+    /// Default `warn`, also when the key is absent: 4.3.1 had no such rule, so
+    /// an update refuses nothing new. The default policy does not write it,
+    /// so an older binary never meets the key.
+    #[serde(skip_serializing_if = "PolicyLevel::is_warn")]
+    pub process_kill: PolicyLevel,
 }
 
 /// The `security.text_guard` values.
@@ -1171,6 +1187,7 @@ impl Default for SecuritySection {
             sandbox_retry: None,
             sandbox_retry_allow: None,
             text_guard: TextGuard::Strict,
+            process_kill: PolicyLevel::Warn,
         }
     }
 }
@@ -1612,6 +1629,8 @@ mod tests {
         assert_eq!(from_asset.git.pr_sections, defaults.pr_sections);
         assert_eq!(from_asset.git.pr_release_impact, defaults.pr_release_impact);
         assert_eq!(from_asset.git.pr_summary, defaults.pr_summary);
+        assert_eq!(from_asset.git.pr_one_task, PolicyLevel::Block);
+        assert_eq!(defaults.pr_one_task, PolicyLevel::Warn);
         assert_eq!(from_asset.git.pr_breaking_level, defaults.pr_breaking_level);
         // Release impact is conditional even in an older installed four-section
         // policy. WP2 removes it from the scaffold; the unconditional list is

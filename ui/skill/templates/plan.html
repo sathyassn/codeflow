@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/plan.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: plan. It answers: In which order, how large, by which day?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/cf-plan.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="peak" aria-hidden="true"></span><b>{{Plan}}</b><span class="cfc-quiet cfc-grow">{{name}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{What we get, in how many steps, by which day}}</h1><p class="cfc-quiet">{{Each step is of use alone}}</p></div>
+<section class="cfc-card" data-level="up"><div class="cfc-card-h"><h2>Needs you</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span class="cfc-grow"><b>{{What you must decide}}</b><small>{{which step waits for it}}</small></span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">{{today, 17:00}}</span></span></li>
+</ul>
+</section>
+<section class="cfc-card" data-pad><ol class="cfc-plan" style="--most:3"><li><span class="cfc-quiet">Step 1</span><b>{{What is done after it}}</b><div class="cfc-cells" role="img" aria-label="{{3 days, all done}}"><i data-k="done"></i><i data-k="done"></i><i data-k="done"></i></div><span class="cfc-chip" data-state="merged"><i class="cfc-mark" data-state="merged" aria-hidden="true"></i>Merged</span></li>
+<li><span class="cfc-quiet">Step 2</span><b>{{What is done after it}}</b><div class="cfc-cells" role="img" aria-label="{{3 days, 1 done, one is today}}"><i data-k="done"></i><i data-k="now"></i><i></i></div><span class="cfc-date" data-due="soon">{{27 Dec}}</span></li>
+<li><span class="cfc-quiet">Step 3</span><b>{{What is done after it}}<small>{{needs step 2}}</small></b><div class="cfc-cells" role="img" aria-label="{{2 days, none done}}"><i></i><i></i></div><span class="cfc-chip" data-state="overdue"><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i>{{2 days overdue, now 5 Jan}}</span></li>
+</ol>
+<p class="cfc-small cfc-quiet">One cell is one working day. Filled is done, the tall blue one is today.</p></section>
+<section class="cfc-card"><div class="cfc-card-h"><h2>Risks for the date</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i><span class="cfc-grow"><b>{{What may go wrong}}</b><small>{{what then happens to the day}}</small></span></li>
+</ul>
+</section>
+<details class="cfc-fold" id="chosen"><summary><b>Decisions made</b><span class="cfc-count">{{1}}</span></summary><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What was decided, and why}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{day}}</span></span></li>
+</ul>
+</div></details>
+<details class="cfc-fold" id="more"><summary><b>Not included</b><span class="cfc-count">{{2}}</span></summary><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>{{What we leave out, and why}}</span></li>
+</ul>
+</div></details>
+</main>
+</body>
+</html>

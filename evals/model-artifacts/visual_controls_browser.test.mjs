@@ -15,7 +15,7 @@ import test from "node:test";
 import { controls, declarationOf, fixtureOf, grammar, methodAnswer, methodControls, prepare } from "./visual_controls.mjs";
 
 const { chromium } = await import(new URL("../../docs-portal/node_modules/@playwright/test/index.mjs", import.meta.url));
-const { hardenedChildEnvironment } = await import(new URL("../../docs-portal/scripts/process-environment.mjs", import.meta.url));
+const { browserPart, startBrowser } = await import(new URL("../../docs-portal/scripts/process-environment.mjs", import.meta.url));
 
 const styles = new URL("../../docs-portal/src/styles/", import.meta.url);
 const css = (await Promise.all(["utility-tokens.css", "portal.css", "figure-roles.css", "figure.css"].map((name) => readFile(new URL(name, styles), "utf8")))).join("\n");
@@ -31,8 +31,8 @@ async function probe(page, html) {
   return observed;
 }
 
-test("every control fails exactly the figure rules recorded for it", { skip: process.platform === "win32", timeout: 600_000 }, async () => {
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+test("every control fails exactly the figure rules recorded for it", { skip: process.platform === "win32", timeout: 600_000 }, browserPart(async () => {
+  const browser = await startBrowser("chromium", chromium);
   const outcome = {};
   const expected = {};
   try {
@@ -65,4 +65,4 @@ test("every control fails exactly the figure rules recorded for it", { skip: pro
   assert.equal(Object.keys(outcome).length, Object.values(controls.cases).flat().length + 5);
   assert.ok(Object.values(outcome).some((rules) => rules.length > 0), "no control failed any rule");
   assert.deepEqual(outcome, expected);
-});
+}));

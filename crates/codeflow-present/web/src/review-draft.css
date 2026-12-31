@@ -1,0 +1,12 @@
+.cf-other-window,
+.cf-not-saved {
+  margin-bottom: calc(1.5 * var(--cf-space-1));
+}
+
+.cf-not-saved__text {
+  margin: var(--cf-space-1) 0;
+  white-space: pre-wrap;
+  font: inherit;
+  max-height: calc(10 * var(--cf-fs-body));
+  overflow: auto;
+}

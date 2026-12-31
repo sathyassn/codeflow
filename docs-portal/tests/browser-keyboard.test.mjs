@@ -3,16 +3,16 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { focusTargetByKeyboard } from "../scripts/browser-verify.mjs";
-import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
+import { browserPart, launchEngine, startBrowser } from "../scripts/process-environment.mjs";
 import { PORTAL_ACCENT_BACKGROUNDS, renderPrimitiveTokenCss, validatePrimitiveTokens } from "../scripts/lib.mjs";
 
-test("custom accents reach rendered utility consumers across skins and appearances", async () => {
+test("custom accents reach rendered utility consumers across skins and appearances", browserPart(async () => {
   const tokens = { schema_version: 1, light: { accent: "#005f56" }, dark: { accent: "#72e2cf" } };
   validatePrimitiveTokens(tokens, "signal");
   const css = await readFile(new URL("../src/styles/utility-tokens.css", import.meta.url), "utf8")
     + await readFile(new URL("../src/styles/portal.css", import.meta.url), "utf8")
     + renderPrimitiveTokenCss(tokens);
-  const browser = await chromium.launch({ headless: true, env: hardenedChildEnvironment() });
+  const browser = await startBrowser("chromium", chromium);
   try {
     const page = await browser.newPage();
     await page.setContent(`<style>${css}</style><a id="link" style="color:var(--sl-color-text-accent)">Source</a><span id="strong" style="color:var(--cf-accent-strong)">Emphasis</span>`);
@@ -35,10 +35,10 @@ test("custom accents reach rendered utility consumers across skins and appearanc
       }
     }
   } finally { await browser.close(); }
-});
+}));
 
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
-  test(`${name}: bounded keyboard qualification uses the real skip link`, { timeout: 120_000 }, async (t) => {
+  test(`${name}: bounded keyboard qualification uses the real skip link`, { timeout: 120_000 }, browserPart(async (t) => {
     const { browser, close } = await launchEngine(name, engine);
     try {
       for (const reachable of [true, false]) {
@@ -57,5 +57,5 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
         });
       }
     } finally { await close(); }
-  });
+  }));
 }

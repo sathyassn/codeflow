@@ -142,13 +142,13 @@ fn policy_show_flags_invalid_values_and_exits_one() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("INVALID  git.commit_ticket_required"),
+        stdout.contains("x Invalid  git.commit_ticket_required"),
         "{stdout}"
     );
     // The consequence is stated loudly: enforcement refuses the whole file
     // (issue 79 AC-10); it never falls back to the built-in defaults.
     assert!(
-        stdout.contains("DOES NOT PARSE — enforcement refuses this policy"),
+        stdout.contains("does not parse; enforcement refuses this policy"),
         "{stdout}"
     );
     assert!(

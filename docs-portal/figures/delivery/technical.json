@@ -28,12 +28,12 @@
     ],
     "facts": [
       {
-        "claim": "work start checks that the record exists and is anchored",
+        "claim": "work start checks that the record is in the epic's planning change or at the head of its own standalone branch",
         "source": "docs/delivery.md#technical",
         "derive": "the Start row",
         "check": {
           "kind": "contains",
-          "text": "| Start | The task record exists and is anchored"
+          "text": "| Start | The task record is in the epic's planning change or at the head of its own standalone branch."
         },
         "value": true
       },
@@ -50,7 +50,7 @@
       {
         "claim": "a red batch gate is diagnosed before any member is dropped",
         "source": "docs/delivery.md#technical",
-        "derive": "the Batch gate row",
+        "derive": "the Batch landing row",
         "check": {
           "kind": "contains",
           "text": "A red gate is diagnosed before any member is dropped"
@@ -430,7 +430,7 @@
         [
           "todo",
           "in progress",
-          "`codeflow work claim` and `codeflow work start`, after the record is anchored and predecessors are complete"
+          "`codeflow work claim` and `codeflow work start`, after the record is in the epic's planning change or on its own standalone branch and each predecessor's accepted change has reached the start branch"
         ],
         [
           "in progress",

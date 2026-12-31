@@ -70,6 +70,8 @@ enum PresentCommand {
     /// List presentation sessions for this project.
     List,
     /// Reopen an active presentation session.
+    ///
+    /// A closed session that holds an unsent draft is opened again.
     Show {
         session_id: String,
         /// Print the session endpoint and profile without launching.
@@ -169,7 +171,7 @@ enum ResponsesCommand {
         form: Option<String>,
         #[arg(long, value_parser = ["pending", "delivered", "acknowledged"])]
         status: Option<String>,
-        #[arg(long, value_parser = ["review", "answer", "amendment", "reopen", "tombstone"])]
+        #[arg(long, value_parser = ["review", "answer", "amendment", "reopen", "tombstone", "session_reopened"])]
         kind: Option<String>,
     },
 }
@@ -260,6 +262,7 @@ fn run_inner(command: &PresentCommand) -> codeflow_present::Result<i32> {
                     "amendment" => EventKind::Amendment,
                     "reopen" => EventKind::Reopen,
                     "tombstone" => EventKind::Tombstone,
+                    "session_reopened" => EventKind::SessionReopened,
                     _ => unreachable!("clap validates kinds"),
                 }),
             };
@@ -563,6 +566,15 @@ fn open(store: &SessionStore, document: &Path, no_launch: bool) -> codeflow_pres
 }
 
 fn show(store: &SessionStore, id: Uuid, no_launch: bool) -> codeflow_present::Result<()> {
+    let service_exit_wait = Duration::from_secs(limits::SERVICE_EXIT_WAIT_SECONDS);
+    // A closed review that holds an unsent draft opens again, so the
+    // reviewer finds the draft and can send it; the agent sees a
+    // `session_reopened` event (A1). Wait for any closing service (for
+    // example after owner exit) to drop its `.service.lock` lease while the
+    // session is still closed so starting a fresh service never races it.
+    if store.reopen_for_draft_after_exit(id, service_exit_wait)? {
+        eprintln!("session {id} was closed with an unsent draft; it is open again");
+    }
     let session = store.load(id)?;
     if session.status != SessionStatus::Active {
         println_block!(codeflow_core::git::TextBlock::json(
@@ -576,6 +588,11 @@ fn show(store: &SessionStore, id: Uuid, no_launch: bool) -> codeflow_present::Re
         _ => unreachable!("validated sessions cannot contain partial service identity"),
     };
     if !healthy {
+        if !store.wait_for_service_exit(id, service_exit_wait)? {
+            return Err(PresentError::ServiceUnavailable(format!(
+                "presentation session {id} already has a running service"
+            )));
+        }
         if let Some(instance_id) = session.service_instance {
             let lease = store.acquire_service_lease(id)?;
             drop(lease);
@@ -1104,6 +1121,7 @@ fn exit_code(error: &PresentError) -> i32 {
         PresentError::UnsafePath(_) | PresentError::CorruptState(_) => 5,
         PresentError::RevisionConflict { .. } => 8,
         PresentError::SessionClosed(_)
+        | PresentError::OtherWindow
         | PresentError::PartialCleanup { .. }
         | PresentError::StateRootUnavailable { .. }
         | PresentError::Io { .. } => 1,

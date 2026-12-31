@@ -16,6 +16,8 @@
 
 use std::path::{Path, PathBuf};
 
+use codeflow_core::scaffold::{DirSource, ScaffoldManifest, UiConfig};
+
 /// The two shipped skill source roots, relative to the repo root.
 const SHIPPED_SKILL_ROOTS: [&str; 2] = ["assets/base/claude/skills", "assets/base/agents/skills"];
 
@@ -74,6 +76,10 @@ fn read(path: &Path) -> Vec<u8> {
 #[test]
 fn dogfood_skills_match_shipped_scaffold() {
     let root = repo_root();
+    let base = root.join("assets/base");
+    let manifest =
+        ScaffoldManifest::load(&DirSource::new(root.join("assets"))).expect("manifest loads");
+    let ui = UiConfig::load(&root).expect("project ui config loads");
     let mut seen: Vec<String> = Vec::new();
 
     for shipped_root in SHIPPED_SKILL_ROOTS {
@@ -95,6 +101,42 @@ fn dogfood_skills_match_shipped_scaffold() {
                 shipped_files.iter().any(|f| f == "SKILL.md"),
                 "{shipped_root}/{name} has no SKILL.md"
             );
+
+            // Optional UI-part skills (for example `cf-ui`) install only when
+            // `[ui] parts` enables them, and follow their manifest layout
+            // (short pointers in both agent trees, shared body under `.codeflow/ui/`).
+            let skill_src_prefix = format!(
+                "{}/{name}/",
+                shipped_root.trim_start_matches("assets/base/")
+            );
+            let claude_prefix = format!(".claude/skills/{name}/");
+            let agents_prefix = format!(".agents/skills/{name}/");
+            let skill_entries: Vec<_> = manifest
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.src.starts_with(&skill_src_prefix)
+                        || entry.dest.starts_with(&claude_prefix)
+                        || entry.dest.starts_with(&agents_prefix)
+                })
+                .collect();
+            if !skill_entries.is_empty()
+                && skill_entries.iter().all(|entry| !entry.ui_parts.is_empty())
+            {
+                for entry in skill_entries {
+                    if !entry.applies_for_ui(&ui) {
+                        continue;
+                    }
+                    assert_eq!(
+                        read(&base.join(&entry.src)),
+                        read(&root.join(&entry.dest)),
+                        "{} drifted from assets/base/{}",
+                        entry.dest,
+                        entry.src
+                    );
+                }
+                continue;
+            }
 
             for deployed_root in [".claude/skills", ".agents/skills"] {
                 let deployed_dir = root.join(deployed_root).join(&name);

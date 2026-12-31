@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A ticket is paid once, also when the network drops, Explained</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>Explained</b><span class="cfc-quiet cfc-grow">How a ticket is paid once</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">A ticket is paid once, also when the network drops</h1><p class="cfc-quiet">If the phone asks again with the same order number, it gets the same ticket.</p></div><section class="cfc-card" data-level="up" data-pad><figure class="cfc-fig"><svg viewBox="0 0 640 190" style="--fig:640px" role="img" aria-label="The phone sends order 118 to the server. The server asks its list: is 118 paid? If no, it charges the card and writes it down. If yes, it returns the first ticket."><g><rect class="nd" x="6" y="66" width="120" height="54" rx="12"/><text x="66" y="98" text-anchor="middle">Phone</text><path class="ar" d="M130 93H222m-8-6 8 6-8 6"/><text x="176" y="82" text-anchor="middle" class="q">order 118</text><path class="nd" d="M290 42l58 51-58 51-58-51z" style="stroke:var(--cf-accent);stroke-width:2.25"/><text x="290" y="90" text-anchor="middle">Paid</text><text x="290" y="107" text-anchor="middle">before?</text><path class="ar" d="M322 66 C350 34 380 34 414 34m-8-6 8 6-8 6"/><text x="372" y="24" text-anchor="middle" class="q">no</text><rect class="nd" x="418" y="8" width="210" height="52" rx="12"/><text x="523" y="39" text-anchor="middle">Charge, then write 118 down</text><path class="ar" d="M322 120 C350 154 380 154 414 154m-8-6 8 6-8 6"/><text x="372" y="172" text-anchor="middle" class="q">yes</text><rect class="nd" x="418" y="128" width="210" height="52" rx="12"/><text x="523" y="159" text-anchor="middle">Give the first ticket again</text></g></svg><details class="cfc-twin"><summary>Show as table</summary><div class="cfc-scroll"><table class="cfc-tbl"><caption class="cfc-vh">The same in words</caption><thead><tr><th scope="col">Order 118</th><th scope="col">What happens</th></tr>
+</thead><tbody><tr><th scope="row">new</th><td>the card is charged, 118 is written down</td></tr>
+<tr><th scope="row">known</th><td>the first ticket is given again</td></tr>
+</tbody></table>
+</div></details>
+</figure>
+</section>
+<div class="cfc-cols" data-cols="3"><div class="cfc-card" data-pad data-level="flat"><b class="cfc-strong">Without it</b><span>The phone asks twice, the card pays twice</span></div><div class="cfc-card" data-pad data-level="flat"><b class="cfc-strong">The rule</b><span>Same order number, same answer</span></div><div class="cfc-card" data-pad data-level="flat"><b class="cfc-strong">The limit</b><span>Numbers are kept for 30 days</span></div></div>
+</main>
+</body>
+</html>

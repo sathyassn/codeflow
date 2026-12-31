@@ -1,0 +1,155 @@
+{
+ "schema": "cf-work/1",
+ "now": "2026-12-25T12:54:00",
+ "projects": [
+  {
+   "key": "app",
+   "name": "Ferry app",
+   "source": "records",
+   "from": "own Git",
+   "asOf": "2026-12-25T12:54:00",
+   "dropped": 2,
+   "people": false
+  }
+ ],
+ "epics": [
+  {
+   "id": "EPC-004",
+   "p": "Ferry app",
+   "t": "Buy a ticket",
+   "s": "in-progress",
+   "target": {
+    "date": "2027-01-15",
+    "label": "target"
+   }
+  }
+ ],
+ "tasks": [
+  {
+   "id": "FER-118",
+   "p": "Ferry app",
+   "t": "Pay with a saved card",
+   "st": "in-progress",
+   "e": "EPC-004",
+   "pr": "high",
+   "q": 1,
+   "due": "2027-01-05"
+  },
+  {
+   "id": "FER-121",
+   "p": "Ferry app",
+   "t": "Show the ticket without a network",
+   "st": "in-progress",
+   "e": "EPC-004",
+   "pr": "normal",
+   "q": 2,
+   "due": "2026-12-27"
+  },
+  {
+   "id": "FER-097",
+   "p": "Ferry app",
+   "t": "Refund within one day",
+   "st": "in-progress",
+   "pr": "critical",
+   "q": 4,
+   "due": "2026-12-21"
+  },
+  {
+   "id": "FER-126",
+   "p": "Ferry app",
+   "t": "Show the price for a child",
+   "st": "to-do",
+   "pr": "normal",
+   "q": 5,
+   "due": "2026-12-25"
+  },
+  {
+   "id": "FER-124",
+   "p": "Ferry app",
+   "t": "Send a ticket by mail",
+   "st": "to-do",
+   "e": "EPC-004",
+   "pr": "low",
+   "q": 8,
+   "due": "2027-01-02"
+  },
+  {
+   "id": "FER-128",
+   "p": "Ferry app",
+   "t": "Buy tickets for a group",
+   "st": "to-do",
+   "e": "EPC-004",
+   "q": 12
+  },
+  {
+   "id": "FER-133",
+   "p": "Ferry app",
+   "t": "Show the winter times",
+   "st": "to-do",
+   "pr": "normal",
+   "q": 9,
+   "due": "2027-01-08"
+  },
+  {
+   "id": "FER-130",
+   "p": "Ferry app",
+   "t": "Refund a whole family at once",
+   "st": "on-hold",
+   "pr": "low",
+   "due": "2027-01-12",
+   "f": "waiting for the card service"
+  },
+  {
+   "id": "FER-135",
+   "p": "Ferry app",
+   "t": "Pay with a gift card",
+   "st": "on-hold",
+   "e": "EPC-004",
+   "pr": "low"
+  },
+  {
+   "id": "FER-101",
+   "p": "Ferry app",
+   "t": "Buy a ticket on the phone",
+   "st": "merged",
+   "e": "EPC-004",
+   "pr": "critical",
+   "m": "2026-12-25"
+  },
+  {
+   "id": "FER-122",
+   "p": "Ferry app",
+   "t": "Read prices from the one table",
+   "st": "merged",
+   "pr": "normal",
+   "m": "2026-12-22"
+  }
+ ],
+ "flow": {
+  "days": [
+   "2026-12-24",
+   "2026-12-25"
+  ],
+  "main": {
+   "Ferry app": [
+    0,
+    1
+   ]
+  },
+  "here": {
+   "Ferry app": [
+    1,
+    0
+   ]
+  },
+  "merges": {
+   "Ferry app": [
+    0,
+    1
+   ]
+  },
+  "last": {},
+  "unread": {}
+ },
+ "results": []
+}

@@ -1400,7 +1400,7 @@ fn quality_contract_pins_evidence_coverage_and_ui() {
         "failing or missing gate cannot be overridden by model consensus",
         "A **gate** is the verification check",
         "missing *job* evidence, not a failed check",
-        // TSK-184: one parallel field list; the batch candidate is gated once.
+        // TSK-184: one parallel field list; the full gate is not per batch.
         "PARALLEL_TASKS:",
         "OWNER_BRANCH_WORKTREE:",
         "HOTSPOT_OWNER:",
@@ -1888,9 +1888,9 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D23 failed cycle", "A cycle that introduces an attributable regression is a failed cycle.", TSK131_FINDINGS),
     ("D23 gates unchanged", "The required gates and the [completion](completion.md) section are unchanged.", TSK131_FINDINGS),
     // ADR-0076, note of 2026-12-23: one review, one repair, one check of the
-    // repair; what is left is cut out or goes out with an owner and a date.
+    // repair; what is left is cut out or goes out with an owner, a date and a follow-up task.
     ("D23 one repair", "A unit gets one review, one repair and one check of the repair.", TSK131_FINDINGS),
-    ("D23 fault left", "If the check still finds a material fault, the work is cut smaller, or it goes out with an owner and a date for the repair.", TSK131_FINDINGS),
+    ("D23 fault left", "If the check still finds a material fault, the work is cut smaller, or it goes out with an owner, a date and a follow-up task for the repair.", TSK131_FINDINGS),
     ("D23 still holds", "A fault in privacy or security, or one that loses data, still holds the merge.", TSK131_FINDINGS),
     ("D23 never silent", "Never accept a fault silently: the choice and its reason go in the findings record.", TSK131_FINDINGS),
     ("D23 develop", "That is one review, one repair and one check of the repair.", TSK131_DEVELOP),
@@ -2261,9 +2261,9 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
         "Understand it first, then decide.",
         "Never weaken a test to make it pass.",
         "A security fault, data loss or harm to customer data always blocks.",
-        "fix now, ship and fix by a named date, or change the requirement.",
-        "it gets a task with an owner and a date, and one plain line in the pull request",
-        "A check that ran nowhere on this version is still owed, with an owner and a date.",
+        "fix now, ship and fix in a named follow-up task by a named date, or change the requirement.",
+        "it gets one follow-up task with an owner and a date, and one plain line in the pull request",
+        "A check that ran nowhere on this version is still owed, with an owner, a date and a follow-up task.",
         "until then point 6 applies.",
         "the merge of the part it touches waits from the start",
         "Never run the same thing again unchanged.",
@@ -2661,32 +2661,16 @@ const GUARD_PLANES: [&str; 4] = [
     "configured remote branch protection",
 ];
 
-/// The contract surfaces that inventory the guard planes: the git rules
-/// reference every tier installs (the minimal CLAUDE contract points there)
-/// and the manifest.
-const PLANE_INVENTORY_FILES: [&str; 2] = [
-    "assets/base/rules/git-rules.md",
-    "assets/base/scaffold-manifest.toml",
-];
-
 /// DEFECT 3 (positive): `.grok/hooks/` is inventoried inside the in-session
 /// guard plane, alongside `.claude/settings.json` and the `.codex/` starter.
 #[test]
 fn grok_hooks_join_the_in_session_plane_rather_than_adding_one() {
-    for path in PLANE_INVENTORY_FILES {
-        let text = normalize_whitespace(&read(path));
+    let text = normalize_whitespace(&read("assets/base/rules/git-rules.md"));
+    for wiring in [".grok/hooks/", ".claude/settings.json", ".codex/"] {
         assert!(
-            text.contains(".grok/hooks/"),
-            "{path}: in-session guard inventory omits .grok/hooks/"
+            text.contains(wiring),
+            "git rules omit in-session guard wiring {wiring}"
         );
-        // The in-session plane's three wirings are named together, so a reader
-        // cannot mistake Grok for a plane of its own.
-        for sibling in [".claude/settings.json", ".codex/"] {
-            assert!(
-                text.contains(sibling),
-                "{path}: in-session guard inventory omits {sibling}"
-            );
-        }
     }
     let minimal = normalize_whitespace(&read("assets/base/CLAUDE.minimal.md.tmpl"));
     assert!(

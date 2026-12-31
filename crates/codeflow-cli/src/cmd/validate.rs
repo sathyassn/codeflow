@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use codeflow_core::hooks::policy_schema;
+use codeflow_core::remedy::Finding;
 use codeflow_core::validate::docs::lint_docs;
 use codeflow_core::validate::portal::{validate_portal_with, LookupInputs};
 use codeflow_core::validate::{
@@ -40,25 +41,52 @@ pub fn run(args: &ValidateArgs) -> i32 {
         }
     };
     let mut failed = false;
+    let mut warnings = Vec::new();
 
-    failed |= !validate_policy(&root);
+    failed |= !validate_policy(&root, args.docs.then_some(&mut warnings));
     if let Some(portal) = &args.portal {
         failed |= !run_portal_validation(&root, portal);
         if args.docs {
-            failed |= !run_docs_lint(&root);
+            failed |= !run_docs_lint(&root, &mut warnings);
         }
     } else if args.docs && args.path.is_none() {
-        failed |= !run_workgraph_validation(&root);
+        failed |= !run_workgraph_validation(&root, &mut warnings);
         if let Some(since) = &args.since {
-            failed |= !run_transition_validation(&root, since);
+            failed |= !run_transition_validation(&root, since, Some(&mut warnings));
         }
     } else if let Some(since) = &args.since {
-        failed |= !validate_records(&root, None);
-        failed |= !run_transition_validation(&root, since);
+        failed |= !validate_records(&root, None, None);
+        failed |= !run_transition_validation(&root, since, None);
     } else {
-        failed |= !validate_records(&root, args.path.as_deref());
+        failed |= !validate_records(
+            &root,
+            args.path.as_deref(),
+            args.docs.then_some(&mut warnings),
+        );
         if args.docs {
-            failed |= !run_docs_lint(&root);
+            failed |= !run_docs_lint(&root, &mut warnings);
+        }
+    }
+
+    if args.path.is_none() && args.portal.is_none() {
+        // Notes only: a wrong state never fails validate (TSK-1859).
+        super::work_settle::validate_step(&root);
+    }
+
+    if args.docs {
+        warnings.sort_by(Finding::by_text);
+        warnings.dedup();
+        for warning in &warnings {
+            eprintln!("{}", warning.line("validate --docs", "warning"));
+        }
+        if warnings.is_empty() {
+            eprintln!("validate --docs: 0 warning(s)");
+        } else {
+            let err_style = codeflow_core::terminal::stderr_style();
+            let mut summary = codeflow_core::terminal::Line::new();
+            summary.token(&codeflow_core::terminal::Sign::NeedsYou.with_word("Warning", err_style));
+            summary.text(&format!("  validate --docs: {} warning(s)", warnings.len()));
+            eprintln_line!(summary);
         }
     }
 
@@ -76,61 +104,106 @@ fn run_portal_validation(root: &Path, portal: &Path) -> bool {
         eprintln!("validate --portal: error: {issue}");
     }
     if report.is_clean() {
-        println!("validate --portal: {} page(s) clean", report.checked_pages);
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
+        );
+        line.text(&format!(
+            "  validate --portal: {} page(s) clean",
+            report.checked_pages
+        ));
+        println_line!(line);
         true
     } else {
-        eprintln!(
-            "validate --portal: {} integrity error(s)",
-            report.issues.len()
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
         );
+        line.text(&format!(
+            "  validate --portal: {} integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
         false
     }
 }
 
-fn run_workgraph_validation(root: &Path) -> bool {
+fn run_workgraph_validation(root: &Path, warnings: &mut Vec<Finding>) -> bool {
     let report = validate_workgraph(root);
     for note in &report.notes {
         println!("{}", note.line("validate --docs", "note"));
     }
-    for warning in &report.warnings {
-        eprintln!("{}", warning.line("validate --docs", "warning"));
-    }
     for issue in &report.issues {
         eprintln!("validate --docs: error: {issue}");
     }
-    if report.is_clean() {
-        println!("validate: {} record(s) clean", report.checked_records);
-        println!("validate --docs: doc graph clean");
-        true
+    let clean = report.is_clean();
+    if clean {
+        let out_style = codeflow_core::terminal::stdout_style();
+        let pass_tok = codeflow_core::terminal::Sign::Approved.with_word("Passed", out_style);
+        let mut l1 = codeflow_core::terminal::Line::new();
+        l1.token(&pass_tok);
+        l1.text(&format!(
+            "  validate: {} record(s) clean",
+            report.checked_records
+        ));
+        println_line!(l1);
+        let mut l2 = codeflow_core::terminal::Line::new();
+        l2.token(&pass_tok);
+        l2.text("  validate --docs: doc graph clean");
+        println_line!(l2);
     } else {
-        eprintln!(
-            "validate --docs: {} workgraph integrity error(s)",
-            report.issues.len()
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
         );
-        false
+        line.text(&format!(
+            "  validate --docs: {} workgraph integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
     }
+    warnings.extend(report.warnings);
+    clean
 }
 
 /// Judge each record changed since `since` by the transition rules.
-fn run_transition_validation(root: &Path, since: &str) -> bool {
+fn run_transition_validation(
+    root: &Path,
+    since: &str,
+    docs_warnings: Option<&mut Vec<Finding>>,
+) -> bool {
     match codeflow_core::workgraph::lifecycle::judge_range(root, since, None) {
         Ok(verdict) => {
             for notice in &verdict.notices {
                 eprintln!("{}", notice.line("validate --since", "notice"));
             }
-            for warning in &verdict.warnings {
-                eprintln!("{}", warning.line("validate --since", "warning"));
+            let (errors, warnings) = (verdict.errors, verdict.warnings);
+            if let Some(docs_warnings) = docs_warnings {
+                docs_warnings.extend(warnings);
+            } else {
+                for warning in &warnings {
+                    eprintln!("{}", warning.line("validate --since", "warning"));
+                }
             }
-            for error in &verdict.errors {
+            for error in &errors {
                 eprintln!(
                     "validate --since: error: {error}",
                     error = crate::cmd::shown(&error)
                 );
             }
-            if verdict.is_clean() {
-                println!("validate --since {since}: record transitions clean");
+            if errors.is_empty() {
+                let mut line = codeflow_core::terminal::Line::new();
+                line.token(
+                    &codeflow_core::terminal::Sign::Approved
+                        .with_word("Passed", codeflow_core::terminal::stdout_style()),
+                );
+                line.text(&format!(
+                    "  validate --since {since}: record transitions clean"
+                ));
+                println_line!(line);
             }
-            verdict.is_clean()
+            errors.is_empty()
         }
         Err(error) => {
             eprintln!(
@@ -144,19 +217,29 @@ fn run_transition_validation(root: &Path, since: &str) -> bool {
 
 /// Strictly validate `.codeflow/policy.json` — an invalid value would
 /// otherwise silently default away a gate. Returns `true` when clean or absent.
-fn validate_policy(root: &Path) -> bool {
+fn validate_policy(root: &Path, warnings: Option<&mut Vec<Finding>>) -> bool {
     match policy_schema::validate_policy(root) {
         Ok(()) => {
-            for warning in policy_schema::deprecation_warnings(root)
+            let deprecated = policy_schema::deprecation_warnings(root)
                 .into_iter()
-                .filter(|warning| policy_schema::first_unsupported_warning(&warning.text))
-            {
-                eprintln!("{}", warning.line("validate", "warning"));
+                .filter(|warning| policy_schema::first_unsupported_warning(&warning.text));
+            if let Some(warnings) = warnings {
+                warnings.extend(deprecated);
+            } else {
+                for warning in deprecated {
+                    eprintln!("{}", warning.line("validate", "warning"));
+                }
             }
             if root.join(".codeflow").join("policy.json").exists() {
-                println!("validate: .codeflow/policy.json clean");
+                let mut line = codeflow_core::terminal::Line::new();
+                line.token(
+                    &codeflow_core::terminal::Sign::Approved
+                        .with_word("Passed", codeflow_core::terminal::stdout_style()),
+                );
+                line.text("  validate: .codeflow/policy.json clean");
+                println_line!(line);
             } else {
-                println!("validate: no .codeflow/policy.json — built-in policy defaults apply");
+                println!("validate: no .codeflow/policy.json; built-in policy defaults apply");
             }
             true
         }
@@ -164,9 +247,13 @@ fn validate_policy(root: &Path) -> bool {
             for e in &errors {
                 eprintln!("validate: error: policy: {e}", e = crate::cmd::shown(&e));
             }
-            eprintln!(
-                "validate: .codeflow/policy.json is invalid — see `codeflow policy explain` for every key's valid values"
+            let mut line = codeflow_core::terminal::Line::new();
+            line.token(
+                &codeflow_core::terminal::Sign::Failed
+                    .token(codeflow_core::terminal::stderr_style()),
             );
+            line.text("  validate: .codeflow/policy.json is invalid; see `codeflow policy explain` for every key's valid values");
+            eprintln_line!(line);
             if let Some(hint) =
                 policy_schema::upgrade_order_hint(&errors, env!("CARGO_PKG_VERSION"))
             {
@@ -177,8 +264,41 @@ fn validate_policy(root: &Path) -> bool {
     }
 }
 
+/// The record files to validate: the named file when it is a work record,
+/// else every record under `base`. `None` when that fails, already printed.
+fn record_files(
+    base: &Path,
+    is_file: bool,
+    shown: &dyn std::fmt::Display,
+) -> Option<Vec<std::path::PathBuf>> {
+    if is_file {
+        // An explicitly named file must be validatable — silently skipping it
+        // and reporting "0 record(s) clean" would be a false green.
+        let name = base.file_name().unwrap_or_default().as_encoded_bytes();
+        if !name.starts_with(b"TSK-") && !name.starts_with(b"EPC-") && !name.starts_with(b"SPC-") {
+            eprintln!(
+                "validate: {shown} is not a work record (expected an EPC-*/SPC-*/TSK-* filename) — nothing validated"
+            );
+            return None;
+        }
+        return Some(vec![base.to_path_buf()]);
+    }
+    match collect_record_files(base) {
+        Ok(files) => Some(files),
+        Err(error) => {
+            let error = crate::cmd::shown(&error);
+            eprintln!("validate: cannot read records under {shown}: {error}");
+            None
+        }
+    }
+}
+
 /// Frontmatter validation over a file or tree. Returns `true` when clean.
-fn validate_records(root: &Path, path: Option<&Path>) -> bool {
+fn validate_records(
+    root: &Path,
+    path: Option<&Path>,
+    mut docs_warnings: Option<&mut Vec<Finding>>,
+) -> bool {
     let base = path.map_or_else(|| root.join("project-management"), Path::to_path_buf);
     let shown = codeflow_core::git::display_path(&base);
 
@@ -202,26 +322,8 @@ fn validate_records(root: &Path, path: Option<&Path>) -> bool {
         }
     };
 
-    let files = if metadata.is_file() {
-        // An explicitly named file must be validatable — silently skipping it
-        // and reporting "0 record(s) clean" would be a false green.
-        let name = base.file_name().unwrap_or_default().as_encoded_bytes();
-        if !name.starts_with(b"TSK-") && !name.starts_with(b"EPC-") && !name.starts_with(b"SPC-") {
-            eprintln!(
-                "validate: {shown} is not a work record (expected an EPC-*/SPC-*/TSK-* filename) — nothing validated"
-            );
-            return false;
-        }
-        vec![base.clone()]
-    } else {
-        match collect_record_files(&base) {
-            Ok(files) => files,
-            Err(error) => {
-                let error = crate::cmd::shown(&error);
-                eprintln!("validate: cannot read records under {shown}: {error}");
-                return false;
-            }
-        }
+    let Some(files) = record_files(&base, metadata.is_file(), &shown) else {
+        return false;
     };
 
     if files.is_empty() {
@@ -257,11 +359,17 @@ fn validate_records(root: &Path, path: Option<&Path>) -> bool {
                     );
                 }
                 for w in &warnings {
-                    eprintln!(
-                        "{}",
-                        w.finding(&file)
-                            .line(&codeflow_core::git::display_path(&file), "warning")
-                    );
+                    if let Some(docs_warnings) = docs_warnings.as_deref_mut() {
+                        let relative = file.strip_prefix(root).unwrap_or(&file);
+                        let display = codeflow_core::git::display_path(relative);
+                        docs_warnings.push(w.finding(relative).prefixed(&display));
+                    } else {
+                        eprintln!(
+                            "{}",
+                            w.finding(&file)
+                                .line(&codeflow_core::git::display_path(&file), "warning")
+                        );
+                    }
                 }
                 if !errors.is_empty() {
                     clean = false;
@@ -279,7 +387,13 @@ fn validate_records(root: &Path, path: Option<&Path>) -> bool {
     }
 
     if clean {
-        println!("validate: {checked} record(s) clean");
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
+        );
+        line.text(&format!("  validate: {checked} record(s) clean"));
+        println_line!(line);
     }
     clean
 }
@@ -305,14 +419,11 @@ fn collect_record_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// The docs-integrity lint. Returns `true` when clean.
-fn run_docs_lint(root: &Path) -> bool {
+fn run_docs_lint(root: &Path, warnings: &mut Vec<Finding>) -> bool {
     let report = lint_docs(root);
 
     for note in &report.notes {
         println!("{}", note.line("validate --docs", "note"));
-    }
-    for warning in &report.warnings {
-        eprintln!("{}", warning.line("validate --docs", "warning"));
     }
     // An issue starts with a checkout file path: a fixed label owns the
     // line's first bytes (TSK-388).
@@ -320,16 +431,28 @@ fn run_docs_lint(root: &Path) -> bool {
         eprintln!("validate --docs: error: {issue}");
     }
 
-    if report.is_clean() {
-        println!("validate --docs: doc graph clean");
-        true
-    } else {
-        eprintln!(
-            "validate --docs: {} dangling reference(s) / integrity error(s)",
-            report.issues.len()
+    let clean = report.is_clean();
+    if clean {
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
         );
-        false
+        line.text("  validate --docs: doc graph clean");
+        println_line!(line);
+    } else {
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(
+            "  validate --docs: {} dangling reference(s) / integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
     }
+    warnings.extend(report.warnings);
+    clean
 }
 
 #[cfg(test)]
@@ -341,9 +464,9 @@ mod tests {
     #[test]
     fn r23_a_dangling_record_home_refuses() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(super::validate_records(dir.path(), None));
+        assert!(super::validate_records(dir.path(), None, None));
         std::os::unix::fs::symlink("gone", dir.path().join("project-management")).unwrap();
-        assert!(!super::validate_records(dir.path(), None));
+        assert!(!super::validate_records(dir.path(), None, None));
     }
 
     #[test]

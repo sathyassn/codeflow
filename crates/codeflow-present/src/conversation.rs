@@ -18,6 +18,10 @@ pub struct ThreadRequest {
     pub target: Uuid,
     pub note_id: Option<Uuid>,
     pub revision: Option<u64>,
+    /// The window that asks; the page always names it, and one that does
+    /// not write the review is refused.
+    #[serde(default)]
+    pub writer: Option<Uuid>,
 }
 
 #[derive(Debug, Serialize)]
@@ -121,6 +125,7 @@ impl SessionStore {
         if session.status != SessionStatus::Active {
             return Err(PresentError::SessionClosed(id.to_string()));
         }
+        self.require_writer_unlocked(id, crate::draft::Caller::Window(request.writer))?;
         if let Some(expected) = request.revision {
             if expected != session.current_revision {
                 return Err(PresentError::RevisionConflict {

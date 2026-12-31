@@ -25,9 +25,8 @@ use codeflow_core::scaffold::{
 mod git_isolation;
 use git_isolation::isolate_git;
 
-/// TSK-184 AC-1: the 27 moments of the map, in rendered order. The first
-/// [`DELIVERY_MOMENTS`] are the delivery stages in the order work moves; the
-/// rest are the situations that cut across stages.
+/// TSK-184 AC-1: the moments in rendered order. The situations start
+/// with the standing operator rule.
 const MOMENT_KEYS: &[&str] = &[
     "session",
     "request",
@@ -57,9 +56,6 @@ const MOMENT_KEYS: &[&str] = &[
     "prose",
     "instruction-change",
 ];
-
-/// How many of [`MOMENT_KEYS`] are delivery stages.
-const DELIVERY_MOMENTS: usize = 15;
 
 /// TSK-184 contract C1: the section headings the map's pointers quote, in
 /// the shipped source of the file that holds each. Other packages point at
@@ -266,8 +262,12 @@ fn each_tier_map_has_one_line_rules_and_every_moment() {
         let moments = kernel.moments_for(tier);
         let keys: Vec<&str> = moments.iter().map(|moment| moment.key.as_str()).collect();
         assert_eq!(keys, MOMENT_KEYS, "{tier} moment table keys");
+        let delivery_end = keys
+            .iter()
+            .position(|key| *key == "standing-rule")
+            .expect("standing-rule starts the situations table");
         for (index, moment) in moments.iter().enumerate() {
-            let group = if index < DELIVERY_MOMENTS {
+            let group = if index < delivery_end {
                 Group::Delivery
             } else {
                 Group::Situation
@@ -425,12 +425,12 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "fresh-context independent review",
         "self-review is not review",
         "one review, one repair, one check of the repair",
-        "let it go out with an owner and a date for the repair",
+        "ship it with an owner, a date and a follow-up task",
         "Privacy, security and data loss hold the merge",
         "Only the operator adds process.",
         "Plan once, at the breakdown.",
         "CodeFlow ADR-0076",
-        "the full gate belongs to the landing candidate",
+        "full test before every merge to main; long suites nightly",
         "red: diagnose first; drop a member only when evidence blames it",
         "the PR stays draft until its required evidence exists",
         "work-start check first (identity, intent-match, currency)",
@@ -448,9 +448,19 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "MUST OPEN `/cf-ship` steps 2 to 4",
     ];
     for tier in Kernel::tiers() {
-        let block = normalized(
-            managed_block(&kernel.render(agents_output(tier))).expect("managed markers"),
+        let rendered = kernel.render(agents_output(tier));
+        let managed = managed_block(&rendered).expect("managed markers");
+        let start = managed
+            .lines()
+            .find(|line| line.starts_with("| start work |"))
+            .expect("start work row");
+        assert!(
+            start.contains("Follow the repository's branch rules.")
+                && !start.contains("--on")
+                && !start.contains("predecessor"),
+            "{tier:?}: {start}"
         );
+        let block = normalized(managed);
         let mut missing: Vec<&str> = common
             .iter()
             .copied()
@@ -495,6 +505,10 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
             "{tier} map still offers an unrecorded Task line"
         );
     }
+}
+
+#[test]
+fn referenced_rules_keep_the_review_fallback_and_batch_recovery() {
     let discipline = normalized(&read(
         &repo_root().join("assets/base/rules/workflow-discipline.md"),
     ));

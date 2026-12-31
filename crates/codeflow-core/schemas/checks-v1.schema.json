@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codeflow:schema:checks-v1",
+  "title": "checks/v1",
+  "description": "The JSON report codeflow report checks --json emits for Agent Fleet and local tooling. Every unjudged or never-recorded value is the text \"not known\"; only window.until may be null (meaning no end date).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "schema_version",
+    "window",
+    "refusals",
+    "test_runs",
+    "not_known"
+  ],
+  "properties": {
+    "schema": { "const": "checks/v1" },
+    "schema_version": { "const": 1 },
+    "window": { "$ref": "#/$defs/window" },
+    "refusals": { "$ref": "#/$defs/refusals" },
+    "test_runs": { "$ref": "#/$defs/testRuns" },
+    "not_known": { "$ref": "#/$defs/notKnown" }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "nullableTime": {
+      "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/time" }]
+    },
+    "notKnownValue": {
+      "const": "not known"
+    },
+    "timeOrNotKnown": {
+      "anyOf": [{ "$ref": "#/$defs/time" }, { "$ref": "#/$defs/notKnownValue" }]
+    },
+    "nonNegativeIntOrNotKnown": {
+      "anyOf": [
+        { "type": "integer", "minimum": 0 },
+        { "$ref": "#/$defs/notKnownValue" }
+      ]
+    },
+    "positiveIntOrNotKnown": {
+      "anyOf": [
+        { "type": "integer", "minimum": 1 },
+        { "$ref": "#/$defs/notKnownValue" }
+      ]
+    },
+    "countMap": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "countMapOrNotKnown": {
+      "anyOf": [
+        { "$ref": "#/$defs/countMap" },
+        { "$ref": "#/$defs/notKnownValue" }
+      ]
+    },
+    "whereKind": {
+      "enum": ["hook", "guard", "other"]
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["since", "until", "mode"],
+      "properties": {
+        "since": { "$ref": "#/$defs/time" },
+        "until": { "$ref": "#/$defs/nullableTime" },
+        "mode": { "enum": ["last_14_days", "dates"] }
+      }
+    },
+    "ruleRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "stops",
+        "where",
+        "planes",
+        "repeats_within_10m",
+        "harm",
+        "last_real_find",
+        "stop_right"
+      ],
+      "properties": {
+        "rule": { "type": "string", "minLength": 1 },
+        "stops": { "type": "integer", "minimum": 1 },
+        "where": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/whereKind" }
+        },
+        "planes": { "$ref": "#/$defs/countMap" },
+        "repeats_within_10m": { "type": "integer", "minimum": 0 },
+        "harm": { "$ref": "#/$defs/notKnownValue" },
+        "last_real_find": { "$ref": "#/$defs/notKnownValue" },
+        "stop_right": { "$ref": "#/$defs/notKnownValue" }
+      }
+    },
+    "rulesOrNotKnown": {
+      "anyOf": [
+        { "type": "array", "items": { "$ref": "#/$defs/ruleRow" } },
+        { "$ref": "#/$defs/notKnownValue" }
+      ]
+    },
+    "refusals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "recording_since",
+        "total_stops",
+        "by_where",
+        "by_plane",
+        "broken_lines",
+        "notes",
+        "rules"
+      ],
+      "properties": {
+        "status": {
+          "enum": ["counted", "partial", "empty", "after_window", "unreadable"]
+        },
+        "recording_since": { "$ref": "#/$defs/timeOrNotKnown" },
+        "total_stops": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" },
+        "by_where": { "$ref": "#/$defs/countMapOrNotKnown" },
+        "by_plane": { "$ref": "#/$defs/countMapOrNotKnown" },
+        "broken_lines": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "rules": { "$ref": "#/$defs/rulesOrNotKnown" }
+      }
+    },
+    "modeRuns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "runs", "failures", "duration_ms"],
+      "properties": {
+        "mode": { "type": "string", "minLength": 1 },
+        "runs": { "type": "integer", "minimum": 1 },
+        "failures": { "type": "integer", "minimum": 0 },
+        "duration_ms": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" }
+      }
+    },
+    "byModeOrNotKnown": {
+      "anyOf": [
+        { "type": "array", "items": { "$ref": "#/$defs/modeRuns" } },
+        { "$ref": "#/$defs/notKnownValue" }
+      ]
+    },
+    "testRuns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs",
+        "failures",
+        "duration_ms",
+        "by_mode",
+        "unreadable_records",
+        "day_not_known",
+        "notes"
+      ],
+      "properties": {
+        "runs": { "$ref": "#/$defs/positiveIntOrNotKnown" },
+        "failures": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" },
+        "duration_ms": { "$ref": "#/$defs/nonNegativeIntOrNotKnown" },
+        "by_mode": { "$ref": "#/$defs/byModeOrNotKnown" },
+        "unreadable_records": { "type": "integer", "minimum": 0 },
+        "day_not_known": {
+          "description": "Readable run records left out because they hold no valid started_at, so their day is not known.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "notKnown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harm", "last_real_find", "stop_right"],
+      "properties": {
+        "harm": { "$ref": "#/$defs/notKnownValue" },
+        "last_real_find": { "$ref": "#/$defs/notKnownValue" },
+        "stop_right": { "$ref": "#/$defs/notKnownValue" }
+      }
+    }
+  }
+}

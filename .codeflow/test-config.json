@@ -8,6 +8,7 @@
     "run_everything": [
       "crates/**",
       "assets/**",
+      "ui/**",
       "Cargo.*",
       "rust-toolchain*",
       ".cargo/**",

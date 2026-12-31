@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Card service, cf-present</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>cf-present</b><span class="cfc-quiet cfc-grow">Decision / Card service</span><span class="cfc-chip" data-line>Sample</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">cf-present, Decision / Card service</h1>
+<section class="cfc-card cfc-ask" id="cpd" data-level="up" data-pad><div class="cfc-row" data-gap="s" data-when="open"><span class="cfc-chip" data-state="needs-you"><i class="cfc-mark" data-state="needs-you" aria-hidden="true"></i>Waiting for you</span><span class="cfc-date" data-due="today">today, 17:00</span></div><h2>Which card service takes the payments?</h2><p class="cfc-about">Travellers can then pay with a saved card. The task cannot be finished without your choice.</p><div data-when="open" class="cfc-stack"><div class="cfc-options"><div class="cfc-option"><h2>Harbour Pay<span class="cfc-chip" data-line>Recommended</span></h2><dl class="cfc-facts"><dt>Good</dt><dd>Works on all phones we support</dd><dt>Work</dt><dd>2 days</dd><dt>Cost</dt><dd>1.4 % a ticket</dd><dt>Why this one</dt><dd>It is ready four days sooner</dd></dl>
+<button type="button" class="cfc-btn" data-variant="primary" data-cf-answer="Harbour Pay">Choose Harbour Pay</button></div><div class="cfc-option"><h2>Coast Card</h2><dl class="cfc-facts"><dt>Good</dt><dd>Known to our office</dd><dt>Work</dt><dd>6 days</dd><dt>Cost</dt><dd>0.9 % a ticket</dd></dl>
+<button type="button" class="cfc-btn" data-cf-answer="Coast Card">Choose Coast Card</button></div></div></div><div data-when="saved" class="cfc-answer" hidden><div class="cfc-answer-h"><i class="cfc-icon" data-icon="check" aria-hidden="true"></i><span>You chose <b data-cf-said></b></span><span class="cfc-grow"></span><button type="button" class="cfc-btn" data-variant="quiet" data-size="s" data-cf-undo>Change it</button></div><ol class="cfc-steps" aria-label="Where the answer stands"><li data-at="now" aria-current="step">Saved<small>in this browser only</small></li>
+<li>Delivered</li>
+<li>Applied</li>
+</ol>
+</div><span class="cfc-sample"><i class="cfc-mark" data-state="inactive" aria-hidden="true"></i>Sample. Nothing is sent.</span></section>
+<details class="cfc-fold" id="cpd-s"><summary><b>What the five states mean</b><span class="cfc-fold-sum"><span>saved, delivered, applied, session ended, expired</span></span></summary><div class="cfc-fold-b cfc-stack"><div class="cfc-cols" data-cols="3"><section class="cfc-card" data-pad><ol class="cfc-steps" aria-label="Where the answer stands"><li data-at="now" aria-current="step">Saved<small>12:54</small></li>
+<li>Delivered to run 12</li>
+<li>Applied</li>
+</ol>
+<span class="cfc-quiet cfc-small">The answer is safe on disk. The run has not confirmed it.</span></section>
+<section class="cfc-card" data-pad><ol class="cfc-steps" aria-label="Where the answer stands"><li data-at="done">Saved<small>12:54</small></li>
+<li data-at="now" aria-current="step">Delivered to run 12<small>12:54</small></li>
+<li>Applied</li>
+</ol>
+<span class="cfc-quiet cfc-small">The run itself confirmed that it has the answer.</span></section>
+<section class="cfc-card" data-pad><ol class="cfc-steps" aria-label="Where the answer stands"><li data-at="done">Saved<small>12:54</small></li>
+<li data-at="done">Delivered to run 12<small>12:54</small></li>
+<li data-at="end">Applied<small>12:55</small></li>
+</ol>
+<span class="cfc-quiet cfc-small">The same run works with your choice now.</span></section>
+</div><div class="cfc-cols"><section class="cfc-card" data-pad><span class="cfc-row"><span class="cfc-chip" data-state="at-risk"><i class="cfc-mark" data-state="at-risk" aria-hidden="true"></i>Saved, session ended</span></span><ul class="cfc-points"><li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>The run ended at 12:50, before your answer</span></li>
+<li><i class="cfc-mark" data-state="planned" role="img" aria-label="Planned"></i><span>The next run asks again and shows your last choice</span></li>
+</ul>
+<span class="cfc-row"><button type="button" class="cfc-btn" data-size="s">Show it to the lead</button></span></section>
+<section class="cfc-card" data-pad><span class="cfc-row"><span class="cfc-chip" data-state="inactive"><i class="cfc-mark" data-state="inactive" aria-hidden="true"></i>Expired</span></span><ul class="cfc-points"><li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>The question ended at 12:00 without an answer</span></li>
+<li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>This question takes no more answers</span></li>
+</ul>
+</section>
+</div><section class="cfc-card" data-pad><h2 class="cfc-h4">May version 2.0 go out today?</h2><ul class="cfc-points"><li><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span>A page cannot answer this: it is a release</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">today, 17:00</span></span></li>
+<li><i class="cfc-icon" data-icon="message-square" aria-hidden="true"></i><span>Answer in the terminal of the Ferry app lead</span><span class="cfc-row" data-gap="s"><button type="button" class="cfc-btn" data-size="s">Copy the place</button></span></li>
+</ul>
+<span class="cfc-quiet cfc-small">The same holds for a merge, a deletion and access to a secret.</span></section>
+</div></details>
+</main>
+</body>
+</html>

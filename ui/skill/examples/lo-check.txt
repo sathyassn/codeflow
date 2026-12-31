@@ -1,0 +1,12 @@
+$ lore check
+
+148 documents  0.3 s
+
+✕ prices/night.md:14
+  link to 2023.md leads nowhere
+△ old/2024-prices.md
+  due since 1 Nov, owner: office
+
+1 error, 5 hints. The commit is stopped.
+
+Next  lore fix links  shows the change first

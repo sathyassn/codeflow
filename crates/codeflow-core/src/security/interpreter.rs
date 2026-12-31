@@ -26,6 +26,34 @@ pub(crate) fn evaluate(
 /// Judge interpreter code and arguments. `strict` is `Some(trigger)` in
 /// the tightened outcome of TSK-397 design D, which adds the strict
 /// branch's argument rule to the baseline's.
+/// The raw-text findings of the launch rules on an inline program: a
+/// headless peer run, and a kill by name or pattern (TSK-1830). `javascript`:
+/// a JavaScript interpreter runs the code, so it is judged by its words.
+fn launch_text_violations(
+    code: &str,
+    javascript: bool,
+    levels: &SecuritySection,
+) -> Vec<Violation> {
+    let mut found = Vec::new();
+    if levels.headless_peer_runs.is_active() {
+        if let Some(run) = super::headless::raw_run(code) {
+            found.push(crate::hooks::exec_guard::headless_violation(
+                levels.headless_peer_runs,
+                &run,
+            ));
+        }
+    }
+    if levels.process_kill.is_active() {
+        if let Some(kill) = super::process_kill::inline_kill(code, javascript) {
+            found.push(crate::hooks::exec_guard::process_kill_violation(
+                levels.process_kill,
+                &kill,
+            ));
+        }
+    }
+    found
+}
+
 pub(crate) fn evaluate_ruled(
     command: &str,
     levels: &SecuritySection,
@@ -61,11 +89,20 @@ pub(crate) fn evaluate_ruled(
         command.to_owned()
     };
     let mut codes = outward::interpreter_bodies(&visible);
-    codes.extend(
-        outward::interpreter_calls_with_home(command, cwd, home)
-            .into_iter()
-            .flat_map(|call| call.code),
-    );
+    let calls = outward::interpreter_calls_with_home(command, cwd, home);
+    // The language of a program comes from the interpreter that runs it,
+    // never from its words: code is read as JavaScript only when a
+    // JavaScript interpreter runs it and no other program does.
+    let javascript = |code: &str| {
+        let mut runners = calls
+            .iter()
+            .filter(|call| call.code.iter().any(|c| c == code))
+            .peekable();
+        runners.peek().is_some()
+            && runners
+                .all(|call| matches!(call.family.as_deref(), Some("node" | "nodejs" | "deno")))
+    };
+    codes.extend(calls.iter().flat_map(|call| call.code.iter().cloned()));
     codes.sort();
     codes.dedup();
     for code in codes {
@@ -80,14 +117,7 @@ pub(crate) fn evaluate_ruled(
             ));
             continue;
         }
-        if levels.headless_peer_runs.is_active() {
-            if let Some(run) = super::headless::raw_run(&code) {
-                violations.push(crate::hooks::exec_guard::headless_violation(
-                    levels.headless_peer_runs,
-                    &run,
-                ));
-            }
-        }
+        violations.extend(launch_text_violations(&code, javascript(&code), levels));
         for word in outward::literal_words(&code) {
             if levels.secret_reads.is_active() {
                 // An error is a check that could not finish: it refuses and

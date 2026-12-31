@@ -19,8 +19,10 @@ Every PR names its work on one `Task:` line. With durable tracking (judged
 from tracking state, not tier): `TSK-NNN` for a task, `EPC-NNN` for the
 breakdown PR and the PR to main, and every epic it changes for a planning
 amendment, `Task: EPC-001, EPC-002`. Without it, a non-empty unit name.
-A repeated or mismatched line is noted, and the checks judge the PR by the
-task its branch carries, else by the first one named (`git.pr_one_task`).
+A repeated or mismatched line is refused when `git.pr_one_task` is `block`
+(the default for new projects) and noted when `warn` (when omitted in an
+existing project), judging the PR by the task its branch carries, else by the
+first one named (`git.pr_one_task`).
 With durable tracking, a PR that names no task or epic on a branch that
 carries none is refused. A missing section and a Summary of another shape are
 noted too, unless the project sets those keys to `block`.
@@ -121,9 +123,13 @@ alone cannot establish behavior, risk, or completeness. For a code change,
 commands, paste their real summaries, and state their scope. A builder
 pastes its targeted tests and its `codeflow test --mode quick` run,
 targeted meaning the checks that read what changed, each with revision and
-command. A push runs no test, so it is never this evidence. The full gate runs once on the landing candidate:
-the primary links it in each member's PR when the batch lands, and a
-standalone PR runs it as its own candidate. Cite a gate run by its run id
+command. A push runs no test, so it is never this evidence. Evidence counts only for the exact version it ran on; a
+changed head needs new evidence. Keep three runs apart: the nightly full
+run, the checks a pull request needs green on its exact head before it
+merges, and the test a release needs on its exact commit. Every merge to
+`main`, including a pull request that changes only records, owes the full
+test on that exact version. A full gate a project
+runs before a merge into `main` is cited in that pull request. Cite a gate run by its run id
 and revision from its durable home (the CodeFlow home's `gate-runs`
 directory, outside any worktree), so the citation still resolves after the
 worktree and its `target/` are removed. Report measured coverage TOTALs,
@@ -183,5 +189,5 @@ check has a completed green result of the same check at the PR head, locally
 or in a completed hosted job. Paste the local full gate summary with the head
 SHA, and name each hosted job that never ran with the reason the tool gave. A
 required check with no completed result anywhere and no local equivalent is a
-missing gate, never a pass: name it with its owner and date, and keep the PR
+missing gate, never a pass: name it with its owner, date and follow-up task, and keep the PR
 draft only when the host requires that check.

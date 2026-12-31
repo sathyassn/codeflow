@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::capability::{parse_capabilities, CapabilityEntry};
 use crate::git::GitName;
 use crate::models::{Epic, EpicFilter, Task, TaskFilter, TaskStatus};
-use crate::state_words::record_label;
+use crate::terminal::{self, Line, Style, StyledBlock};
 use crate::workgraph::readiness::{self, Backlog, State};
 use crate::workgraph::{durable_work_tracking_enabled, MarkdownStore, RecordStore};
 
@@ -188,7 +188,12 @@ pub fn collect_status(repo_root: &Path) -> StatusView {
     let work = collect_work(repo_root, &mut notes);
     let derived = match durable_work_tracking_enabled(repo_root) {
         Ok(true) => match readiness::backlog_to_show(repo_root) {
-            Ok(backlog) => Some(backlog),
+            Ok(backlog) => {
+                // The same list as `work next`: a record it left out is
+                // counted in one line (TSK-1838).
+                notes.extend(backlog.skipped_line());
+                Some(backlog)
+            }
             Err(error) => {
                 notes.push(format!("derived task states unavailable: {error}"));
                 None
@@ -647,20 +652,27 @@ fn collect_delivery(
     Some(rollup)
 }
 
-/// Render the view as the human-readable status report.
+/// Render the view as the human-readable status report in plain form (zero
+/// escape bytes).
 ///
 /// With `capabilities_table`, every capability entry is listed; otherwise
 /// only counts by status appear.
 #[must_use]
 pub fn render_status(view: &StatusView, capabilities_table: bool) -> crate::git::TextBlock {
-    // Status quotes ref names, record text and errors; every control,
-    // format and separator character in them is shown escaped, and each
-    // `writeln!` is one line under the block rule (TSK-388).
-    render_status_text(view, capabilities_table)
+    render_status_styled(view, capabilities_table, Style::Plain).to_text_block()
 }
 
-fn render_status_text(view: &StatusView, capabilities_table: bool) -> crate::git::TextBlock {
-    let mut out = crate::git::TextBlock::new();
+/// Render the status view with cf-ui signs, state words, and colours for
+/// `style`. Untrusted values pass through `display_print` before assembly
+/// (TSK-388).
+#[must_use]
+#[allow(clippy::too_many_lines)]
+pub fn render_status_styled(
+    view: &StatusView,
+    capabilities_table: bool,
+    style: Style,
+) -> StyledBlock {
+    let mut out = StyledBlock::new();
 
     match &view.branch {
         Some(b) => {
@@ -688,9 +700,9 @@ fn render_status_text(view: &StatusView, capabilities_table: bool) -> crate::git
 
     render_cleanup(&mut out, view);
 
-    render_work(&mut out, view);
+    render_work(&mut out, view, style);
     if let Some(backlog) = &view.derived {
-        render_derived(&mut out, backlog);
+        render_derived(&mut out, backlog, style);
     }
     if let Some((open, by_topic)) = &view.feedback {
         let topics = by_topic
@@ -711,27 +723,33 @@ fn render_status_text(view: &StatusView, capabilities_table: bool) -> crate::git
             for entry in entries {
                 *by_status.entry(entry.status.clone()).or_insert(0) += 1;
             }
-            let detail = by_status
-                .iter()
-                .map(|(status, n)| format!("{status} {n}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if detail.is_empty() {
+            if by_status.is_empty() {
                 let _ = writeln!(out, "capabilities: 0");
             } else {
-                let _ = writeln!(out, "capabilities: {} ({detail})", entries.len());
+                out.line(|line| {
+                    line.text(&format!("capabilities: {} (", entries.len()));
+                    for (idx, (status, n)) in by_status.iter().enumerate() {
+                        if idx > 0 {
+                            line.text(", ");
+                        }
+                        line.token(&terminal::capability_token_for_count(status, *n, style));
+                        line.text(&format!(" {n}"));
+                    }
+                    line.text(")");
+                });
             }
             if capabilities_table {
                 for entry in entries {
-                    let _ = writeln!(
-                        out,
-                        "  {}  {:<10}  {:<10}  {}  [{}]",
-                        entry.id,
-                        entry.status,
-                        entry.area,
-                        crate::git::display_message(&entry.name),
-                        entry.verified_by.join(", ")
-                    );
+                    out.line(|line| {
+                        line.text(&format!("  {}  ", entry.id));
+                        line.token_padded(&terminal::capability_token(&entry.status, style), 18);
+                        line.text(&format!(
+                            "  {:<10}  {}  [{}]",
+                            entry.area,
+                            crate::git::display_message(&entry.name),
+                            entry.verified_by.join(", ")
+                        ));
+                    });
                 }
             }
         }
@@ -752,32 +770,33 @@ fn render_status_text(view: &StatusView, capabilities_table: bool) -> crate::git
 }
 
 /// The work summary, with each record title shown escaped (TSK-388).
-fn render_work(out: &mut crate::git::TextBlock, view: &StatusView) {
+fn render_work(out: &mut StyledBlock, view: &StatusView, style: Style) {
     match &view.work {
         Some(work) => {
-            let _ = writeln!(
-                out,
+            out.line(|line| {
                 // What the record files say. The `tasks:` line below counts
                 // what the branches and dependencies show, so the two can
                 // give one word two numbers; the heading says which is which.
-                "work (as recorded): epics {} · tasks {}",
-                format_counts(&work.epics_by_status),
-                format_counts(&work.tasks_by_status)
-            );
-            let in_progress = record_label("in_progress");
+                // Uses `; ` rather than `·` so `inactive` (`·`) never collides.
+                line.text("work (as recorded): epics ");
+                line.append(&format_counts_styled(&work.epics_by_status, style));
+                line.text("; tasks ");
+                line.append(&format_counts_styled(&work.tasks_by_status, style));
+            });
+            let in_progress = terminal::record_token("in_progress", style);
             for epic in &work.active_epics {
-                let _ = writeln!(
-                    out,
-                    "  {in_progress} (epic): {}",
-                    crate::git::display_message(epic)
-                );
+                out.line(|line| {
+                    line.text("  ");
+                    line.token(&in_progress);
+                    line.text(&format!(" (epic): {}", crate::git::display_message(epic)));
+                });
             }
             for task in &work.active_tasks {
-                let _ = writeln!(
-                    out,
-                    "  {in_progress} (task): {}",
-                    crate::git::display_message(task)
-                );
+                out.line(|line| {
+                    line.text("  ");
+                    line.token(&in_progress);
+                    line.text(&format!(" (task): {}", crate::git::display_message(task)));
+                });
             }
         }
         None => {
@@ -786,38 +805,47 @@ fn render_work(out: &mut crate::git::TextBlock, view: &StatusView) {
     }
 }
 
-fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
-    let _ = writeln!(out, "tasks: {}", backlog.counts_line());
+fn render_derived(out: &mut StyledBlock, backlog: &Backlog, style: Style) {
+    out.line(|line| {
+        line.text("tasks: ");
+        line.append(&backlog.counts_line_styled(style));
+    });
     let _ = writeln!(out, "  {}", backlog.snapshot_line());
     for entry in backlog.in_state(State::Active) {
-        let _ = writeln!(
-            out,
-            "  {}: {} {} ({})",
-            entry.state.label(),
-            entry.task_id,
-            crate::git::display_message(&entry.title),
-            shown_branches(&entry.branches)
-        );
+        out.line(|line| {
+            line.text("  ");
+            line.token(&entry.state.token(style));
+            line.text(&format!(
+                ": {} {} ({})",
+                entry.task_id,
+                crate::git::display_message(&entry.title),
+                shown_branches(&entry.branches)
+            ));
+        });
     }
     for entry in backlog.in_state(State::Ready) {
-        let _ = writeln!(
-            out,
-            "  {}: {} {}",
-            entry.state.label(),
-            entry.task_id,
-            crate::git::display_message(&entry.title)
-        );
+        out.line(|line| {
+            line.text("  ");
+            line.token(&entry.state.token(style));
+            line.text(&format!(
+                ": {} {}",
+                entry.task_id,
+                crate::git::display_message(&entry.title)
+            ));
+        });
     }
     for entry in backlog.in_state(State::Landed) {
-        let _ = writeln!(
-            out,
-            "  {}: {} {} ({}; run `{}`)",
-            entry.state.label(),
-            entry.task_id,
-            crate::git::display_message(&entry.title),
-            shown_branches(&entry.landed_branches),
-            readiness::landed_status_command(&entry.task_id)
-        );
+        out.line(|line| {
+            line.text("  ");
+            line.token(&entry.state.token(style));
+            line.text(&format!(
+                ": {} {} ({}; run `{}`)",
+                entry.task_id,
+                crate::git::display_message(&entry.title),
+                shown_branches(&entry.landed_branches),
+                readiness::landed_status_command(&entry.task_id)
+            ));
+        });
     }
     // A Blocker or an invalid record outranks a claim; the branch stays shown.
     for state in [State::Blocked, State::Invalid] {
@@ -825,14 +853,16 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
             .in_state(state)
             .filter(|entry| !entry.branches.is_empty())
         {
-            let _ = writeln!(
-                out,
-                "  {}: {} ({}; {})",
-                state.label(),
-                entry.task_id,
-                crate::git::display_message(&entry.reason),
-                shown_branches(&entry.branches)
-            );
+            out.line(|line| {
+                line.text("  ");
+                line.token(&state.token(style));
+                line.text(&format!(
+                    ": {} ({}; {})",
+                    entry.task_id,
+                    crate::git::display_message(&entry.reason),
+                    shown_branches(&entry.branches)
+                ));
+            });
         }
     }
     for (task_id, branches) in crate::ids::sorted_by_id(&backlog.conflicts) {
@@ -847,15 +877,18 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
         let _ = writeln!(out, "  merged branch: {branch}");
     }
     for (epic, progress) in crate::ids::sorted_by_id(&backlog.epics) {
-        let _ = writeln!(
-            out,
-            "  epic {epic}: {}/{} {}, {} {}",
-            progress.complete,
-            progress.total,
-            record_label("complete"),
-            progress.cancelled,
-            record_label("cancelled")
-        );
+        let done_tok = terminal::record_token_for_count("complete", progress.complete, style);
+        let cancelled_tok =
+            terminal::record_token_for_count("cancelled", progress.cancelled, style);
+        out.line(|line| {
+            line.text(&format!(
+                "  epic {epic}: {}/{} ",
+                progress.complete, progress.total
+            ));
+            line.token(&done_tok);
+            line.text(&format!(", {} ", progress.cancelled));
+            line.token(&cancelled_tok);
+        });
     }
 }
 
@@ -866,7 +899,7 @@ fn shown_branches(branches: &[String]) -> String {
     branches.join(", ")
 }
 
-fn render_cleanup(out: &mut crate::git::TextBlock, view: &StatusView) {
+fn render_cleanup(out: &mut StyledBlock, view: &StatusView) {
     match &view.cleanup_target {
         Some(target) if view.cleanup.is_empty() => {
             let _ = writeln!(out, "cleanup: none (target {target})");
@@ -919,41 +952,42 @@ fn render_cleanup(out: &mut crate::git::TextBlock, view: &StatusView) {
     }
 }
 
-/// Render the capability-delivery rollup: for each capability, its status and
-/// the epics that build it, each with open/total task counts and the next
-/// actionable tasks. Generated from the existing links, so it degrades the
-/// same way the base view does.
+/// Render the capability-delivery rollup in plain form (zero escape bytes).
 #[must_use]
 pub fn render_delivery(view: &StatusView) -> crate::git::TextBlock {
-    render_delivery_text(view)
+    render_delivery_styled(view, Style::Plain).to_text_block()
 }
 
-fn render_delivery_text(view: &StatusView) -> crate::git::TextBlock {
-    let mut out = crate::git::TextBlock::new();
+/// Render the capability-delivery rollup with cf-ui signs, state words, and
+/// colours for `style`.
+#[must_use]
+pub fn render_delivery_styled(view: &StatusView, style: Style) -> StyledBlock {
+    let mut out = StyledBlock::new();
     match &view.delivery {
         Some(caps) if !caps.is_empty() => {
             let _ = writeln!(out, "capability delivery:");
             for cap in caps {
-                let _ = writeln!(
-                    out,
-                    "  {}  {:<10}  {}",
-                    cap.id,
-                    cap.status,
-                    crate::git::display_message(&cap.name)
-                );
+                out.line(|line| {
+                    line.text(&format!("  {}  ", cap.id));
+                    line.token_padded(&terminal::capability_token(&cap.status, style), 18);
+                    line.text(&format!("  {}", crate::git::display_message(&cap.name)));
+                });
                 if cap.epics.is_empty() && cap.missing_epics.is_empty() {
                     let _ = writeln!(out, "    (no epics linked)");
                 }
                 for epic in &cap.epics {
-                    let _ = writeln!(
-                        out,
-                        "    {} {}  [{}]  tasks {}/{} open",
-                        epic.format_id,
-                        crate::git::display_message(&epic.title),
-                        epic.status,
-                        epic.open_tasks,
-                        epic.total_tasks
-                    );
+                    out.line(|line| {
+                        line.text(&format!(
+                            "    {} {}  [",
+                            epic.format_id,
+                            crate::git::display_message(&epic.title)
+                        ));
+                        line.token(&terminal::record_token(&epic.status, style));
+                        line.text(&format!(
+                            "]  tasks {}/{} open",
+                            epic.open_tasks, epic.total_tasks
+                        ));
+                    });
                     for task in &epic.next_tasks {
                         let _ = writeln!(out, "      next: {}", crate::git::display_message(task));
                     }
@@ -969,24 +1003,35 @@ fn render_delivery_text(view: &StatusView) -> crate::git::TextBlock {
         None => {
             let _ = writeln!(
                 out,
-                "capability delivery: (unavailable — needs both the registry and project-management tier)"
+                "capability delivery: (unavailable: needs both the registry and project-management tier)"
             );
         }
     }
     out
 }
 
-fn format_counts(counts: &BTreeMap<String, usize>) -> String {
+fn format_counts_styled(counts: &BTreeMap<String, usize>, style: Style) -> Line {
+    let mut line = Line::new();
     if counts.is_empty() {
-        return "0".to_string();
+        line.text("0");
+        return line;
     }
     let total: usize = counts.values().sum();
-    let detail = counts
-        .iter()
-        .map(|(status, n)| format!("{} {n}", record_label(status)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{total} ({detail})")
+    line.text(&format!("{total} ("));
+    for (idx, (status, n)) in counts.iter().enumerate() {
+        if idx > 0 {
+            line.text(", ");
+        }
+        line.token(&terminal::record_token_for_count(status, *n, style));
+        line.text(&format!(" {n}"));
+    }
+    line.text(")");
+    line
+}
+
+#[cfg(test)]
+fn format_counts(counts: &BTreeMap<String, usize>) -> String {
+    format_counts_styled(counts, Style::Plain).into_string()
 }
 
 #[cfg(test)]
@@ -1144,7 +1189,6 @@ mod tests {
             description: None,
             status,
             work_type: "feat".into(),
-            priority: "normal".into(),
             estimate: None,
             acceptance: vec![],
             tests: vec![],
@@ -1289,7 +1333,6 @@ mod tests {
                 summary: None,
                 status: EpicStatus::InProgress,
                 work_type: "feat".into(),
-                priority: "high".into(),
                 pr_number: None,
                 created_at: "2026-06-11T00:00:00Z".into(),
                 updated_at: "2026-06-11T00:00:00Z".into(),
@@ -1306,7 +1349,6 @@ mod tests {
                 description: None,
                 status: TaskStatus::Todo,
                 work_type: "feat".into(),
-                priority: "normal".into(),
                 estimate: None,
                 acceptance: vec![],
                 tests: vec![],
@@ -1341,8 +1383,8 @@ mod tests {
         assert_eq!(caps[0].id, "CAP-001");
 
         let rendered = render_status(&view, true);
-        assert!(rendered.contains("In progress (epic): EPC-001 Build the flow"));
-        assert!(rendered.contains("capabilities: 1 (building 1)"));
+        assert!(rendered.contains("~ In progress (epic): EPC-001 Build the flow"));
+        assert!(rendered.contains("capabilities: 1 (~ building 1)"));
         assert!(rendered.contains("CAP-001"));
         assert!(rendered.contains("integrate flow"));
     }
@@ -1398,7 +1440,6 @@ mod tests {
             summary: None,
             status: EpicStatus::InProgress,
             work_type: "feat".into(),
-            priority: "high".into(),
             pr_number: None,
             created_at: "2026-07-05T00:00:00Z".into(),
             updated_at: "2026-07-05T00:00:00Z".into(),
@@ -1473,7 +1514,7 @@ mod tests {
         assert!(rendered.contains("capability delivery:"), "{rendered:?}");
         assert!(rendered.contains("CAP-001"), "{rendered:?}");
         assert!(
-            rendered.contains("EPC-001 Deliver flow  [in_progress]  tasks 1/2 open"),
+            rendered.contains("EPC-001 Deliver flow  [~ In progress]  tasks 1/2 open"),
             "{rendered:?}"
         );
         assert!(
@@ -1664,6 +1705,6 @@ mod tests {
         let mut counts = BTreeMap::new();
         counts.insert("draft".to_string(), 2);
         counts.insert("in_progress".to_string(), 1);
-        assert_eq!(format_counts(&counts), "3 (draft 2, In progress 1)");
+        assert_eq!(format_counts(&counts), "3 (o draft 2, ~ In progress 1)");
     }
 }

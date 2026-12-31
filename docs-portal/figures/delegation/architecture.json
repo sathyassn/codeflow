@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "figure": {
-    "id": "delegation-herdr",
+    "id": "delegation-host",
     "family": "structure",
     "binding": "authored",
     "question": "Where does the peer run, and what tells the host a turn finished?",
-    "idea": "The peer runs in its own named Herdr tab beside your pane, its hooks write lifecycle records, and the host reads completion from those records, never from Herdr's status.",
-    "title": "How a peer is hosted in Herdr",
-    "kicker": "Herdr",
-    "caption": "Herdr only hosts the tab; the turn is complete when the lifecycle records say so.",
+    "idea": "The peer runs in its own session beside your pane, its hooks write lifecycle records, and the host reads completion from those records, never from the host's status.",
+    "title": "How a peer is hosted",
+    "kicker": "Hosting",
+    "caption": "The host only runs the session; the turn is complete when the lifecycle records say so.",
     "states": [
       {
         "name": "pane",
@@ -18,7 +18,7 @@
       {
         "name": "tab",
         "mark": "optional",
-        "means": "A peer's named tab"
+        "means": "A peer's own session"
       },
       {
         "name": "records",
@@ -43,22 +43,22 @@
     ],
     "facts": [
       {
-        "claim": "a Herdr idle or done status is not turn completion",
+        "claim": "a host's status is not turn completion",
         "source": "docs/delegation.md#architecture",
-        "derive": "the status bullet",
+        "derive": "the completion bullet",
         "check": {
           "kind": "contains",
-          "text": "- A Herdr `idle` or `done` status is not turn completion."
+          "text": "never from a host's status."
         },
         "value": true
       },
       {
-        "claim": "each peer tab is labelled cf/<repo>/<work>/<kind>/<nn>",
+        "claim": "your agent never types into your pane",
         "source": "docs/delegation.md#architecture",
-        "derive": "the Herdr bullet",
+        "derive": "the completion bullet",
         "check": {
           "kind": "contains",
-          "text": "labelled `cf/<repo>/<work>/<kind>/<nn>`"
+          "text": "- Your agent never types into your pane"
         },
         "value": true
       }
@@ -76,7 +76,7 @@
           "h": 150
         },
         {
-          "text": "Herdr workspace",
+          "text": "your host",
           "x": 32,
           "y": 47,
           "style": "head"
@@ -120,7 +120,7 @@
           "id": "tb"
         },
         {
-          "text": "peer tab",
+          "text": "peer session",
           "x": 266,
           "y": 80,
           "style": "strong",
@@ -156,7 +156,7 @@
           "id": "nd"
         },
         {
-          "text": "idle or done is not completion",
+          "text": "its status is not completion",
           "x": 345,
           "y": 145,
           "anchor": "end",
@@ -246,7 +246,7 @@
           "h": 180
         },
         {
-          "text": "Herdr workspace",
+          "text": "your host",
           "x": 20,
           "y": 30,
           "style": "head"
@@ -281,7 +281,7 @@
           "id": "tb"
         },
         {
-          "text": "peer tab",
+          "text": "peer session",
           "x": 204,
           "y": 71,
           "style": "strong",
@@ -308,7 +308,7 @@
           "id": "nd"
         },
         {
-          "text": "idle or done is not completion",
+          "text": "its status is not completion",
           "x": 318,
           "y": 150,
           "anchor": "end",
@@ -383,8 +383,8 @@
           "your agent; keeps focus"
         ],
         [
-          "peer tab",
-          "a named Herdr tab `cf/<repo>/<work>/<kind>/<nn>` running the peer"
+          "peer session",
+          "the peer's own interactive CLI session"
         ],
         [
           "lifecycle records",
@@ -395,7 +395,7 @@
           "reads completion from the records"
         ],
         [
-          "Herdr `idle` or `done`",
+          "the host's status",
           "not a completion signal"
         ]
       ]

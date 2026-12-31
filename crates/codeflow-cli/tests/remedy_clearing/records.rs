@@ -226,7 +226,7 @@ fn clears_work_classification() {
         "{after}"
     );
     assert!(!after.contains("work.criteria_frozen"), "{after}");
-    assert!(after.contains("codeflow ci: clean"), "{after}");
+    assert!(after.contains("codeflow ci: ok Passed"), "{after}");
 }
 
 // ---------------------------------------------------------------------------
@@ -526,6 +526,25 @@ fn clears_record_baseline_exempt() {
                      - revisit: the fixture lands\n"
                 ),
             );
+        },
+    );
+}
+
+#[test]
+fn clears_record_shape() {
+    let dir = planned();
+    let root = project(&dir);
+    let shaped = read(&root, TASK);
+    let with_place = shaped.replacen("\nwork_type:", "\nplace: 2\nwork_type:", 1);
+    assert_ne!(with_place, shaped, "the task has a work_type line");
+    write(&root, TASK, &with_place);
+    prove(
+        "RECORD_SHAPE",
+        "a place belongs to the feature",
+        || validate(&root),
+        |printed| {
+            assert!(printed.contains(&format!("edit {TASK}")), "{printed}");
+            write(&root, TASK, &shaped);
         },
     );
 }
@@ -1190,7 +1209,7 @@ fn clears_epic_acceptance_binding() {
     );
     let after = hosted.ci("plan/outcome", &[]);
     // The corrected completed epic is clean under every records check.
-    assert!(after.contains("codeflow ci: clean"), "{after}");
+    assert!(after.contains("codeflow ci: ok Passed"), "{after}");
 
     // An open epic: the verb refuses the block and prints the route; the
     // printed command closes it with the corrected block.

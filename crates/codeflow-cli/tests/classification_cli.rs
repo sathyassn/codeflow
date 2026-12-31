@@ -264,10 +264,11 @@ fn task_line_values_the_body_selects_never_reach_the_log() {
     assert!(result.1.contains("tracked TSK-001"), "{}", result.1);
 }
 
-/// One task for each pull request is a rule of form: as shipped it prints a
-/// note that says which task the checks use, and the pull request goes on.
-/// At `block` the same body is refused. A body that names no work at all is
-/// refused at both levels, since no check could be bound to anything.
+/// One task for each pull request is a rule of form: when omitted from an
+/// existing policy it prints a note that says which task the checks use, and
+/// the pull request goes on. At `block` the same body is refused. A body that
+/// names no work at all is refused at both levels, since no check could be
+/// bound to anything.
 #[test]
 fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
     const SHIPPED: &str = "\"product_paths\": [\"src/**\"]";

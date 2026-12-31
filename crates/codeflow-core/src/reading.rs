@@ -1128,6 +1128,16 @@ pub const PROJECT_REFERENCES: &[&str] = &[
     "<portal-dir>/primitive-tokens.json",
     "<portal-dir>/portal.config.json",
     "design/fleet-theme.json",
+    // Module look files and browser appearance export named by the `cf-ui`
+    // small edition (TSK-1841); shipped under `.codeflow/ui/look/` by TSK-1842.
+    "appearance.json",
+    ".codeflow/ui/look/MANIFEST.json",
+    ".codeflow/ui/look/data/work.example.json",
+    ".codeflow/ui/look/icons.json",
+    ".codeflow/ui/look/marks.json",
+    ".codeflow/ui/look/radius.json",
+    ".codeflow/ui/look/terminal.json",
+    ".codeflow/ui/look/themes/clear.json",
 ];
 
 /// The inventory the chain walk checks against. The shipped one is
@@ -1171,9 +1181,13 @@ fn load_under(base: &Path, dir: &Path, files: &mut SkillFiles) -> std::io::Resul
         if kind.is_dir() {
             load_under(base, &path, files)?;
         } else if kind.is_file() {
-            let text = std::fs::read_to_string(&path)?;
             let relative = path.strip_prefix(base).map_err(std::io::Error::other)?;
-            files.insert(crate::portable_path::slashed(relative), text);
+            let key = crate::portable_path::slashed(relative);
+            if !is_reading_file(&key) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path)?;
+            files.insert(key, text);
         }
     }
     Ok(())

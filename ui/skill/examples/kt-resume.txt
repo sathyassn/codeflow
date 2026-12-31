@@ -1,0 +1,12 @@
+$ wskit setup
+
+△ The last run stopped at 14:12
+  step 9 of 14, the network was gone
+
+████████████████░░░░░░░░░░  9 of 14
+
+✓ 8 steps       done, not run again
+● Editor        starts again from here
+○ 5 steps       still to do
+
+ Continue? [y] yes  [s] show steps  [u] undo all 

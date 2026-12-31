@@ -227,11 +227,18 @@ heads on a candidate from the line tip in dependency order, returns a head
 that conflicts to its task, and inspects each landing merge: a clean merge
 does not reopen unit
 review; a hand-resolved product hunk returns its task to a whole-unit
-review at its new head (cf-method "Land in batches" where installed). Then
-one full gate runs on the exact candidate
-and is attached to the PRs it covers; a standalone PR is its own
-candidate. Decide a red gate by "When a check fails or an issue turns up"
-(`workflow-discipline.md`). On green the line moves to a tree equal to the
-gated candidate. Generated files are regenerated, never hand-merged. Rebase task branches,
+review at its new head (cf-method "Land in batches" where installed). The candidate, the combined version itself, is checked before the line
+moves: `codeflow integrate` runs every target on it, and a pull request
+into the line runs the project's hosted pull-request checks on it (in the
+shipped CI the short tests, the secret scan, the security review and the
+policy checks). Each member's own tests and review do not replace that check.
+Before a landing on an integration line, targeted tests and
+`codeflow test --mode quick` with those candidate checks are enough; before a
+merge to `main`, the full test is always run (locally or by manual CI start)
+on exactly the version merged, and the long suites run at night
+(`workflow-discipline.md` "Tests and time").
+Decide a red check by "When a check fails or an issue turns up"
+(`workflow-discipline.md`). The line then moves to a tree equal to the
+candidate. Generated files are regenerated, never hand-merged. Rebase task branches,
 never a shared integration branch; use `codeflow integrate` where no PR
 path exists.

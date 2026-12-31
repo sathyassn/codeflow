@@ -32,7 +32,7 @@
       "scent": ["agentic", "estimation", "estimates", "forecasts", "capacity", "deadlines"],
       "should_trigger": [
         "Estimate agentic delivery capacity and give scenario forecasts",
-        "Compare software deadlines using evidence and resource allocations",
+        "Check delivery capacity against a date set from outside, with resource allocations",
         "Revising estimates from software delivery outcomes"
       ],
       "should_not_trigger": [

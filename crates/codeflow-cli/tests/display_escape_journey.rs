@@ -537,7 +537,7 @@ fn the_test_gate_names_a_target_escaped() {
     expect(
         "codeflow test stdout",
         &stdout,
-        &[&format!("{shown}: ok (exit 0")],
+        &[&format!("{shown}: ok Passed (exit 0")],
     );
     // Codex round 2, F-4: the artifact keeps the exact name.
     let artifact = err
@@ -1003,7 +1003,10 @@ fn print_sinks_apply_the_line_rule_by_construction() {
         }
     }
     let expected_raw: std::collections::BTreeMap<String, usize> = [
-        ("crates/codeflow-cli/src/main.rs", 8),
+        // 8, plus the four typed sinks of TSK-1844 (`print_styled!`,
+        // `println_styled!`, `println_line!`, `eprintln_line!`): they print
+        // only a `Line` or `StyledBlock`, whose text passed `display_print`.
+        ("crates/codeflow-cli/src/main.rs", 12),
         ("crates/codeflow-core/src/lib.rs", 5),
         ("crates/codeflow-present/src/lib.rs", 1),
     ]
@@ -1068,28 +1071,27 @@ fn block_lines_start_with_text_codeflow_owns() {
             found.insert(rel.clone(), count);
         }
     }
+    // ceremony/mod.rs, estimate/outcomes/render.rs, remote.rs and status.rs
+    // no longer write such lines: TSK-1844 moved them to `Line` builders.
     let listed: std::collections::BTreeMap<String, usize> = [
-        // `{mean:.2}` and `{total}` continue a line a fixed `write!` began.
-        ("crates/codeflow-core/src/ceremony/mod.rs", 2),
-        // A validated task id; a finding's code; the fixed limitation.
-        ("crates/codeflow-core/src/estimate/outcomes/render.rs", 3),
-        // `branch:`, `work:`, `tasks:`, `capabilities:`, `gates:` and
-        // `policy source:` lines, each built with its label.
-        ("crates/codeflow-core/src/hooks/orient.rs", 6),
-        // Protect report lines, each built with a fixed first word.
-        ("crates/codeflow-core/src/remote.rs", 1),
+        // `branch:`, `work:`, `left out:`, `tasks:`, `capabilities:`,
+        // `gates:` and `policy source:` lines, each built with its label,
+        // in the text form (7) and in the styled form of TSK-1844 (4).
+        ("crates/codeflow-core/src/hooks/orient.rs", 11),
         // `Finding`'s `{rule}: {message}`, the rule a constant.
         ("crates/codeflow-core/src/root_checkout.rs", 1),
-        // A report title, each `codeflow <command> ...`.
-        ("crates/codeflow-core/src/scaffold/report.rs", 1),
-        // The `estimates:` line.
-        ("crates/codeflow-core/src/status.rs", 1),
+        // A report title, each `codeflow <command> ...`; and `write_block`,
+        // which writes that title and lines that start with spaces.
+        ("crates/codeflow-core/src/scaffold/report.rs", 2),
         // A task group's heading: a `TSK-` id `task_of` validated, or the
         // fixed `no task`.
         ("crates/codeflow-core/src/worktree_inventory.rs", 1),
         // The list heading, one of two fixed phrases; a full record's
-        // first line, its validated `FU-NNN` id.
-        ("crates/codeflow-cli/src/cmd/follow.rs", 2),
+        // first line, its validated `FU-NNN` id; both in each of the two
+        // renderers.
+        ("crates/codeflow-cli/src/cmd/follow.rs", 4),
+        // A group title, one of the fixed titles `work settle` lists.
+        ("crates/codeflow-cli/src/cmd/work_settle.rs", 1),
     ]
     .into_iter()
     .map(|(rel, count)| (rel.to_string(), count))
@@ -1103,21 +1105,25 @@ fn block_lines_start_with_text_codeflow_owns() {
 /// The files that print a block, and how many times each does.
 fn listed_block_printers() -> std::collections::BTreeMap<String, usize> {
     [
+        // TSK-1844 moved the text reports of estimate, integrate, orient,
+        // remote, status and update to `print_styled!`/`println_line!`,
+        // which take only a `StyledBlock` or `Line`; their JSON stays here.
         ("crates/codeflow-cli/src/cmd/delegate.rs", 1),
-        ("crates/codeflow-cli/src/cmd/estimate.rs", 3),
+        ("crates/codeflow-cli/src/cmd/estimate.rs", 2),
         ("crates/codeflow-cli/src/cmd/feedback.rs", 1),
         ("crates/codeflow-cli/src/cmd/follow.rs", 3),
-        ("crates/codeflow-cli/src/cmd/integrate.rs", 1),
         ("crates/codeflow-cli/src/cmd/models.rs", 1),
-        ("crates/codeflow-cli/src/cmd/orient.rs", 1),
         ("crates/codeflow-cli/src/cmd/portal.rs", 1),
         ("crates/codeflow-cli/src/cmd/present.rs", 5),
-        ("crates/codeflow-cli/src/cmd/remote.rs", 1),
-        ("crates/codeflow-cli/src/cmd/report.rs", 1),
-        ("crates/codeflow-cli/src/cmd/status.rs", 2),
+        // The report text block, and the `checks/v1` JSON from serde (TSK-1845).
+        ("crates/codeflow-cli/src/cmd/report.rs", 2),
         ("crates/codeflow-cli/src/cmd/work.rs", 2),
-        // update's two report prints share `say_report` (TSK-1029).
-        ("crates/codeflow-cli/src/main.rs", 3),
+        // The `work-start/v1` document, JSON from serde (TSK-1796).
+        ("crates/codeflow-cli/src/cmd/work/question.rs", 1),
+        // `work settle`: its listing block and its JSON from serde (TSK-1859).
+        ("crates/codeflow-cli/src/cmd/work_settle.rs", 2),
+        // The root-checkout finish block.
+        ("crates/codeflow-cli/src/main.rs", 1),
     ]
     .into_iter()
     .map(|(rel, count)| (rel.to_string(), count))

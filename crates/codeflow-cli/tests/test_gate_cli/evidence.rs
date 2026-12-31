@@ -940,8 +940,14 @@ fn repair_integrate_empty_gate_lands_with_warning() {
             text.contains("executed 0; skipped 0; not complete"),
             "{text}"
         );
+        // The sign comes from the terminal contract; piped output is plain.
+        let warning = codeflow_core::terminal::Sign::NeedsYou
+            .with_word("Warning", codeflow_core::terminal::Style::Plain);
         assert!(
-            text.contains("WARNING: no tests ran; this merge is NOT test-verified"),
+            text.contains(&format!(
+                "{}: no tests ran; this merge is NOT test-verified",
+                warning.as_str()
+            )),
             "{text}"
         );
         assert!(root.join(".codeflow/test-config.json").exists());
@@ -969,8 +975,13 @@ fn repair_requested_modes_report_passed_without_incomplete_suffix() {
         let output = fixture.full(&["test", "--mode", mode, "--all", "--strict"]);
         assert!(output.status.success(), "{}", stderr(&output));
         let text = String::from_utf8_lossy(&output.stdout);
+        let passed = codeflow_core::terminal::Sign::Approved
+            .with_word("Passed", codeflow_core::terminal::Style::Plain);
         assert!(
-            text.contains("passed (executed 2; skipped 0; not full-gate evidence)"),
+            text.contains(&format!(
+                "test gate: {} (executed 2; skipped 0; not full-gate evidence)",
+                passed.as_str()
+            )),
             "{text}"
         );
         assert!(!text.contains("not complete"), "{text}");

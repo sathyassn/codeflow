@@ -44,6 +44,7 @@ use codeflow_core::hooks::{
 };
 use codeflow_core::scaffold::ScaffoldManifest;
 use codeflow_core::validate::validate_workgraph;
+use codeflow_core::workgraph::acceptance::{ReceivingTip, ReceivingTipSource};
 use codeflow_core::workgraph::work_start::ReviewedPin;
 use codeflow_core::workgraph::{
     branch_claims_task_id, declared_work_target, declared_work_target_at_revision,
@@ -277,6 +278,18 @@ fn resolve_step_timeout(
     resolve_step_timeout_env(environment)
 }
 
+/// The range the run compares, set once when the commit range is read, so a
+/// step that runs out of time names its base and its size.
+static COMPARED_RANGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `"; it was comparing base B with head H, N commit(s)"` once the range is
+/// known, else nothing.
+fn compared_range() -> String {
+    COMPARED_RANGE
+        .get()
+        .map_or_else(String::new, |range| format!("; it was comparing {range}"))
+}
+
 fn step_timeout_violation(
     rule: &str,
     step: &str,
@@ -291,9 +304,10 @@ fn step_timeout_violation(
     Violation::always_blocking(
         rule,
         format!(
-            "step {step} timed out after {} (limit {}{progress})",
+            "step {step} timed out after {} (limit {}{progress}{})",
             format_elapsed(elapsed),
-            format_elapsed(limit)
+            format_elapsed(limit),
+            compared_range()
         ),
         STEP_TIMEOUT_REMEDY,
     )
@@ -385,12 +399,25 @@ impl StepGuard {
                         let violation =
                             step_timeout_violation(STEP_TIMEOUT_RULE, name, None, elapsed, limit);
                         emit_progress(&format!(
-                            "codeflow ci: step {name}: timed out after {} (limit {})",
+                            "codeflow ci: step {name}: timed out after {} (limit {}{})",
                             format_elapsed(elapsed),
-                            format_elapsed(limit)
+                            format_elapsed(limit),
+                            compared_range()
                         ));
                         emit_progress(&violation.render("ci"));
-                        emit_progress("codeflow ci: FAILED — 1 blocking, 0 warning(s)");
+                        let mut failed_line = codeflow_core::terminal::Line::new();
+                        failed_line.text("codeflow ci: ");
+                        failed_line.token(
+                            &codeflow_core::terminal::Sign::Failed
+                                .token(codeflow_core::terminal::stderr_style()),
+                        );
+                        failed_line.text(": 1 blocking, 0 warning(s)");
+                        {
+                            use std::io::Write as _;
+                            let mut err = std::io::stderr().lock();
+                            let _ = term_writeln_line!(err, failed_line);
+                            let _ = err.flush();
+                        }
                         if let Some(out) = out_path.as_deref() {
                             write_blocking_rules(
                                 out,
@@ -440,10 +467,11 @@ impl StepGuard {
         let elapsed = self.started.elapsed();
         if elapsed >= self.limit {
             emit_progress(&format!(
-                "codeflow ci: step {}: timed out after {} (limit {})",
+                "codeflow ci: step {}: timed out after {} (limit {}{})",
                 self.name,
                 format_elapsed(elapsed),
-                format_elapsed(self.limit)
+                format_elapsed(self.limit),
+                compared_range()
             ));
             return Err(step_timeout_violation(
                 STEP_TIMEOUT_RULE,
@@ -468,10 +496,11 @@ impl StepGuard {
         self.disarm();
         self.finished = true;
         emit_progress(&format!(
-            "codeflow ci: step {}: timed out after {} (limit {})",
+            "codeflow ci: step {}: timed out after {} (limit {}{})",
             self.name,
             format_elapsed(elapsed),
-            format_elapsed(self.limit)
+            format_elapsed(self.limit),
+            compared_range()
         ));
     }
 }
@@ -1217,25 +1246,9 @@ fn run_checks(args: &CiArgs) -> i32 {
         Duration::ZERO,
         args.blocking_rules_out.as_deref(),
     );
-    if branch.is_empty() {
-        let finding = codeflow_core::remedy::Finding::new(
-            "no branch name resolved; branch-naming check skipped",
-            codeflow_core::remedy::CI_BRANCH_UNRESOLVED.remedy(),
-        );
-        println!("{}", finding.line("codeflow ci", "note"));
-        skipped.push("branch-naming");
-    } else {
-        println!(
-            "codeflow ci: branch '{}'",
-            codeflow_core::git::display_text(&branch)
-        );
-        if let Some(v) = evaluate_branch(git, &branch) {
-            tagged.push(v);
-        }
-        ran.push("branch-naming");
-    }
-    flush_stdout();
-    if let Err(violation) = step.finish(None) {
+    if let Err(violation) =
+        run_branch_naming_step(git, &branch, step, &mut tagged, &mut ran, &mut skipped)
+    {
         return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
     }
 
@@ -1318,6 +1331,7 @@ fn run_checks(args: &CiArgs) -> i32 {
             &base_candidates,
             &head,
             &line_target,
+            target_tip.as_ref().ok(),
             &stacked,
             &mut tagged,
             &mut ran,
@@ -1481,15 +1495,50 @@ fn settle_watched_paths(tagged: &mut Vec<TaggedViolation>, body: Option<&str>) {
     }
 }
 
+/// Run the branch-naming step.
+fn run_branch_naming_step(
+    git: &GitPolicy,
+    branch: &str,
+    step: StepGuard,
+    tagged: &mut Vec<TaggedViolation>,
+    ran: &mut Vec<&str>,
+    skipped: &mut Vec<&str>,
+) -> Result<(), Violation> {
+    if branch.is_empty() {
+        let finding = codeflow_core::remedy::Finding::new(
+            "no branch name resolved; branch-naming check skipped",
+            codeflow_core::remedy::CI_BRANCH_UNRESOLVED.remedy(),
+        );
+        println!("{}", finding.line("codeflow ci", "note"));
+        skipped.push("branch-naming");
+    } else {
+        println!(
+            "codeflow ci: branch '{}'",
+            codeflow_core::git::display_text(branch)
+        );
+        if let Some(v) = evaluate_branch(git, branch) {
+            tagged.push(v);
+        }
+        ran.push("branch-naming");
+    }
+    flush_stdout();
+    step.finish(None)
+}
+
 /// Lower each finding to its effective level under the running plane's
-/// rule, and say so on the finding (R-80).
+/// rule, and say so on the finding (R-80). When the running plane is
+/// inactive (`off` or `allow`), only findings that keep an active level
+/// remain.
 fn run_under(
     running: PolicyLevel,
     raw: &Result<Option<serde_json::Value>, String>,
-    tagged: &mut [TaggedViolation],
+    tagged: &mut Vec<TaggedViolation>,
 ) {
-    for t in tagged {
+    tagged.retain_mut(|t| {
         let level = t.violation.level_under(running, raw);
+        if !level.is_active() {
+            return false;
+        }
         if level != t.violation.level {
             // Only the footer's own rule lowers a finding below both levels.
             let why = if level == running {
@@ -1503,7 +1552,8 @@ fn run_under(
             );
             t.violation.level = level;
         }
-    }
+        true
+    });
 }
 
 fn parse_level(text: &str) -> Result<PolicyLevel, String> {
@@ -1556,6 +1606,7 @@ fn work_checks<'a>(
     base_candidates: &'a [String],
     head: &str,
     line_target: &str,
+    receiving_tip: Option<&ReceivingTip>,
     stacked: &[ReviewedPin],
     tagged: &mut Vec<TaggedViolation>,
     ran: &mut Vec<&'a str>,
@@ -1647,6 +1698,7 @@ fn work_checks<'a>(
         names.advertisement.is_some() && !pr_context && pr_body.is_none(),
         pr_body,
         range_parts.as_ref(),
+        receiving_tip,
         names,
         class.as_ref(),
         stacked,
@@ -1787,7 +1839,7 @@ fn record_checks(
     on_line: bool,
     names: &Names<'_>,
     line_target: &str,
-    target_tip: &Result<String, NoTarget>,
+    target_tip: &Result<ReceivingTip, NoTarget>,
     tagged: &mut Vec<TaggedViolation>,
     ran: &mut Vec<&str>,
 ) {
@@ -1868,8 +1920,7 @@ fn record_checks(
 ///   `BITBUCKET_PR_DESTINATION_COMMIT`);
 /// - otherwise the target's remote-tracking ref, which GitHub's checkout
 ///   and the shipped GitLab and Bitbucket jobs fetch, then its local
-///   branch; the git guard keeps agents from moving either for a
-///   protected branch.
+///   branch. These sources stay distinct for the acceptance exception.
 ///
 /// A target with no tip from these sources is never treated as absent:
 /// without it the head's own list would decide its own exemptions. The
@@ -1880,7 +1931,7 @@ fn target_tip(
     handed: Option<&str>,
     names: &Names<'_>,
     environment: &BTreeMap<String, String>,
-) -> Result<String, NoTarget> {
+) -> Result<ReceivingTip, NoTarget> {
     if let (Some(url), Some(listed)) = (names.destination, names.advertisement) {
         let destination = codeflow_core::workgraph::release_line::from_advertisement(url, listed)
             .map_err(NoTarget::read)?
@@ -1918,7 +1969,10 @@ fn target_tip(
             &destination,
             &branch,
         )
-        .map(|tip| tip.to_string())
+        .map(|tip| ReceivingTip {
+            sha: tip.to_string(),
+            source: ReceivingTipSource::Advertisement,
+        })
         .map_err(NoTarget::read);
     }
     for key in [
@@ -1928,6 +1982,10 @@ fn target_tip(
         if let Some(sha) = environment.get(key).filter(|sha| !sha.is_empty()) {
             return rev_parse(root, sha)
                 .map_err(NoTarget::read)?
+                .map(|sha| ReceivingTip {
+                    sha,
+                    source: ReceivingTipSource::PlatformPin,
+                })
                 .ok_or_else(|| NoTarget {
                     message: format!("{key} '{sha}' names no commit here"),
                     remedy: "fetch the target commit the platform names into this clone, then rerun `codeflow ci`".into(),
@@ -1936,11 +1994,16 @@ fn target_tip(
     }
     let branch = named_branch(target).unwrap_or_else(|| target.to_string());
     let anchors = [
-        format!("refs/remotes/origin/{branch}"),
-        format!("refs/heads/{branch}"),
+        (
+            format!("refs/remotes/origin/{branch}"),
+            ReceivingTipSource::TrackingRef,
+        ),
+        (format!("refs/heads/{branch}"), ReceivingTipSource::LocalRef),
     ];
-    if let Some(tip) = resolve_base(root, &anchors).map_err(NoTarget::read)? {
-        return Ok(tip);
+    for (anchor, source) in anchors {
+        if let Some(sha) = rev_parse(root, &anchor).map_err(NoTarget::read)? {
+            return Ok(ReceivingTip { sha, source });
+        }
     }
     let shown = codeflow_core::git::display_text(&branch);
     let remedy = if origin_url(root).map_err(NoTarget::read)?.is_some() {
@@ -1972,7 +2035,7 @@ fn target_containment_warning(
     root: &Path,
     target: &str,
     head: &str,
-    tip: &Result<String, NoTarget>,
+    tip: &Result<ReceivingTip, NoTarget>,
     names: &Names<'_>,
     tagged: &mut Vec<TaggedViolation>,
 ) {
@@ -1996,7 +2059,7 @@ fn target_containment_warning(
         };
         let tip = match live.as_ref() {
             Some(tip) => tip,
-            None => tip.as_ref().map_err(|e| e.message.clone())?,
+            None => &tip.as_ref().map_err(|e| e.message.clone())?.sha,
         };
         if codeflow_core::workgraph::claim_base::head_contains(root, head, tip)? {
             return Ok(None);
@@ -2205,6 +2268,11 @@ fn evaluate_enumerated_commits(
         total - merges,
         merges
     );
+    let _ = COMPARED_RANGE.set(format!(
+        "base {} with head {}, {total} commit(s)",
+        short(&base_sha),
+        short(head)
+    ));
     let mut violations = Vec::new();
     for (idx, commit) in commits.iter().enumerate() {
         if Instant::now() >= deadline {
@@ -2804,30 +2872,64 @@ fn report(tagged: &[TaggedViolation], ran: &[&str], skipped: &[&str]) -> i32 {
 
     if violations.is_empty() {
         if skipped.is_empty() {
-            println!("codeflow ci: clean — {} check(s) passed", ran.join(", "));
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text("codeflow ci: ");
+            line.token(
+                &codeflow_core::terminal::Sign::Approved
+                    .with_word("Passed", codeflow_core::terminal::stdout_style()),
+            );
+            line.text(&format!(": {} check(s) passed", ran.join(", ")));
+            println_line!(line);
         } else {
             let ran_desc = if ran.is_empty() {
                 "none".to_string()
             } else {
                 ran.join(", ")
             };
-            eprintln!(
-                "codeflow ci: no violations in the checks that ran ({ran_desc}) — skipped: {}",
-                skipped.join(", ")
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text("codeflow ci: ");
+            line.token(
+                &codeflow_core::terminal::Sign::NeedsYou
+                    .with_word("Warning", codeflow_core::terminal::stderr_style()),
             );
+            line.text(&format!(
+                ": no violations in the checks that ran ({ran_desc}); skipped: {}",
+                skipped.join(", ")
+            ));
+            eprintln_line!(line);
         }
     } else if blocking {
-        eprintln!("codeflow ci: FAILED — {blocks} blocking, {warnings} warning(s)");
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(": {blocks} blocking, {warnings} warning(s)"));
+        eprintln_line!(line);
     } else if skipped.is_empty() {
-        eprintln!(
-            "codeflow ci: {warnings} warning(s) only; proceeding (checks run: {})",
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::NeedsYou
+                .with_word("Warning", codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(
+            ": {warnings} warning(s) only; proceeding (checks run: {})",
             ran.join(", ")
-        );
+        ));
+        eprintln_line!(line);
     } else {
-        eprintln!(
-            "codeflow ci: {warnings} warning(s); skipped: {}",
-            skipped.join(", ")
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::NeedsYou
+                .with_word("Warning", codeflow_core::terminal::stderr_style()),
         );
+        line.text(&format!(
+            ": {warnings} warning(s); skipped: {}",
+            skipped.join(", ")
+        ));
+        eprintln_line!(line);
     }
 
     if blocking {
@@ -2931,7 +3033,7 @@ fn evaluate_pr_body(git: &GitPolicy, body: &str) -> Vec<Violation> {
         out.push(Violation::always_blocking(
             "coord.ledger_citation",
             "PR body cites a coordination ledger id (an FU, LN or WS id)".to_string(),
-            "name the task, pull request or commit instead; FU, LN and WS ids are local to one clone's coordination ledger (ADR-0086)",
+            &codeflow_core::remedy::COORD_LEDGER_CITATION.remedy(),
         ));
     }
     out
@@ -4713,7 +4815,9 @@ mod tests {
     #[test]
     fn emoji_in_subject_blocks() {
         let v = evaluate_commits(&git(), &[commit("dddd4444", "feat: ship it \u{1F680}")]);
-        assert!(v.iter().any(|t| t.violation.rule == "git.commit_emoji"));
+        assert!(v.iter().any(|t| {
+            t.violation.rule == "git.commit_emoji" && t.violation.level == PolicyLevel::Block
+        }));
     }
 
     #[test]
@@ -4905,8 +5009,11 @@ mod tests {
             &git(),
             "Summary\n\nGenerated with [Claude Code](x) \u{2728}",
         );
-        assert!(v.iter().any(|x| x.rule == "git.ai_attribution"));
-        assert!(v.iter().any(|x| x.rule == "git.commit_emoji"));
+        for rule in ["git.ai_attribution", "git.commit_emoji"] {
+            assert!(v
+                .iter()
+                .any(|x| x.rule == rule && x.level == PolicyLevel::Block));
+        }
     }
 
     #[test]
@@ -6212,6 +6319,22 @@ mod tests {
         );
         assert!(v.message.contains("0.50s"), "{}", v.message);
         assert!(v.message.contains("0.25s"), "{}", v.message);
+        // Once the range is read, a timeout names its base and size. The
+        // value is process-wide, so another test may have set it first.
+        let _ = COMPARED_RANGE.set("base 0123abcd with head 4567ef01, 3671 commit(s)".into());
+        let named = step_timeout_violation(
+            STEP_TIMEOUT_RULE,
+            "work-records",
+            None,
+            Duration::from_millis(500),
+            Duration::from_millis(250),
+        );
+        assert!(
+            named.message.contains("; it was comparing base ")
+                && named.message.contains(" commit(s))"),
+            "{}",
+            named.message
+        );
         let rendered = v.render("ci");
         assert!(rendered.contains("--step-timeout-seconds"), "{rendered}");
         assert!(codeflow_core::hooks::is_rule_id(STEP_TIMEOUT_RULE));

@@ -3658,15 +3658,27 @@ FINDING = re.compile(
     r"[a-z ]+? ([a-z_]+(?:\.[a-z_]+)+) \((block|warn)\)$"
 )
 CI_RANGE = re.compile(r"^codeflow ci: range \S+ \(.*\) \u2014 \d+ non-merge commit", re.MULTILINE)
-CI_CLEAN = re.compile(r"^codeflow ci: clean \u2014 ", re.MULTILINE)
-CI_WARNINGS = re.compile(r"^codeflow ci: (\d+) warning\(s\) only \u2014 proceeding$", re.MULTILINE)
-CI_FAILED = re.compile(r"^codeflow ci: FAILED \u2014 (\d+) blocking, (\d+) warning\(s\)$", re.MULTILINE)
+CI_CLEAN = re.compile(r"^codeflow ci: (?:clean \u2014 |ok Passed: )", re.MULTILINE)
+CI_WARNINGS = re.compile(
+    r"^codeflow ci: (?:! Warning: )?(\d+) warning\(s\) only(?: \u2014 |; )proceeding",
+    re.MULTILINE,
+)
+CI_FAILED = re.compile(
+    r"^codeflow ci: (?:FAILED \u2014 |x Failed: )(\d+) blocking, (\d+) warning\(s\)$",
+    re.MULTILINE,
+)
 CI_ACCEPTANCE_RAN = re.compile(r"^codeflow ci: acceptance: ", re.MULTILINE)
 VALIDATE_POLICY = re.compile(
-    r"^validate: (?:\.codeflow/policy\.json clean|no \.codeflow/policy\.json)", re.MULTILINE
+    r"^(?:ok Passed  )?validate: (?:\.codeflow/policy\.json clean|no \.codeflow/policy\.json)",
+    re.MULTILINE,
 )
-VALIDATE_CLEAN = re.compile(r"^validate --docs: doc graph clean$", re.MULTILINE)
-VALIDATE_FAILED = re.compile(r"^validate --docs: (\d+) workgraph integrity error\(s\)$", re.MULTILINE)
+VALIDATE_CLEAN = re.compile(
+    r"^(?:ok Passed  )?validate --docs: doc graph clean$", re.MULTILINE
+)
+VALIDATE_FAILED = re.compile(
+    r"^(?:x Failed  )?validate --docs: (\d+) workgraph integrity error\(s\)$",
+    re.MULTILINE,
+)
 COMMAND_TIMEOUT_LIMIT = 600
 # The reviewer's verdict format (cf-reviewer "Verdict format").
 REVIEW_VERDICTS = frozenset({"approved", "changes_requested"})

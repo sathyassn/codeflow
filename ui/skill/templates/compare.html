@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: compare. It answers: What differs, and which is better for us?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/cp-compare.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Comparison}}</b><span class="cfc-quiet cfc-grow">{{subject}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{The difference that matters, in one line}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-pad><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Question</th><th scope="col">{{One}}</th><th scope="col">{{Two}}</th><th scope="col">Differs</th></tr>
+</thead><tbody><tr><th scope="row">{{Work for us}}</th><td><b class="cfc-strong">{{2 days}}</b></td><td>{{6 days}}</td><td><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i></td></tr>
+<tr><th scope="row">{{To undo}}</th><td>{{one week}}</td><td>{{one week}}</td><td></td></tr>
+</tbody></table>
+</div><span class="cfc-quiet cfc-small">Bold is better for us.</span></section>
+</main>
+</body>
+</html>

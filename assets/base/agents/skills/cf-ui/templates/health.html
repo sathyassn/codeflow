@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: health. It answers: Does everything work?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="lanes" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">Health</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{Six of seven are OK, one needs a look}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-level="up"><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i><span class="cfc-grow"><b>{{What is wrong}}</b><small>{{how bad, how long left}}</small></span><span class="cfc-row" data-gap="s"><button type="button" class="cfc-btn" data-size="s">What to do</button></span></li>
+</ul>
+</section>
+<div class="cfc-cols" data-cols="3"><div class="cfc-card" data-pad data-level="flat"><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>{{What was checked}}</span><b class="cfc-strong">{{the value}}</b><span class="cfc-quiet cfc-small">{{when}}</span></div><div class="cfc-card" data-pad data-level="flat"><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>{{What was checked}}</span><b class="cfc-strong">{{the value}}</b><span class="cfc-quiet cfc-small">{{when}}</span></div><div class="cfc-card" data-pad data-level="flat"><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>{{What was checked}}</span><b class="cfc-strong">{{the value}}</b><span class="cfc-quiet cfc-small">{{when}}</span></div></div>
+</main>
+</body>
+</html>

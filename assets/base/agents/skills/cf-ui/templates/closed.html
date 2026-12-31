@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: closed. It answers: Is this still open?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Page}}</b><span class="cfc-quiet cfc-grow">{{closed}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<section class="cfc-card" data-level="up" data-pad><h1 class="cfc-h3">This page is closed</h1><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What was agreed, in which version}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{day and time}}</span></span></li>
+<li><i class="cfc-mark" data-state="merged" role="img" aria-label="Merged"></i><span>{{What came of it}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{task}}</span></span></li>
+<li><i class="cfc-mark" data-state="inactive" role="img" aria-label="Inactive"></i><span>Answers are off. A new question needs a new page</span></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

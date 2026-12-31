@@ -1,8 +1,9 @@
-# The policy schema of the last released binary: codeflow v3.1.1.
+# The policy schema of the last released binary: codeflow v4.3.1.
 # One line per key: the dotted key path, a tab, and its kind. Lines starting
 # with # are comments. Kinds: level (off|warn|allow|block), uint (u32),
 # string-list, string, enum:a|b|c, profiles (array), mapping (object),
-# retry-entries (array) and deprecated (accepted, any value).
+# retry-entries (array), path-rules (array), content-rule (object) and
+# deprecated (accepted, any value).
 # tests/policy_key_placement.rs reads this list; see "Where a new key goes"
 # in docs/policy-reference.md.
 #
@@ -13,7 +14,7 @@
 # Refresh it after a release publishes, in the change that first needs the
 # new list. A stale list only keeps a newer key out of the template, which is
 # the safe side. Regenerate it from the release tag with the script below,
-# saved as gen.py and run as `python3 gen.py v3.1.1` in a clone that has the
+# saved as gen.py and run as `python3 gen.py v4.3.1` in a clone that has the
 # tag; the output must equal the non-comment lines of this file.
 #   import re, subprocess, sys
 #   tag = sys.argv[1]
@@ -25,27 +26,35 @@
 #           kind = "enum:" + "|".join(re.findall(r'"([^"]*)"', values))
 #       else:
 #           kind = {"Level": "level", "UInt": "uint", "StringList": "string-list", "String": "string",
-#                   "Profiles": "profiles", "SectionMapping": "mapping", "RetryEntries": "retry-entries"}[kind]
+#                   "Profiles": "profiles", "SectionMapping": "mapping", "RetryEntries": "retry-entries",
+#                   "PathRules": "path-rules", "ContentRule": "content-rule"}[kind]
 #       rows[path] = kind
 #   block = re.search(r"pub const DEPRECATED_KEYS.*?\n\];", src, re.S).group(0)
 #   for key in re.findall(r'^        "([a-z_.]+)",$', block, re.M):
 #       rows[key] = "deprecated"
 #   for path in sorted(rows):
 #       print(f"{path}\t{rows[path]}")
+git.agent_push_refused_branches	string-list
+git.agent_remote_urls	string-list
 git.ai_attribution	level
 git.automation_profiles	profiles
+git.blocked_names	path-rules
+git.branch_name_omit_words	string-list
 git.branch_naming	level
 git.branch_prefixes	string-list
 git.breaking_watch_paths	string-list
+git.changelog_standard	enum:off|warn|block
 git.claim_remotes	string-list
 git.clean_regenerable	string-list
 git.commit_body	level
 git.commit_body_bullet_max_len	uint
+git.commit_body_exempt_commits	string-list
 git.commit_body_max_bullets	uint
 git.commit_desc_max_len	uint
 git.commit_emoji	level
 git.commit_footer_tokens	string-list
 git.commit_format	level
+git.commit_length	level
 git.commit_required_footers	string-list
 git.commit_subject_max_len	uint
 git.commit_ticket_keys	string-list
@@ -58,17 +67,24 @@ git.delete_protected	level
 git.dep_audit	level
 git.direct_changes	enum:allow|forbid
 git.discard_uncommitted	level
+git.document_indexes	string-list
 git.force_push_protected	level
 git.force_push_unprotected	level
 git.hard_reset_protected	level
 git.hook_integrity	level
+git.ignored_files	content-rule
+git.import_authority_settled_before	string
+git.line_sync_interval	uint
 git.local_ref_protection	level
+git.max_file_bytes	content-rule
 git.merge_to_protected	level
+git.path_policy	level
 git.policy_characters	level
 git.pr_body_max_words	uint
 git.pr_breaking_level	enum:patch|minor|major
 git.pr_code_sections	string-list
 git.pr_merge_to_protected	level
+git.pr_one_task	enum:block|warn
 git.pr_release_impact	level
 git.pr_required_sections	string-list
 git.pr_section_mapping	mapping
@@ -76,12 +92,18 @@ git.pr_sections	level
 git.pr_summary	level
 git.product_paths	string-list
 git.protected_branches	string-list
+git.protected_paths	path-rules
 git.push_to_protected	level
 git.release_branch_pattern	string
+git.remote_fetch_timeout_seconds	uint
+git.remote_query_attempts	uint
+git.remote_query_timeout_seconds	uint
 git.required_checks	string-list
 git.root_branch	string
 git.root_checkout_commits	level
 git.secret_scan	level
+git.secret_scan_engine	enum:builtin|gitleaks
+git.secret_scan_inline_allow	enum:trusted|never
 git.security_review	level
 git.test_gate_on_push	level
 git.work_planning	enum:block|warn
@@ -101,4 +123,5 @@ security.sandbox_retry	enum:allowlist|block
 security.sandbox_retry_allow	retry-entries
 security.script_bypass	level
 security.secret_reads	level
+security.text_guard	enum:strict|relaxed
 security.workflow_pushes	enum:queue|allow

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two of nine checks failed, CodeFlow</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>CodeFlow</b><span class="cfc-quiet cfc-grow">Full test / run 214</span><span class="cfc-chip" data-state="failed"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>2 of 9 failed</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">Two of nine checks failed</h1><p class="cfc-quiet">Both fail on the change itself, not on main.</p></div><section class="cfc-card"><div class="cfc-card-h"><h2>Failed checks</h2><span class="cfc-count">2</span></div><details class="cfc-fold" id="t-a" open data-quiet style="padding:0 var(--cf-pad)"><summary><b>Prices from the one table</b><span class="cfc-fold-sum"><span>fails since this change</span></span></summary><div class="cfc-fold-b cfc-stack"><dl class="cfc-facts"><dt>Expected</dt><dd><code>4.20</code> for a child on the night ferry</dd><dt>Got</dt><dd><code>4.02</code></dd><dt>Where</dt><dd><code>src/price.ts</code>, line 48</dd></dl>
+<div class="cfc-diff" tabindex="0" role="group" aria-label="Change, line by line"><div><span>47</span><span aria-hidden="true"> </span><span>const child = table.find(age)</span></div><div data-kind="del"><span>48</span><span aria-hidden="true">-</span><span><span class="cfc-vh">removed </span>return child.price * 0.957</span></div><div data-kind="add"><span>48</span><span aria-hidden="true">+</span><span><span class="cfc-vh">added </span>return child.price</span></div></div></div></details>
+<details class="cfc-fold" id="t-b" data-quiet style="padding:0 var(--cf-pad)"><summary><b>Text contrast on the board page</b><span class="cfc-fold-sum"><span>one pair at 3.9, needs 4.5</span></span></summary><div class="cfc-fold-b"><ul class="cfc-points"><li><i class="cfc-mark" data-state="failed" role="img" aria-label="Failed"></i><span>Grey words on the overdue chip, dark mode</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">3.9 to 1</span></span></li>
+</ul>
+</div></details>
+</section>
+<section class="cfc-card"><div class="cfc-card-h"><h2>All nine checks</h2><span class="cfc-grow"></span><span class="cfc-quiet cfc-small cfc-num">18 min 40 s on 12 cores</span></div><div class="cfc-scroll"><div class="cfc-scroll"><table class="cfc-tbl" style="margin:0 var(--cf-pad) 12px;width:calc(100% - 2*var(--cf-pad))"><thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col" data-num>Time</th><th scope="col" data-num>Tests</th></tr>
+</thead><tbody><tr><th scope="row">Types</th><td><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>passed</span></td><td data-num>0:41</td><td data-num>0</td></tr>
+<tr><th scope="row">Unit tests</th><td><span class="cfc-st"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>1 failed</span></td><td data-num>3:12</td><td data-num>1,204</td></tr>
+<tr><th scope="row">Browser tests</th><td><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>passed</span></td><td data-num>9:05</td><td data-num>86</td></tr>
+<tr><th scope="row">Contrast</th><td><span class="cfc-st"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>1 failed</span></td><td data-num>0:22</td><td data-num>240</td></tr>
+<tr><th scope="row">Licences</th><td><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>passed</span></td><td data-num>0:04</td><td data-num>31</td></tr>
+<tr><th scope="row">Five more groups</th><td><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>passed</span></td><td data-num>5:16</td><td data-num>412</td></tr>
+</tbody></table>
+</div></div></section>
+<section class="cfc-card" data-level="flat" data-pad><span class="cfc-row"><b class="cfc-strong">Next</b><code>codeflow test --only unit,contrast</code><span class="cfc-quiet ">about 4 minutes</span><span class="cfc-grow"></span><button type="button" class="cfc-btn" data-size="s"><i class="cfc-icon" data-icon="copy" aria-hidden="true"></i>Copy</button></span></section>
+</main>
+</body>
+</html>

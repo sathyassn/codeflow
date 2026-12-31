@@ -1295,3 +1295,36 @@ fn forged_and_altered_completions_gain_nothing_from_the_cutover() {
         &["TSK-010", "unreviewed merge resolution"],
     );
 }
+
+/// The walks that look for a record's landing on the default target are
+/// read once per judgment for each source, never once per record: a sync
+/// that brings more records of a deleted home line builds no more ranges.
+#[test]
+fn records_of_a_deleted_home_share_their_landing_walks() {
+    fn builds_for(count: usize) -> usize {
+        let ids: Vec<String> = (1..=count).map(|n| format!("TSK-{n:03}")).collect();
+        let records: Vec<(&str, String)> = ids
+            .iter()
+            .map(|id| (id.as_str(), todo(id, THIRD)))
+            .collect();
+        let fixture = Fixture::new(&records);
+        let changes: Vec<(String, String)> = ids
+            .iter()
+            .map(|id| (path_of(id), moved(id, THIRD)))
+            .collect();
+        let files: Vec<(&str, &str)> = changes
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str()))
+            .collect();
+        fixture.land("main", &files);
+        fixture.sync();
+        super::LANDING_RANGE_BUILDS.with(|builds| builds.set(0));
+        // The verdict is not the point here; the walks it took are.
+        let _ = fixture.judge();
+        super::LANDING_RANGE_BUILDS.with(Cell::get)
+    }
+    let few = builds_for(2);
+    let many = builds_for(6);
+    assert!(few > 0, "the fixture reaches the deleted-home lookup");
+    assert_eq!(few, many, "landing walks grew with the record count");
+}

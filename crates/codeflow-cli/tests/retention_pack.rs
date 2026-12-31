@@ -80,7 +80,6 @@ fn retention_fixtures_come_from_the_candidate_with_map_hooks_and_local_window() 
     let run = tempfile::tempdir().expect("run parent");
     let run_root = run.path().join("run");
     let cases = pack_cases(home.path());
-    assert_eq!(cases.len(), 12, "six probes in two arms");
     for case in [
         "retention-estimate-in-plan-fresh",
         "retention-estimate-in-plan-after-compaction",

@@ -69,6 +69,7 @@ from their area:
 | CAP-005 | integrate | engine | shipped |
 | CAP-007 | orient-session-summary | engine | shipped |
 | CAP-006 | recall-registry | engine | shipped |
+| CAP-018 | work-board-export | engine | building |
 | CAP-009 | cross-vendor-delegation | scaffold | shipped |
 | CAP-010 | duo-model-orchestration | scaffold | shipped |
 | CAP-013 | model-binding-evaluation | scaffold | shipped |
@@ -134,7 +135,7 @@ id: CAP-002
 name: scaffold-update
 area: scaffold
 status: shipped
-verified_by: ["cargo test scaffold::update", "cargo test scaffold::release_pin", "codeflow-core tests/scaffold_test.rs", "codeflow-cli tests/release_pin.rs", "cargo test scaffold::state::tests", "cargo test scaffold::settings_merge", "cargo test scaffold::region", "cargo test scaffold::manifest", "codeflow-cli tests/tier_floor_e2e.rs"]
+verified_by: ["cargo test scaffold::update", "cargo test scaffold::release_pin", "codeflow-core tests/scaffold_test.rs", "codeflow-cli tests/release_pin.rs", "codeflow-cli tests/update_plan.rs", "cargo test scaffold::state::tests", "cargo test scaffold::settings_merge", "cargo test scaffold::region", "cargo test scaffold::manifest", "codeflow-cli tests/tier_floor_e2e.rs"]
 epics: [EPC-001, EPC-005, EPC-012, EPC-018, EPC-020, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0011, ADR-0019]
 ```
@@ -145,10 +146,15 @@ adrs: [ADR-0011, ADR-0019]
 |---|---|
 | Unmodified file | Replaces it |
 | User-modified file | Three-way merge from `.codeflow/.baseline/`; a conflict produces a `.new` file and saves the pending shipped content. After resolution, the next update records that shipped baseline, so the conflict does not repeat |
+| Checksum-only or binary managed file (`cf-ui` under `.codeflow/ui/`) | Opt-in via `[ui] parts` (`skill`, `terminal`, `web`; empty by default; another value warns and installs nothing, and is refused before writes once parts are installed). Tracked by SHA-256 in `.codeflow/manifest.json` with no `.codeflow/.baseline/` copy and no 3-way merge: unmodified files replace cleanly, local edits stay untouched, upstream conflicts land beside the file as `<name>.new`, and removing a part deletes unmodified files no remaining part needs while keeping and naming modified ones |
 | Managed region | Updates it in place |
 | User-owned schema-versioned file | Adds new keys with defaults |
 | Missing in-tier manifest entry | Installs it |
 | All classes | Never clobbers or silently skips |
+
+`codeflow update --plan` lists what the update would add, change, delete and
+keep, for people or as JSON, and writes nothing. A binary plans only its own
+version.
 
 | Version case | What update and a repeated init do |
 |---|---|
@@ -250,10 +256,11 @@ Other checks on these planes:
 |---|---|---|
 | Blocked names and protected paths (TSK-322) | `git.path_policy`, block | Staged changes and every introduced commit; two-parent merges use remerge changes. `git.blocked_names` matches at any depth, `git.protected_paths` at the root. Landed denials persist when a branch removes them; branch-only exceptions grant no access. Gate inputs remain exempt, and the existing secret scan stays separate |
 | Ignored and large files (TSK-323) | `git.ignored_files`, warn; `git.max_file_bytes`, absent | The same introduced files, judged with the key, the project kind and the `.gitignore` files at the policy authority, never the change. An ignored file warns, and a tracked one is still judged. A file over 1 MiB warns and one over 10 MiB is refused in a new scaffold; in an updated project both are report lines until it sets `git.max_file_bytes`. Sizes are of the recorded blob, so a Git LFS path passes by its pointer. A refusal names the admission routes |
+| A task's record follows its merged work (TSK-1859) | always on, never refuses; no key | `codeflow work settle --write` on the default branch closes a task by itself only when its record says it is finished (one filled acceptance block, no open line), the reviewed commit that block names exists, is an ancestor of the default branch and is the task's own work (a commit message names the task as the work it lands, or it changes a file the record names under `## Deliverables`; a commit that changes only records never counts), and every file outside `project-management/` it changed still holds the reviewed content or a newer one, never the content from before the task and never no file, unless the reviewed change deleted it. It writes status `complete` and the Closeout item `- landed: <commit> on <target>, <day>`. A complete task with an `Open: AC-n: <why>` line opens again through `task status`, and an epic closes when its tasks read back closed and `epic status` accepts the close. Every other open task with work that names it gets one line: close it or write what is open. The program holds one lock while it reads, decides and writes, writes only into a record whose id and `uid` are those the listing read, reopens by the criteria and reason the file gives as read under the lock, and compares each record with the file it replaces directly before the rename; an edit made in the instant between that comparison and the rename is replaced. The landing hooks (`pre-merge-commit`, and `pre-commit` when `git commit` concludes a merge) print one line per named task and write and stage nothing. `codeflow validate` reports each wrong state as a note. A task is named by `(TSK-NNN)` in a commit subject, a `Task:`, `Tasks:` or `Refs:` line, or a merged task branch, and counts only when the commit that names it changes a file outside `project-management/`. It cannot see work whose names never carry its task, or whether criteria are met beyond what the acceptance block records |
 | Unresolved conflict markers (TSK-170) | `git.conflict_markers`, block | The lines a change adds to a text file: in pre-commit over the staged diff, and in `codeflow ci` over the range, which also catches a marker left while resolving `git rebase --continue`. A separator line counts only between an opening and a closing marker, so a Markdown heading underline passes. A file that must hold markers sets `conflict-marker-size` for its path in `.gitattributes` |
 | New changelog notes (TSK-1773) | `git.changelog_standard`, off | In `codeflow ci`, over the range from the merge-base: a version the change adds or alters in `CHANGELOG.md`, an entry the old changelog did not hold, and notes in `changelog.d/`. Refused at block are a missing date, link or summary, a wrong group, a newly double or misplaced version, a changed archive and a file that cannot be read; wording and notes only warn. [The changelog standard](changelog-standard.md#let-codeflow-check-new-notes) has the lists |
 | En and em dashes (ADR-0067) | `policy_characters`, warn; CodeFlow's own policy sets block | Added lines. The scan skips a file only when its bytes equal the whole-file managed asset the running binary ships for that path, so unmodified scaffold content never trips it and a project record proves nothing |
-| Rules of form (decided 2026-12-23) | `git.commit_length`, `git.commit_body`, `git.branch_naming`, `git.pr_sections`, `git.pr_summary`, `git.work_planning`, `git.pr_one_task`: all warn | The length of a commit title and the shape of its body, the branch name, the sections and Summary of a pull request, the planning order, and one task for each pull request. Each prints a note and the work goes on; a project that has `block` refuses it, and the refusal names `codeflow update --lighter-rules`. The commit type stays a refusal under `git.commit_format`, and so does a footer the project requires. The lengths never run at a stricter level than `git.commit_format` |
+| Rules of form (decided 2026-12-23) | `git.commit_length`, `git.commit_body`, `git.branch_naming`, `git.pr_sections`, `git.pr_summary`, `git.work_planning`: warn; `git.pr_one_task`: block in new projects, warn when omitted | The length of a commit title and the shape of its body, the branch name, the sections and Summary of a pull request, the planning order, and one task for each pull request. At `warn`, each prints a note and the work goes on; at `block`, it refuses and names `codeflow update --lighter-rules`. The commit type follows `git.commit_format`, which defaults to `block`; a footer the project requires is still refused. The lengths never run at a stricter level than `git.commit_format` |
 | Pull request sections by change class (TSK-135) | `pr_sections`, warn | Read from one checked merge-base tree diff that includes merge resolutions, deletions, both rename sides and file modes. A range of only regular Markdown under `docs/` or `project-management/`, outside every shared path set (product and watched contract paths from the checkout and the target, shipped templates, the record schema, dependency manifests, hooks, instructions and CI), needs Summary and Changes, under a mapped heading where the project accepted a mapping. An absent Release impact there reads as no impact unless a commit is marked breaking. The Release impact section is required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere it is optional and checked when present (ADR-0076). A range that cannot be listed is code |
 | Pull request body length (TSK-228, TSK-267) | `git.pr_body_max_words`, always warn | The words of the whole body as a reader sees it, with HTML comments left out and fenced blocks and tables counted. Over the key's number (1,000 by default; `0` turns it off) it warns, naming the count, the limit and the three largest `##` sections, and says to rewrite the body to its final state and link records. It follows `pr_sections` being active and never blocks |
 | Pull request Summary shape (TSK-218) | `git.pr_summary`, warn | The one Summary section, under its mapped heading: one prose paragraph, then a list or a table, then at most one closing paragraph, read from the visible blocks only, so an HTML comment never supplies the lead or the list. It judges shape, never a word or sentence count (ADR-0071, notes of 2026-10-03 and 2026-12-23). Where a project sets block, it still runs at warn while a kept PR template is diagnosed, and a trusted automation profile skips it |
@@ -482,6 +489,36 @@ adrs: [ADR-0046]
 
 Detail: [commands](cli.md).
 
+#### work-board-export
+
+```yaml
+id: CAP-018
+name: work-board-export
+area: engine
+status: building
+verified_by: ["codeflow-core tests/board_export.rs", "cargo test board::"]
+epics: []
+adrs: [ADR-0108]
+```
+
+`codeflow board export` writes one `board/v1` JSON document for the
+repository: its goal, its epics and tasks, and the state of each task.
+
+- Every state is calculated from Git, local test runs, review records and,
+  online, the Git host. No person or model types a state, and the format
+  has no field for one.
+- A source that is missing or old gives `unknown` with a fixed reason key.
+  A task whose record says `complete` with no merge found on `main` is
+  marked `not_proven`.
+- Each fact says whether another machine can see it: `repository`, `host`
+  or `this_machine`.
+- `--offline` starts no network or host process, and the same repository
+  gives the same bytes. `codeflow board check` refuses a document with an
+  unknown field or a digest that does not match.
+
+Detail: [the board/v1 format](architecture/work-boards.md) and
+[commands](cli.md).
+
 ### Delegate
 
 #### cross-vendor-delegation
@@ -546,9 +583,9 @@ The work records a plan produces are judged by one core (SPC-013):
 | Planning anchor | `codeflow work start` checks the anchor of the task the branch carries on any work prefix except `plan/` and `integration/`: the epic's planning change, or the record at head for a standalone task whose record arrives in its own pull request; CI applies the same read-only merge-base check once per pull request, and the per-commit hook no longer does. Both report at the `git.work_planning` level, `warn` by default or `block`. Old behaviour kept for compatibility, not for new work: a reviewed but incomplete predecessor is accepted, only through `--on TSK-NNN@<sha>` at its tip, reviewed directly or followed only by changes to its own record's status and Closeout |
 | Unlanded standalone cancellation | A `plan/` range can add one standalone task record at `cancelled`, absent from the merge-base, with its Closeout reason and scope and `Task: TSK-NNN`. CI and pre-push accept the planning amendment without a start claim; the range stays inside `project-management/`. See [troubleshooting](troubleshooting.md#a-cancelled-standalone-task-has-no-planning-anchor) |
 | Record redaction (ADR-0084) | `codeflow task redact` preserves acceptance results and review provenance while replacing criteria or acceptance wording; CI and pre-push require a record-only range with the original digest and a separate redaction review. Superseded blocks remain usable for later completion. See [delivery](delivery.md#acceptance-waivers-and-redactions) |
-| Pull request class | with tracking on, `codeflow ci` classifies every pull request as tracked, a planning amendment of the epics its `Task:` line names (records, plans, docs, exact document index files declared by `git.document_indexes` on the target, and the `AGENTS.md` project section, ADR-0078; product and watched paths stay excluded), an epic's integration line, a [secret-scan exemption](policy-reference.md#secret-scan-exemption-pull-requests) adding or modifying only the regular file `.gitleaksignore` without a mode change, or an automation profile; one that names more than one task, or another than its branch, draws a warning by default (`git.pr_one_task`) and is judged by its branch's task, else by the first one named, except that a secret-scan exemption is then refused; one that names no task and no epic on a branch that carries none is refused, and a task may change only its own criteria, which CI prints for the reviewer, or, in a range of planning records only, the wording of a completed standalone task's criteria when it names that task or its follow-up (ADR-0080) |
-| Readiness | one readiness core judges a task for `work next`, `work claim`, `work start`, `status`, `orient` and CI |
-| State words | text output shows each state with one label (Ready, In progress, Waiting, Blocked, "Merged, not closed", Done, Cancelled, Record error) from one file; `--json`, record files and arguments keep the keys. [The table](capabilities/CAP-010-duo-model-orchestration.md#readiness) |
+| Pull request class | with tracking on, `codeflow ci` classifies every pull request as tracked, a planning amendment of the epics its `Task:` line names (records, plans, docs, exact document index files declared by `git.document_indexes` on the target, and the `AGENTS.md` project section, ADR-0078; product and watched paths stay excluded), an epic's integration line, a [secret-scan exemption](policy-reference.md#secret-scan-exemption-pull-requests) adding or modifying only the regular file `.gitleaksignore` without a mode change, or an automation profile; one that names more than one task, or another than its branch, is refused when `git.pr_one_task` is `block` (the default for new projects) and warns when it is `warn` (when omitted in an existing project), judged by its branch's task, else by the first one named, except that a secret-scan exemption is always refused; one that names no task and no epic on a branch that carries none, or names a nonexistent task or epic, is refused; a task may change only its own criteria, which CI prints for the reviewer, or, in a range of planning records only, the wording of a completed standalone task's criteria when it names that task or its follow-up (ADR-0080) |
+| Readiness | one readiness core judges a task for `work next`, `work claim`, `work start`, `status`, `orient` and CI; `work next` lists ready tasks by the `first` mark a person sets with `work first`, then by the feature's place (an epic's `place`, lifted by an earlier feature that waits on the task), then by how many open tasks wait on them (most first), then by id, and reports the place, the mark and that count in text and `--json`, while other states keep their id order; the name in a mark is the one the caller gives and is shown as "named by the caller", unchecked; a record it cannot read is left out and named, and the exit is 1 |
+| State words | text output shows each state with one cf-ui sign and label (To do, In progress, Waiting for others, On hold, Merged, Done, Cancelled, Record error) from `ui/look/states.json` and `ui/look/terminal.json`, coloured on colour terminals and plain under `NO_COLOR` or when piped; `--json`, Markdown, record files, and arguments keep the keys. [The table](capabilities/CAP-010-duo-model-orchestration.md#readiness) |
 | Claim base | Claim fetches and chooses the target's live tip. Old behaviour kept for compatibility, not for new work: when a completed code predecessor is only on one other line, it chooses that line's tip. Git stores the fixed base independently of the ledger; start fetches and checks containment, preserving the planning anchor. Missing shared planning or two unmerged sources require line sync. CI warns until the head contains its target's current tip. [Command details](cli.md#verify-notes). |
 | Claim scope | local branches, `origin`, the target's fetch remote and `git.claim_remotes` count as advisory claims; branches on other remotes remain information in `work next` and `work claim`, without making a task active or conflicting |
 | Branch name words | `work claim` and `epic new --integration` leave the words in `git.branch_name_omit_words` out of a generated branch name and say which ones, so a sandbox that refuses a file by its name cannot make the ref unreadable. `doctor --check repo-integrity` names a ref, reflog or tracked file this process is refused, `status` names a refused ref or reflog, and both say that this is not evidence of damage |

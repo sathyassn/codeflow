@@ -1,0 +1,11 @@
+$ lore check --public
+
+✕ Private content in a public folder
+
+  guides/start.md:22    a key, hidden 
+  guides/start.md:31    an address, hidden 
+
+The commit is stopped. Nothing left this machine.
+
+1  lore move guides/start.md --private
+2  Was it ever pushed? Then make a new key.

@@ -67,7 +67,7 @@ impl Host {
     /// root is `root`.
     #[must_use]
     pub fn for_hook(cwd: &Path, root: &Path) -> Self {
-        Self::with_session(env_path(CLAUDE_PROJECT_DIR), cwd, root)
+        Self::with_session(session_start(), cwd, root)
     }
 
     /// The host `codeflow doctor` sees: a session started at `root`.
@@ -91,6 +91,13 @@ impl Host {
             native_windows: cfg!(windows),
         }
     }
+}
+
+/// The directory this process's Claude Code session started in, when the
+/// harness reports one.
+#[must_use]
+pub fn session_start() -> Option<PathBuf> {
+    env_path(CLAUDE_PROJECT_DIR)
 }
 
 /// A non-empty environment value as a path; an empty one counts as unset,

@@ -153,6 +153,12 @@ impl OutcomeReport {
     pub fn render(&self) -> crate::git::TextBlock {
         render::text(self)
     }
+
+    /// The styled terminal report with cf-ui signs, state words, and colours.
+    #[must_use]
+    pub fn render_styled(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
+        render::styled(self, style)
+    }
 }
 
 const LIMITATION: &str = "Timings come from commit author times: started is the first commit after the target (a lower bound on the work), waits are never inferred, and a ratio compares one planning scenario, not a probability.";

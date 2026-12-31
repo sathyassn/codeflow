@@ -76,14 +76,13 @@ during development, not only before a merge. Take the points in order; 5 and
 3. **Required.** A "must" criterion or key requirement is not met, or the
    owner (the operator) or a project team member wants it fixed now. Do not
    ship it quietly. Bring them three options and a recommendation: fix now,
-   ship and fix by a named date, or change the requirement. They decide; if
+   ship and fix in a named follow-up task by a named date, or change the requirement. They decide; if
    they differ, the owner does. Before the merge each "must" criterion is met
-   or has a recorded decision to ship, with an owner and a date. Other work
+   or has a recorded decision to ship, with an owner, a date and a follow-up task. Other work
    goes on. A show stopper never gets these options.
 4. **Everything else ships and is fixed after,** once the fault is known to
    be small; until then point 6 applies. The lead (the primary) decides, and
-   the reviewer checks the decision. Before the merge it gets a task with an
-   owner and a date, and one plain line in the pull request, plus one in the
+   the reviewer checks the decision. Before the merge it gets one follow-up task with an owner and a date, and one plain line in the pull request, plus one in the
    release notes if users can notice it.
 5. **The environment failed, not the product:** a browser that does not
    start, no runner, a full disk. Run the check elsewhere and repair the
@@ -91,19 +90,19 @@ during development, not only before a merge. Take the points in order; 5 and
    evidence, not a failed test. A pass elsewhere on the same version is
    evidence for the team; a check the host requires must show its own result
    at the host. A check that ran nowhere on this version is still owed, with
-   an owner and a date.
+   an owner, a date and a follow-up task.
 6. **Not clear yet,** a check or a finding: the merge of the part it touches
    waits from the start; other work goes on. After 15 minutes ask a second
    model. The lead says when it is clear, and the reviewer checks it. Never
    run the same thing again unchanged.
 
-"Fix later" without an owner and a date does not count. When the same small
+"Fix later" without an owner, a date and a follow-up task does not count. When the same small
 flaw was put off twice, the project team decides before it is put off again;
 if they do not agree, the owner does. When planning, mark each acceptance
 criterion "must" or "can follow"; an unmarked one counts as "must".
 
 A check the host requires must pass, always: repair or correct it, never
-bypass it. A decision with an owner and a date can settle only a missed
+bypass it. A decision with an owner, a date and a follow-up task can settle only a missed
 criterion, a small fault or a check that is not required. Agreement between
 models never turns a red check green.
 
@@ -211,7 +210,7 @@ say why not; the written rule wins over a precedent; when nothing exists
 yet, choose the boundary the repository will have to live with. A hotfix or
 other deliberate shortcut, a known-worse shape chosen over the durable one,
 is allowed only when a code comment at the site names the shortcut and its
-tracked follow-up, with its owner and date; an unmarked shortcut is
+tracked follow-up task, with its owner and date; an unmarked shortcut is
 under-design and a reviewer refuses it. A shortcut never weakens a guard,
 hook, gate, policy, credential path, input validation or other security
 control; those stay under "Match the gate".
@@ -244,22 +243,43 @@ mutation testing, or project-owned architecture fitness checks only from the
 orchestrator's evidence triggers; `none selected` is valid and is written
 nowhere per task, and normal scenario coverage remains mandatory. Builders
 run targeted tests as they go and `codeflow test --mode quick` once before
-ready, and cite them with the revision and the command; the full gate runs once on each exact landing candidate,
-which carries every PR ready when its line lands, and a standalone PR is its
-own candidate. Gates, full ones included, run in parallel as host capacity
-allows. Adopted push and CI
+ready, and cite them with the revision and the command. Before a merge to
+`main`, run the full test on the exact version merged; before a landing on an
+integration line, targeted tests and `codeflow test --mode quick` (with the
+candidate's own checks) are enough, and the long suites run at night ("Tests
+and time" below keeps these runs apart). Gates, full ones included, run in
+parallel as host capacity allows. Adopted push and CI
 gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.
+
+Before changing a name, guide or skill, search for tests that cite the old or new name,
+a quoted sentence, a line count, a checksum, or a list naming the file or function.
+This search needs no build. Run those tests before the change joins another branch.
+If a build cannot run, name the tests as owed in the handover and wait for them to pass.
 
 ## Tests and time
 
 A test must give the same answer on a fast and on a slow machine, and nobody
-should wait for a long test after every merge. Three rules follow:
+should wait for a long test after every merge. These rules follow:
 
-- **Long tests run at night.** At the hosting service, a pull request and a
-  merge run the short tests, and the full test runs once a night. Look at the
-  nightly result, and treat a failure like any other failed test. A project
-  that wants the full test before a merge or a release still runs it there.
+- **Long tests run at night.** Every merge to `main` owes the full test.
+  At GitHub, the shipped `codeflow-ci.yml` runs the `essential` short tests on
+  pull requests (including pull requests into `main`) and pushes, and runs the
+  full test on the nightly schedule and manual runs. Before a merge to `main`,
+  run the full test locally or by manual start on exactly the version merged
+  and name its result in the pull request. Before a landing on an integration
+  line, targeted tests and `codeflow test --mode quick` (with the candidate's
+  own checks) are enough. Look at the nightly result, and treat a failure like
+  any other failed test.
+- **Evidence belongs to the exact version.** Keep three runs apart: the
+  nightly full run, the checks a merge needs green on its exact head (full
+  before a merge to `main`; targeted, quick and candidate checks for an
+  integration line), and the test a release needs on its exact commit.
+  Evidence counts only for the version it ran on, so a changed version needs
+  new evidence. Every merge to `main`, including a pull request that changes
+  only records, owes the full test on that exact version. `codeflow integrate`
+  still runs every target on its candidate, and the shipped CI runs the full
+  test whenever no short test would run.
 - **A time limit is at least twice the longest measured time.** This holds for
   one test and for a whole hosted job. The limit is there to stop a test that
   hangs, and a slow machine must not reach it. `codeflow test` warns when a
@@ -434,7 +454,7 @@ lowers materiality. Everything else is a **nit**: style, naming and wording
 with no such reading, structure preference, or an alternative with no
 demonstrated defect; it never holds the merge. Each finding gets one
 disposition in the findings record: `fix now`, `track once` (the guide's task
-with an owner and a date, which small flaws can share), or `drop` with the
+with an owner, a date and a follow-up task, which small flaws can share), or `drop` with the
 reason. Every finding of a review lives in one findings record linked from
 the PR's review row: the reviewer's verdict, with the disposition and
 evidence of each finding added to it.
@@ -445,7 +465,7 @@ repair and one check of the repair. If that check still finds a material
 fault, there is no second repair of the same unit. The lead chooses:
 
 - cut the work smaller, so that the faulty part stays out; or
-- let it go out with a task for the repair that names an owner and a date,
+- let it go out with a task for the repair that names an owner, a date and its place in the order,
   and one plain line in the pull request. A missed "must" criterion also
   needs its decision under point 3 of the guide.
 
@@ -484,10 +504,11 @@ a gate or a review needs explicit approval and the normal reviewed PR.
 
 ## Durations
 
-Durations, dates and effort for agent-delivered work are agentic estimates
-with stated bases, taken from the task's band where the project adopted
-the time-box profile (at the standard and full tiers, `cf-estimate` owns the
-method). Never give human-team weeks, sprints
+An estimate for agent-delivered work is agent hours left, with its basis,
+taken from the task's band where the project adopted the time-box profile
+(at the standard and full tiers, `cf-estimate` owns the method). A day stands only where the user sets it, or an outside party does; name
+who set it. An outside party is another team, a usage limit's reset, a
+sitting with a person, or a legal or public date. Never give human-team weeks, sprints
 or person-days, never scale a human estimate by an AI speed multiplier, and
 never extrapolate from a slow pace. Estimation is optional: offer it only
 when asked or when a capacity or deadline decision needs it.

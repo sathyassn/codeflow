@@ -19,7 +19,9 @@ use codeflow_core::workgraph::classify::{
     is_secret_scan_exemption, is_spike_path, path_sets, validate_secret_scan_exemption_entry,
     ProjectPaths,
 };
+use codeflow_core::workgraph::lifecycle::{task_completions_in_range, Graph};
 use codeflow_core::workgraph::line_adoption::AdoptionReport;
+use codeflow_core::workgraph::work_start::RecordKind;
 use codeflow_core::workgraph::{
     check_epic_line, check_epic_line_with_adoptions, durable_work_tracking_enabled,
     durable_work_tracking_enabled_at, resolve_work_target_checked, task_id_from_branch,
@@ -722,6 +724,7 @@ pub(super) fn dispatch(
 ) -> Option<Class> {
     ran.push("classification");
     if !classification_applies(root, git, body, branch, range, tagged) {
+        unread_spike_scope(root, branch, range, tagged);
         return None;
     }
     let Some(range) = range else {
@@ -800,6 +803,7 @@ pub(super) fn dispatch(
             let anchor = Anchor {
                 own_branch: input.branch_task.as_deref() == Some(task_id.as_str()),
                 level: git.work_planning_level(),
+                records: git.work_records_level(),
                 one_task: input.one_task,
                 branch,
                 base: range.base,
@@ -1159,6 +1163,8 @@ fn push_one_task(tagged: &mut Vec<super::TaggedViolation>, level: PolicyLevel, m
 struct Anchor<'a> {
     own_branch: bool,
     level: PolicyLevel,
+    /// The `git.work_records` level, for a request that closes two tasks.
+    records: PolicyLevel,
     /// The `git.pr_one_task` level, for another task's new record.
     one_task: PolicyLevel,
     /// The branch under judgement and the head its records are read at:
@@ -1317,6 +1323,104 @@ fn task_record_additions(
             tagged,
             anchor.one_task,
             "a task PR may add only its own standalone task record; put the other records in the epic amendment".into(),
+        );
+    }
+    if !anchor.exemption
+        && changes
+            .iter()
+            .any(|(_, path)| !is_added_work_record(path.bytes()))
+    {
+        match sibling_completions(root, task_id, anchor, &imported_paths) {
+            Ok((own, siblings)) => {
+                // 4.3.1 refused two closeouts in one request at the
+                // `git.work_records` level, since each changed the result
+                // the other's review named. It took a sibling's alone.
+                let level = if own {
+                    anchor.records
+                } else {
+                    PolicyLevel::Warn
+                };
+                for sibling in siblings {
+                    let message = format!("the request for {task_id} also completes {sibling}");
+                    if level == PolicyLevel::Block {
+                        push(
+                            tagged,
+                            "work.one_task",
+                            message,
+                            "give the sibling a pull request of its own, or merge the finished tasks into the epic's integration line and send the line in one pull request",
+                        );
+                    } else {
+                        push_one_task(tagged, level, message);
+                    }
+                }
+            }
+            Err(error) => push(
+                tagged,
+                "work.one_task",
+                format!("cannot check which tasks this request completes: {error}"),
+                "make the base and head records readable, then check the pull request again",
+            ),
+        }
+    }
+}
+
+/// Whether a task request that also changes work completes its own task,
+/// and the other tasks it completes. Record-only closeouts and records imported from proven history keep
+/// their existing review and acceptance checks.
+fn sibling_completions(
+    root: &Path,
+    task_id: &str,
+    anchor: Anchor<'_>,
+    imported_paths: &[String],
+) -> Result<(bool, Vec<String>), String> {
+    let repo = git2::Repository::discover(root).map_err(|error| error.to_string())?;
+    let mut candidates = Graph::from_revision(&repo, anchor.head)?;
+    candidates.records.retain(|_, record| {
+        record.kind == RecordKind::Task
+            && record.status == "complete"
+            && !imported_paths.contains(&record.path)
+    });
+    let mut completed = task_completions_in_range(&repo, anchor.base, anchor.head, &candidates)?;
+    let all = completed.len();
+    completed.retain(|id| id != task_id);
+    Ok((completed.len() < all, completed))
+}
+
+/// A spike outside its scope blocks even when the tracking state cannot be
+/// read (R-64, R-22): the classification stops at that refusal, so a
+/// `spike/` branch's paths are judged here. Its task record cannot be read,
+/// so only findings under `docs/research/` count as inside the scope. A
+/// tracking state that reads (on or off) leaves this to the classification.
+fn unread_spike_scope(
+    root: &Path,
+    branch: &str,
+    range: Option<&Range<'_>>,
+    tagged: &mut Vec<super::TaggedViolation>,
+) {
+    if !branch.starts_with("spike/") || tracking_on(root, range).is_ok() {
+        return;
+    }
+    let Some(range) = range else {
+        return;
+    };
+    // A range that cannot be listed leaves nothing to judge; the tracking
+    // state refusal already blocks the run.
+    let Ok(changes) = range_changes(root, range.base, range.head) else {
+        return;
+    };
+    if let Some((_, path)) = changes.iter().find(|(_, path)| {
+        path.rule_text()
+            .map_or(true, |path| !path.starts_with("docs/research/"))
+    }) {
+        push(
+            tagged,
+            RULE,
+            format!(
+                "spike branch '{}' changes {}; the tracking state cannot be read, so its task record is unknown, and a spike lands only findings under docs/research/ and its own record",
+                codeflow_core::git::display_text(branch),
+                path.display()
+            ),
+            "move the product change to a task of its own",
         );
     }
 }
@@ -1535,6 +1639,7 @@ mod tests {
                         exemption: false,
                         own_branch,
                         level: PolicyLevel::Off,
+                        records: PolicyLevel::Block,
                         one_task: PolicyLevel::Block,
                         branch: "task/TSK-001-test",
                         base: &head,
@@ -1555,33 +1660,88 @@ mod tests {
         }
     }
 
+    /// A `spike/` branch with `file` committed on it, cut from `main`.
+    /// Returns the repository, the base and the head.
+    fn spike_repo(file: &str) -> (tempfile::TempDir, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = codeflow_core::git::command()
+                .arg("-C")
+                .arg(dir.path())
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "--allow-empty", "-qm", "chore: start"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        git(&["switch", "-q", "-c", "spike/TSK-001-test"]);
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "docs: a spike change"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        (dir, base, head)
+    }
+
+    /// R-22: a spike outside its scope blocks also when the tracking state
+    /// cannot be read. That refusal stops the classification before the
+    /// class is known, so `dispatch`, where the spike scope is decided now,
+    /// judges the spike's paths itself: on the branch's own task and on a
+    /// body that names another, a product path blocks with the spike
+    /// finding, while findings under `docs/research/` add none.
     #[test]
     fn r22_spike_branch_scope_survives_unreadable_tracking_state() {
-        let dir = tempfile::tempdir().unwrap();
-        for own_branch in [false, true] {
-            let mut tagged = Vec::new();
-            tracked(
-                dir.path(),
-                "TSK-001",
-                Anchor {
-                    exemption: false,
-                    own_branch,
-                    level: PolicyLevel::Off,
-                    one_task: PolicyLevel::Block,
-                    branch: "spike/TSK-001-test",
-                    base: "HEAD",
-                    head: "HEAD",
-                },
-                &["src/lib.rs".into()],
-                &[],
-                &mut tagged,
-            );
-            assert!(tagged.iter().any(|finding| finding.violation.rule == RULE
-                && finding
-                    .violation
-                    .message
-                    .contains("a spike lands only findings")
-                && (finding.violation.level == PolicyLevel::Block)));
+        for (file, outside) in [("src/lib.rs", true), ("docs/research/notes.md", false)] {
+            for body in ["Task: TSK-001\n", "Task: TSK-002\n"] {
+                let (dir, base, head) = spike_repo(file);
+                // `.codeflow` as a file: the tracking state cannot be read.
+                std::fs::write(dir.path().join(".codeflow"), "not a directory\n").unwrap();
+                let range = Range {
+                    base: &base,
+                    head: &head,
+                    target: "main",
+                };
+                let mut tagged = Vec::new();
+                let mut ran = Vec::new();
+                let class = dispatch(
+                    dir.path(),
+                    &GitPolicy::default(),
+                    body,
+                    "spike/TSK-001-test",
+                    Some(&range),
+                    None,
+                    None,
+                    &mut tagged,
+                    &mut ran,
+                );
+                assert!(class.is_none(), "{file} {body}");
+                assert!(
+                    tagged
+                        .iter()
+                        .any(|finding| finding.violation.rule == "work.tracking_state"
+                            && finding.violation.level == PolicyLevel::Block),
+                    "{file} {body}"
+                );
+                let spike = tagged.iter().any(|finding| {
+                    finding.violation.rule == RULE
+                        && finding
+                            .violation
+                            .message
+                            .contains("a spike lands only findings")
+                        && finding.violation.level == PolicyLevel::Block
+                });
+                assert_eq!(spike, outside, "{file} {body}");
+            }
         }
     }
 
@@ -1597,6 +1757,7 @@ mod tests {
                     exemption: false,
                     own_branch,
                     level: PolicyLevel::Off,
+                    records: PolicyLevel::Block,
                     one_task: PolicyLevel::Block,
                     branch: "spike/TSK-001-test",
                     base: &head,
@@ -1679,12 +1840,11 @@ mod tests {
         assert!(tagged[0].violation.message.contains(r"caf\xe9.md"));
 
         let dir = tempfile::tempdir().unwrap();
-        let git = GitPolicy::default();
         let mut tagged = Vec::new();
         let plain_text = plain.rule_text().unwrap().to_string();
         journey(
             dir.path(),
-            &git,
+            &GitPolicy::default(),
             "TSK-001",
             "HEAD",
             &[plain_text],

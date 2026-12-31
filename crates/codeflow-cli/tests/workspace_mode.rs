@@ -804,13 +804,7 @@ fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     assert!(init.status.success(), "{}", both(&init));
     let policy = root.join(".codeflow/policy.json");
     let shipped = std::fs::read_to_string(&policy).unwrap();
-    let strict = shipped.replacen(
-        "\"pr_sections\":",
-        "\"pr_one_task\": \"block\",\n    \"pr_sections\":",
-        1,
-    );
-    assert_ne!(strict, shipped);
-    std::fs::write(&policy, strict).unwrap();
+    assert!(shipped.contains("\"pr_one_task\": \"block\""), "{shipped}");
     git(&root, &["add", "-A"]);
     let adopted = git_as(&root, None, &["commit", "-m", "chore: adopt codeflow"]);
     assert!(adopted.status.success(), "{}", both(&adopted));
