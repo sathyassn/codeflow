@@ -508,12 +508,15 @@ try {
     await saveNote(page, "Sent once.");
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await waitSaved(page);
+    let answerLost = false;
     await page.route("**/app/api/reviews", async (route) => {
       await route.fetch();
       await route.abort();
+      answerLost = true;
     });
     await page.getByTestId("submit-all").click();
     await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await until(() => answerLost, 10_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     await delay(1_000);
     const kept = await serviceDraft(id);
