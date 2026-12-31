@@ -1,0 +1,11 @@
+id = "TSK-1837"
+uid = "624614c5-ca58-4a95-8fa5-8310442da4be"
+kind = "TSK"
+title = "Work runs by order and need: shipped text asks for no planned day, and orient prints no age in days"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:39Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
