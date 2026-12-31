@@ -574,9 +574,11 @@ try {
   await runCase("an answer whose send fails after another form's receipt comes back after a reload", async () => {
     const id = open(await formsDocument());
     const page = await reviewPage();
-    await openNotes(page);
+    // The notes panel stays closed: while it is open, a press on a form pins a
+    // note there, and in this window size the panel covers the form.
     const form = page.locator("article[data-cf-form='store-choice']");
     const decision = page.locator("article[data-cf-form='d-scope']");
+    const kept = async () => Object.keys((await serviceDraft(id))?.forms ?? {}).map((key) => key.split(":")[0]).sort().join();
     const holdAnswer = boundedHold("the first form's answer");
     await page.route("**/app/api/answers", async (route) => {
       if (JSON.parse(route.request().postData() ?? "{}").form_id !== "store-choice") return route.continue();
@@ -587,18 +589,21 @@ try {
       await form.locator("[data-cf-field='home'] input[value='local']").check();
       await form.locator("[data-cf-field='keep-days'] input").fill("45");
       await decision.locator("input[value='a']").check();
+      await until(async () => await kept() === "d-scope,store-choice", 10_000, "both answers in the draft");
       await form.locator("[data-cf-form-action='submit']").click();
       await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='submitting']").waitFor({ timeout: 10_000 });
       await decision.locator("[data-cf-form-action='submit']").click();
       await page.locator("article[data-cf-form='d-scope'][data-cf-form-state='stored']").waitFor({ timeout: 10_000 });
-      await waitSaved(page);
-      if (!JSON.stringify((await serviceDraft(id))?.forms ?? {}).includes("store-choice")) throw new Error("the draft lost the answer on its way");
+      await until(async () => !(await kept()).includes("d-scope"), 10_000, "the stored answer to leave the draft");
+      if (await kept() !== "store-choice") throw new Error("the draft lost the answer on its way");
     } finally {
       holdAnswer.release();
     }
     await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='failed']").waitFor({ timeout: 10_000 });
     holdAnswer.assertNotExpired();
-    await waitSaved(page);
+    // Longer than the pause before a save.
+    await delay(1_000);
+    if (await kept() !== "store-choice") throw new Error("the draft lost the answer whose send failed");
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await until(async () => await form.locator("[data-cf-field='keep-days'] input").inputValue() === "45", 10_000, "the failed answer to come back");
