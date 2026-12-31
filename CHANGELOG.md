@@ -392,6 +392,26 @@ defaults to blocking in new projects while existing projects keep theirs.
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
+- **`codeflow work start`'s question and `codeflow status` no longer write the Git
+  index.** libgit2 2.0 updates the index on a status read by default; both reads now
+  turn that off, so a read-only question leaves `.git` unchanged and a git command
+  running beside it does not meet a held `index.lock`.
+
+<!-- codeflow:release-impact patch -->
+- **A file name that is not UTF-8 is shown as its bytes (`\xff`) in the refusal log
+  and the readiness list.** The messages showed a replacement character before.
+
+<!-- codeflow:release-impact patch -->
+- **The cf-ui scripts run on Windows when their output is piped.** They printed a check
+  mark that the Windows encoding for a pipe cannot hold, and stopped. Projects that use
+  cf-ui get the four changed scripts at their next `codeflow update`.
+
+<!-- codeflow:release-impact patch -->
+- **A presentation lock held by another process on Windows counts as in use.**
+  Retention, clearing, the service lease and the clean-up of staged files kept the
+  draft and waited, where before they ended in an error.
+
+<!-- codeflow:release-impact patch -->
 - **A task whose request was squashed can be closed.** The acceptance
   binding also holds when a single commit on the target's first-parent line
   names the request, changes only what the reviewed branch changed, and has
