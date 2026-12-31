@@ -408,8 +408,8 @@ defaults to blocking in new projects while existing projects keep theirs.
 
 <!-- codeflow:release-impact patch -->
 - **A presentation lock held by another process on Windows counts as in use.**
-  Retention, clearing, the service lease and the clean-up of staged files kept the
-  draft and waited, where before they ended in an error.
+  Such a lock no longer ends retention, clearing, the service lease or the clean-up
+  of staged files in an error; retention keeps the draft.
 
 <!-- codeflow:release-impact patch -->
 - **A task whose request was squashed can be closed.** The acceptance
