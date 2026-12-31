@@ -513,12 +513,27 @@ fn record_text_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<S
         .map_err(|_| format!("cannot read {path} at {commit}: not UTF-8 text"))
 }
 
+/// The commit an approving review in the record names. A record with an
+/// active review that does not approve names none.
 fn reviewed_of(body: &str) -> Option<String> {
+    if holds_refusal(body) {
+        return None;
+    }
     crate::workgraph::record_text::acceptance_blocks(body)
         .into_iter()
         .filter(|block| !block.is_superseded())
         .find_map(|block| block.parsed.ok().map(|parsed| parsed.reviewed))
         .filter(|sha| sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether an active review in the record has a verdict other than
+/// `approved`.
+fn holds_refusal(body: &str) -> bool {
+    crate::workgraph::record_text::acceptance_blocks(body)
+        .iter()
+        .filter(|block| !block.is_superseded())
+        .filter_map(|block| block.parsed.as_ref().ok())
+        .any(|parsed| parsed.verdict != "approved")
 }
 
 /// Full test runs readable on this machine, keyed by revision.
@@ -778,12 +793,31 @@ fn own_commits_of(repo: &Repository, head: Oid, main_tip: Oid) -> Vec<Oid> {
     walk.take(500).map_while(Result::ok).collect()
 }
 
+/// The result a run gives for its commit. A run in a working tree with
+/// uncommitted changes tested something else, so it never passes for it.
 fn run_result(value: &serde_json::Value) -> TestResult {
-    match (value["passed"].as_bool(), value["complete"].as_bool()) {
-        (Some(true), Some(true)) => TestResult::Passed,
+    let whole = value["complete"] == true && value["clean"] == true;
+    match (value["passed"].as_bool(), whole) {
+        (Some(true), true) => TestResult::Passed,
         (Some(false), _) => TestResult::Failed,
         _ => TestResult::Incomplete,
     }
+}
+
+/// Whether each target passed in the full run `run` of its commit. `Err`
+/// when the run was not made in a clean working tree.
+fn target_results(run: &str, value: &serde_json::Value) -> Result<BTreeMap<String, bool>, String> {
+    if value["clean"] != true {
+        return Err(format!(
+            "run {run} was not made in a clean working tree, so it proves nothing about main"
+        ));
+    }
+    Ok(value["outcomes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|o| Some((o["name"].as_str()?.to_string(), o["state"] == "passed")))
+        .collect())
 }
 
 /// Everything read about one task, before any state is calculated. The
@@ -1143,10 +1177,12 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         };
         // The record at the branch head, for `needs_review` and approval.
         let at_head = head_oid.and_then(|oid| record_text_at(&repo, oid, &rel).ok().flatten());
-        let reviewed = at_head
-            .as_deref()
-            .and_then(reviewed_of)
-            .or_else(|| reviewed_of(&body));
+        // A review at the head that does not approve is the answer; the
+        // record of the checkout never replaces it.
+        let reviewed = match at_head.as_deref() {
+            Some(text) if holds_refusal(text) => None,
+            text => text.and_then(reviewed_of).or_else(|| reviewed_of(&body)),
+        };
         // A landing is found by the reviewed commit that the record on the
         // commit of main read names, never by what a branch says.
         let lookup = match (&index, &main) {
@@ -1285,14 +1321,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                 format!("no full test run of main at {tip} under the CodeFlow home on this machine")
             })
             .and_then(|newest| newest)
-            .map(|(_, v, _)| {
-                v["outcomes"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|o| Some((o["name"].as_str()?.to_string(), o["state"] == "passed")))
-                    .collect()
-            }),
+            .and_then(|(run, value, _)| target_results(run, value)),
         None => Err("no main branch here".to_string()),
     };
 
@@ -1851,6 +1880,19 @@ fn release_tags(repo: &Repository, index: Option<&MergeIndex>) -> Result<Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_with_uncommitted_changes_proves_no_target_on_main() {
+        let run = |clean: bool| {
+            serde_json::json!({
+                "clean": clean, "outcomes": [{"name": "unit", "state": "passed"}],
+            })
+        };
+        assert!(target_results("run-1", &run(true)).unwrap()["unit"]);
+        assert!(target_results("run-1", &run(false)).is_err());
+        let unnamed = serde_json::json!({"outcomes": []});
+        assert!(target_results("run-1", &unnamed).is_err());
+    }
 
     #[test]
     fn a_status_is_trimmed_of_spaces_and_tabs_only() {

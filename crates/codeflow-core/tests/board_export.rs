@@ -150,11 +150,17 @@ impl Fixture {
 
     /// [`Self::full_run`], with its run.json written at `seconds`.
     fn full_run_at(&self, run: &str, revision: Oid, passed: bool, seconds: u64) {
+        self.full_run_with(run, revision, passed, true, seconds);
+    }
+
+    /// [`Self::full_run_at`], in a working tree that was `clean` or not.
+    fn full_run_with(&self, run: &str, revision: Oid, passed: bool, clean: bool, seconds: u64) {
         let dir: PathBuf = export::gate_runs_dir(self.root(), self.home.path()).join(run);
         std::fs::create_dir_all(&dir).unwrap();
         let value = serde_json::json!({
             "schema_version": 2, "run_id": run, "revision": revision.to_string(),
-            "mode": "full", "passed": passed, "complete": true, "outcomes": [],
+            "mode": "full", "passed": passed, "complete": true, "clean": clean,
+            "outcomes": [],
         });
         let path = dir.join("run.json");
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
@@ -411,6 +417,51 @@ fn a_review_and_a_full_test_under_a_records_only_closeout_make_it_ready() {
     let run = facts.last_full_test.value.as_ref().unwrap();
     assert!(run.time.value.is_some(), "{:?}", run.time);
     assert_eq!(run.time.source.as_deref(), Some("run:run-1"));
+}
+
+#[test]
+fn a_full_test_with_uncommitted_changes_does_not_count_for_the_commit() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_with("run-1", work, true, false, FIXTURE_TIME);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_ne!(serde_json::to_value(t.ready_to_merge.value).unwrap(), "yes");
+    assert_eq!(
+        t.facts.last_full_test.value.as_ref().unwrap().result,
+        TestResult::Incomplete
+    );
+}
+
+/// A review that rejects the head is no approval, alone or beside an
+/// approval of the same commit, also when the checkout's record approves.
+#[test]
+fn a_rejected_review_of_the_head_is_no_approval() {
+    for (beside_an_approval, checkout_approves) in [(false, false), (true, false), (false, true)] {
+        let fx = Fixture::new();
+        let (main_tip, work, _) = reviewed_branch(&fx, "TSK-8", false);
+        let approved = acceptance(&work.to_string());
+        let rejected = approved.replace("verdict: approved", "verdict: rejected");
+        let closeout = if beside_an_approval {
+            format!("{approved}\n{rejected}")
+        } else {
+            rejected
+        };
+        let path = "project-management/tasks/TSK-8.md";
+        fx.write("src.txt", "work\n");
+        fx.write(path, &task_record("TSK-8", "complete", None, &closeout));
+        let head = fx.commit(&[work], "docs(records): review TSK-8");
+        fx.branch("task/TSK-8-x", head);
+        fx.main_at(main_tip);
+        if checkout_approves {
+            fx.write(path, &task_record("TSK-8", "todo", None, &approved));
+        }
+        fx.full_run("run-1", work, true);
+        let board = fx.export();
+        let t = task(&board, "TSK-8");
+        assert!(t.facts.approved_commit.value.is_none());
+        assert_ne!(serde_json::to_value(t.ready_to_merge.value).unwrap(), "yes");
+    }
 }
 
 #[test]
