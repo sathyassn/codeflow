@@ -543,7 +543,8 @@ defaults to blocking in new projects while existing projects keep theirs.
   could use up all memory on a small YAML file (GHSA-2xrw-5p2q-h55j). Run
   `codeflow update` and then `npm run deps:install` in the portal folder; if
   you took the portal over with `codeflow portal transfer`, you update its
-  packages yourself.
+  packages yourself, then run
+  `npm run build && node scripts/runtime-scripts.mjs dist` there.
 
 [4.4.0]: https://github.com/sathyassn/codeflow/compare/v4.3.1...v4.4.0
 
