@@ -57,6 +57,7 @@ VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'met
 SILENT = {'script', 'style', 'template', 'title'}
 BLOCK = {'p', 'li', 'dd', 'dt', 'div', 'section', 'td', 'th', 'figcaption', 'h1', 'h2', 'h3', 'h4', 'small', 'span', 'label', 'legend', 'caption', 'b', 'strong', 'em', 'summary', 'blockquote', 'q'}
 COLOUR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|\b(?:rgba?|hsla?|oklch|oklab|lch|lab|hwb)\(\s*[\d.]|(?<=[:\s,(])(?:white|black|red|green|blue|gr[ae]y|orange|yellow|purple|pink|navy|teal|gold|silver|brown)(?=\s*(?:[;,)}!"]|$))')
+LOADS = re.compile(r'(?:url\(\s*["\']?|@import\s+["\'])(?:[a-z]+:)?//', re.I)
 SHAPE = re.compile(r'(?<![\w-])(box-shadow|text-shadow|border-radius|font-size|font-family)\s*:\s*(?!\s*(?:var\(--cf-|none|inherit|0\s*[;}]|0$))[^;}]+')
 
 
@@ -209,7 +210,7 @@ def check(path):
     # own css, inline styles, svg colours
     for line, name, code in sheets:
         clean = re.sub(r'/\*.*?\*/', '', code, flags=re.S)
-        if re.search(r'(?:url\(\s*["\']?|@import\s+["\'])(?:[a-z]+:)?//', clean):
+        if LOADS.search(clean):
             say('outside', line, f'{name} loads from another address')
         for m in list(COLOUR.finditer(clean))[:3]:
             say('colour', line, f'{name}: {m.group(0).strip()}')
@@ -219,6 +220,8 @@ def check(path):
             say('theme', line, f'{name} sets {m} itself. Only a theme may do that')
     for n in allof:
         st = n.a.get('style', '')
+        if LOADS.search(re.sub(r'/\*.*?\*/', '', st, flags=re.S)):
+            say('outside', where(n), f'the style of <{n.tag}> loads from another address')
         for m in list(COLOUR.finditer(st))[:1] + list(SHAPE.finditer(st))[:1]:
             say('colour', where(n), f'<{n.tag}> {m.group(0).strip()[:50]}')
         if re.search(r'--(?:cf|r)-[a-z0-9-]+\s*:', st):
