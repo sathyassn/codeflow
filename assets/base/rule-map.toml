@@ -384,7 +384,7 @@ see = [
 key = "secret"
 group = "situation"
 when = "touch secrets, rights, production, protected branches or anything that cannot be undone"
-action = "Read the section first: exact scope, a verified checkpoint with a restore path, a person's approval. Some actions stay with a person even then."
+action = "Read the section first: exact scope, a current verified checkpoint or backup with a restore path, a person's approval. Some actions stay with a person even then."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Match the gate", must_open = true, reason = "scope, recovery, approval" }]
 
 [[moment]]

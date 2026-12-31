@@ -65,7 +65,7 @@ belongs to the operator" in `cf-method/references/autonomy.md`.
 ## Invariants
 
 - **Host coordinates.** The model in the operator's active session is the
-  host. It owns the brief, the plan, the task ledger, the assignments, bounded
+  host. It owns the brief, the plan, the task ledger, the decision record, the assignments, bounded
   reconciliation, integration, durable evidence, escalation, degradation and
   completion. Every invoked session declares its role, and the current session
   is `host`. Only the host runs this skill. A `peer` or `worker` does its part, returns evidence and starts
@@ -138,11 +138,13 @@ belongs to the operator" in `cf-method/references/autonomy.md`.
   lost in the middle gets one retry with a diagnosis; then its work moves to
   that participant's next eligible alternative, the reassignment is recorded
   where the assignment lives, and the lost seat is marked unavailable. What it
-  said before stays, and nobody waits for it or counts it as approving. Write
-  "reduced assurance" only after a live probe of every other family failed,
-  with the probes, their time and the review that is missing: never faked,
-  never silently waived, never turned into a finding, and not reported as work
-  by both families. Probe again before the next assignment: an old failure is a
+  said before stays, and nobody waits for it or counts it as approving. Record
+  reduced assurance for missing cross-family review only after live probes of
+  every other family fail, with the probes, their time and the review that is
+  missing: never faked, never silently waived, never turned into a finding,
+  and not reported as work by both families. Record missing primary judgment
+  and its resulting reduction in assurance even when another family reviewed
+  the work. Probe again before the next assignment: an old failure is a
   hint, not a fact. A failed sign-in stops for the operator. Buying credits is
   theirs too: do not buy, name it and go on with the fallback.
 - **Loops end on evidence.** Planning ends when Claude and the challenging seat

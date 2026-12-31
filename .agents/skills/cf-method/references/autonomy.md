@@ -49,7 +49,7 @@ Figure: the four rungs. Most steps sit on rung 1. "Notify" is one line in the
 running report, never a pause. Rungs 3 and 4 hold only the one action.
 
 A hard gate follows `.codeflow/rules/workflow-discipline.md`, "Match the gate": exact
-scope, a preview where supported, a verified checkpoint with a restore path,
+scope, a preview where supported, a current verified checkpoint or backup with a restore path,
 and explicit authenticated human approval. CodeFlow's non-relaxable class
 stays human-performed after approval, and so do the action families the
 permission presets refuse: privilege escalation, publishing packages and
