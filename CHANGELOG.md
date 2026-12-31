@@ -560,9 +560,14 @@ defaults to blocking in new projects while existing projects keep theirs.
   a review page, form answers are kept only in the private draft of the review
   and not in the storage of the browser; an answer that is being sent stays in
   the draft until its own receipt arrives; what you type in a form while the
-  saved draft is loading is kept. The page check of cf-ui also looks at style
-  attributes, and `bundle.py` refuses a file from outside the folders of the
-  page and of the look.
+  saved draft is loading is kept. When a review turns out to be stored
+  already, only the words that were sent and the notes that stood in Undo with
+  them are cleared; a summary or note written since then stays. `Edit here`
+  keeps every unsaved note with its place, and with its picture while the
+  window still holds it, also when another note has the same text; Undo brings
+  it back. The page check of cf-ui also looks at style attributes, and
+  `bundle.py` refuses a file from outside the folders of the page and of the
+  look.
 
 ### Security
 
