@@ -6,6 +6,10 @@ A case is a small change to one right page, see cases/cases.json. Each must be r
 """
 import json, os, shutil, sys, tempfile
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
@@ -39,8 +43,8 @@ def main():
         for c in cases:
             if 'file' in c:
                 p = os.path.join(t, 'assets', c['file'])
-                was = open(p, encoding='utf8').read()
-                open(p, 'w', encoding='utf8').write(was + c['add'])
+                was = open(p, encoding='utf8', newline='').read()  # the same bytes must go back, the check compares them
+                open(p, 'w', encoding='utf8', newline='').write(was + c['add'])
             s = right
             for a, b in c.get('change', []):
                 if a not in s:
@@ -50,7 +54,7 @@ def main():
             got = {r for r, _, _ in check.check(page)}
             tell(got == {c['rule']}, f'{c["rule"]:8} refuses: {c["why"]}' + ('' if got == {c['rule']} else f'  (said: {sorted(got) or "nothing"})'))
             if 'file' in c:
-                open(p, 'w', encoding='utf8').write(was)
+                open(p, 'w', encoding='utf8', newline='').write(was)
         # a theme that cannot be read
         clear = json.load(open(os.path.join(check.ASSETS, 'themes', 'clear.json'), encoding='utf8'))
         for why, change in [('grey text on a grey ground', {'text-muted': '#a0a0a0'}), ('a state colour that is no longer red', {'danger': '#1c5bd0'}), ('a role nobody reads', {'headline': '#111111'}), ('css smuggled into a value', {'text': '#111111;} body{display:none'})]:

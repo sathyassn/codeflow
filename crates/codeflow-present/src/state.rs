@@ -691,6 +691,13 @@ fn release_runtime_lease(path: &Path) {
     }
 }
 
+/// Whether a try-lock failed because another holder has the lock. Windows
+/// reports that as `ERROR_LOCK_VIOLATION` (33), which has no `ErrorKind` of
+/// its own, so the raw code is compared. Every other error is a real failure.
+fn lock_is_held(error: &std::io::Error) -> bool {
+    error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
+}
+
 fn try_runtime_lease(path: &Path) -> Result<Option<RuntimeLease>> {
     if !reserve_runtime_lease(path)? {
         return Ok(None);
@@ -709,7 +716,7 @@ fn try_runtime_lease(path: &Path) -> Result<Option<RuntimeLease>> {
         })),
         Err(error) => {
             release_runtime_lease(path);
-            if error.kind() == std::io::ErrorKind::WouldBlock {
+            if lock_is_held(&error) {
                 Ok(None)
             } else {
                 Err(PresentError::io(path, error))
@@ -1000,7 +1007,7 @@ impl SessionStore {
         let lease = open_private_append(&sessions_dir.join(PROJECT_MUTATION_LOCK))?;
         match lease.try_lock_exclusive() {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(()),
+            Err(error) if lock_is_held(&error) => return Ok(()),
             Err(error) => {
                 return Err(PresentError::io(
                     sessions_dir.join(PROJECT_MUTATION_LOCK),
@@ -2338,7 +2345,7 @@ impl SessionStore {
         let lock = self.open_lock_raw(id)?;
         match lock.try_lock_exclusive() {
             Ok(()) => Ok(Some(lock)),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
+            Err(error) if lock_is_held(&error) => Ok(None),
             Err(error) => Err(PresentError::io(self.session_dir(id).join(".lock"), error)),
         }
     }
@@ -6149,6 +6156,37 @@ mod tests {
             store.load(drafted.id).unwrap().status,
             SessionStatus::Closed
         );
+    }
+
+    /// A lock another holder has means "in use" at each place that tries one,
+    /// and no other error does. The files are locked directly, past the
+    /// process-local registry, as another process would lock them. Before the
+    /// repair this failed on Windows only.
+    #[test]
+    fn a_lock_another_holder_has_is_in_use_and_other_errors_refuse() {
+        let (_temp, store) = store();
+        let id = store.create(parsed()).unwrap().id;
+
+        let session = open_private_append(&store.session_dir(id).join(".lock")).unwrap();
+        session.lock_exclusive().unwrap();
+        assert!(store.lock_session_nonblocking_raw(id).unwrap().is_none());
+
+        let service = open_private_append(&store.session_dir(id).join(".service.lock")).unwrap();
+        service.lock_exclusive().unwrap();
+        assert!(store
+            .try_acquire_runtime_lease(id, ".service.lock", "running service")
+            .unwrap()
+            .is_none());
+
+        let project = store.lock_project_mutation().unwrap();
+        SessionStore::cleanup_staged_creates(&store.root.join("sessions")).unwrap();
+        drop(project);
+
+        // 5 is access denied on Windows and an input/output error on unix.
+        assert!(!lock_is_held(&std::io::Error::from_raw_os_error(5)));
+        assert!(!lock_is_held(&std::io::Error::from(
+            std::io::ErrorKind::PermissionDenied
+        )));
     }
 
     /// A closed review with nothing to protect still goes when retention

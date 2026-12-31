@@ -9,6 +9,10 @@ Ends with 0 when all holds, 1 when something does not, 2 when no browser was fou
 """
 import glob, html, json, os, re, shutil, subprocess, sys, tempfile
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NAMES = ('chrome-headless-shell', 'chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable', 'msedge')
