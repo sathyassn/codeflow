@@ -5,6 +5,10 @@ usage: python3 -I bundle.py <page.html> <out.html>
 """
 import base64, html, os, re, sys
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 TYPES = {'.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.woff2': 'font/woff2'}
 
 

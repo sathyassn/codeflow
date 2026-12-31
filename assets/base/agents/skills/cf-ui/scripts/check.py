@@ -8,6 +8,10 @@ Ends with 0 when all pages pass, 1 when one does not, 2 on a wrong call.
 import hashlib, html, json, os, re, sys
 from html.parser import HTMLParser
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
