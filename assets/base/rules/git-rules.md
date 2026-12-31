@@ -42,8 +42,10 @@ still refuse.
   acting account; a rule and green CI alone prove nothing about that account.
   Before you call a branch protected, read the live rules and check that they
   bind the account that acts: `codeflow doctor --check remote-perimeter`.
-  `codeflow remote protect` sets them where the host supports it: the checks in
-  `git.required_checks` must pass on a branch that is up to date with its base.
+  Arm the remote layer with `codeflow remote protect` where the host supports
+  it, within the authority this task has: the checks in
+  `git.required_checks` must then pass on a branch that is up to date with its
+  base.
   Report a missing layer and work as carefully as before.
 - **Installed is not active.** Before you call a guard active, check three
   things live: that the hook actually runs for this event, the trust of the
@@ -126,7 +128,9 @@ ignores that.
 push, force-push, delete or hard-reset there. Work gets there in two ways:
 
 - a pull request with evidenced-green checks, merged by a person; or
-- `codeflow integrate <branch> --into <target>`.
+- `codeflow integrate <branch> --into <target>`, run by a person.
+
+Only a person advances a protected target, also through `codeflow integrate`.
 
 A check proves something only for the base it ran on. A pull request is ready
 when its required checks ran on the target's current tip; where the host does
@@ -200,7 +204,7 @@ checks:
 - **One `Task:` line.** With records in `project-management/`: `Task: TSK-NNN`,
   or `Task: EPC-NNN` for a breakdown and for the pull request to `main`; a
   planning amendment names every epic it changes, `Task: EPC-001, EPC-002`.
-  Without records: any name of the work. A second or different line is
+  Without records: the name of the harness's tracked unit. A second or different line is
   refused when `git.pr_one_task` is `block` (the default for new projects)
   and noted when `warn` (when omitted in an existing project); the checks go
   by the task the branch carries, else by the first one named
@@ -214,11 +218,14 @@ checks:
   tests, and what was not tested. "Tests pass" is a claim, not evidence.
   A change to documents only names the checks that ran. Evidence counts only
   for the exact head it ran on; a full gate this pull request owes is cited by
-  run id and revision, with its coverage.
+  run id and revision, with its coverage. When a batch lands, the primary
+  links the candidate-gate evidence its landing route requires, with run id,
+  revision and coverage; a standalone pull request is its own candidate.
 - **`## Reviews`** for code: one row for each current review with the reviewer,
   the scope (`whole unit at <commit>`) and the verdict, or "None: <reason>".
-  Include the standing reviews identified by `codeflow models resolve` where
-  model routing is installed.
+  On every pull request, code or not, include the standing reviews owed that
+  `codeflow models resolve` identifies where model routing is installed, in
+  the pull request and in the review verdict.
 - **`## Release impact`** on a pull request into a protected branch or with a
   breaking commit. It agrees with the project's authoritative release input and
   is not a second calculator.

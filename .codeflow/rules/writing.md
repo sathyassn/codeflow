@@ -32,10 +32,11 @@ metaphor.
   the limit where silence lets a reader fear worse: "nothing was deleted".
 - **A tone nobody meant:** blaming, alarming, offensive, what a word, picture
   or colour suggests besides its meaning (`force` sounds like damage where it
-  only skips a question), or a claim about somebody else's product without a
-  source.
+  only skips a question), a legally risky or damaging reading, or a claim about
+  somebody else's product without a source.
 - **Who reads:** people in another language, people who skim, people who hear
-  the text, people who see only this one line in a log.
+  the text, and people who see or hear only one item: a commit subject, a
+  notification, an error, a log line or an image description.
 
 **In code** a name is the ordinary word for what the thing does: `delete`
 deletes, `copy` copies, `kill` stops a process. A name that people already
@@ -125,13 +126,15 @@ short replies need none. Product and interface direction belongs to
 
 ## Written content policy
 
-No em or en dashes in prose; a comma, colon, full stop or hyphen does it. Keep
-one only in a quoted title or a range in data. No emoji and no AI attribution
+Avoid em and en dashes in prose; a comma, colon, full stop or hyphen does it. Keep
+one only where it is really needed, such as a quoted title or a range in data.
+This is a guideline that review and evaluation judge. No emoji and no AI attribution
 in commits and pull requests. `git.policy_characters` checks commit messages,
 pull request bodies and added lines under `docs/`, `project-management/` and
 the skills: it notes by default, and a project may set `block`. Old lines are
 exempt. No program sees a chat reply; the rule holds there too (CodeFlow
-ADR-0067).
+ADR-0067). At the standard and full tiers, `cf-editorial-review` judges
+substantial prose and the `cf-evaluate-model` evaluations check replies.
 
 ## Copy guide
 

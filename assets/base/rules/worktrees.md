@@ -117,8 +117,8 @@ confirms it after a person merged into `main`. It is part of the landing, never
 deferred to a later sweep. Run `codeflow status` at the
 start of a session and after every landing: it lists the worktrees and loose
 branches, also those that everybody has forgotten. When a
-`CODEFLOW_STATUS.txt` is supplied, read it too and check it against Git,
-because it may be old. What the list calls removable is evidence from Git, not
+`CODEFLOW_STATUS.txt` is supplied, read it before removing anything and check
+it against Git, because it may be old. What the list calls removable is evidence from Git, not
 permission: be sure that the owner has finished.
 
 **Proof first.** Lost work cannot be brought back.
@@ -157,9 +157,11 @@ lives in one directory per task and leaves with it.
 
 **In a sandbox:** Claude Code's sandbox forbids writes to parts of `.claude/`
 and `.git/`. A removal inside it deletes half the worktree and stops with
-`Operation not permitted`. So make the proof first, then run the removal once
-through the harness's approved way outside the sandbox (in Claude Code the
-unsandboxed retry with its normal permission check), with no first try inside.
+`Operation not permitted`. Only where the effective sandbox denies the writes
+the removal needs: make the proof first (merge, clean worktree, inactive
+owner), then run the removal once through the harness's approved way outside
+the sandbox (in Claude Code the unsandboxed retry with its normal permission
+check), with no first try inside. Otherwise remove inside the sandbox.
 If that way is closed or refused, keep the worktree and give the operator the
 proof and the exact command, also when a removal has already stopped halfway.
 Never use `--force`, and never change sandbox or permission settings for it.

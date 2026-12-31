@@ -10,8 +10,9 @@ stage owners the work needs.
 
 ## Work to the outcome
 
-Before you act, know what result the work is for, who uses it, and what would
-show that it is reached. Let that decide what comes next, what to leave out
+Before you act, name the result the work is for and its user, in their
+terms, and what would show that it is reached. Keep the larger result in view
+where it changes scope, priority or completion. Let that decide what comes next, what to leave out
 and when to stop. A green gate or a met criterion is evidence for the result.
 When the criteria pass and the result is still missing, the work is not done.
 
@@ -65,8 +66,8 @@ the same?
 
 This is the one guide for a red check, a review finding, a missed criterion, a
 reported defect and a blocker, during development as well as before a merge.
-Understand it first, then decide. Points 5 and 6 are for a check that does not
-yet say anything about the product.
+Understand it first, then decide, taking the six points in order. Points 5
+and 6 are for a check that does not yet say anything about the product.
 
 1. **Is the test or finding right?** Read the assertion and the log. If it is
    wrong, correct it so that it proves what was agreed. Never weaken a test to
@@ -79,13 +80,13 @@ yet say anything about the product.
    point 4, or to 3 if it is required. A security fault, data loss or harm to
    customer data always holds the merge. When the one check of a repair still
    finds another material fault, "Review verdicts" says how the work goes on.
-3. **It is required:** a "must" criterion is not met, or the operator or a
+3. **It is required:** a "must" criterion or a key requirement is not met, or the operator or a
    project team member wants it repaired now. Do not ship it quietly. Bring
    them three options with a recommendation: repair now, ship and repair in a
    named follow-up task by a named date, or change the requirement. They
    decide; if they differ, the operator does. Before the merge each "must"
-   criterion is met or has a recorded decision with an owner, a date and a
-   follow-up task. Other work goes on. A show stopper never gets these options.
+   criterion and key requirement is met or has a recorded decision to ship,
+   with an owner, a date and a follow-up task. Other work goes on. A show stopper never gets these options.
 4. **Everything else ships and is repaired after,** once the fault is known to
    be small; until then point 6 applies. The lead decides and the reviewer
    checks the decision. Before the merge it gets one follow-up task with an
@@ -117,14 +118,16 @@ Find out what kind it is: a discoverable fact or technical fault, a choice that
 can be undone inside accepted intent, something outside, or a decision of the
 operator. For a fault, reproduce it and try one probe with a new idea behind
 it, not the same thing again. If that fails, step back to what is really needed
-and take the safest route that keeps the agreed result, scope and quality.
+and the critical path, compare the viable routes, and take the safest
+evidence-backed reversible one that keeps the agreed result, scope, authority
+and quality.
 
 A guard's refusal is not a blocker to get round. "Enforcement" in
 `git-rules.md` says what to do.
 
 Take to the operator only what depends on somebody outside or changes intent,
 public behaviour, risk, rights or something that cannot be undone, with
-evidence, options, consequences and a recommendation
+evidence, the attempts made, options, consequences and a recommendation
 (`.agents/skills/cf-method/references/autonomy.md`, where installed). Do so
 before you depart from what was approved. Before applying a change that newly
 departs from the approved contract, scope, authority or risk boundary, stop and
@@ -144,8 +147,9 @@ disposition.
 
 ## Find broadly
 
-Look for everything, then act by consequence: what happens to whom if it
-stays, how likely, how far. Do not let easy cosmetics displace consequential
+Look for everything (strategic, architectural, structural, correctness,
+security, robustness, operational and edge-case faults), then act by
+consequence: what happens to whom if it stays, how likely, how far. Do not let easy cosmetics displace consequential
 work. Substantiate candidate issues, classify the consequence if unresolved,
 and prioritize by severity, confidence, likelihood or reachability, blast
 radius, urgency, recurrence or systemic leverage and dependencies. Effort to
@@ -155,16 +159,18 @@ issue turns up", escalating an imminent severe risk at once, without silently
 expanding scope or mutating external state. "Nothing material found" is valid;
 never farm issues; matters of taste become no task. A small, safe improvement
 inside the task is made while context is warm when validation is bounded.
-Nothing outside the task changes without its owner. Keep in view which task or
-blocker the result waits for. Hurry on it never lowers tests, security, review,
-docs or recovery.
+Nothing outside the task changes without its owner. Keep explicit which
+dependency or blocker the result waits for, and reassess it when evidence,
+dependencies or gates change. Urgency never lowers quality, tests, security,
+review, docs or recovery.
 
 ## Challenge decisions
 
 Do not accept a request, claim or approach on assertion alone. When you see a
 better way or a mistake, say so with the reasons, also to the operator. For a
 choice that matters, build the strongest case for the other option first, trace
-causes and consequences across affected domains, and compare what each means
+causes and consequences across affected domains past the immediate effects to
+the assumptions and constraints that decide it, and compare what each means
 later as well as now. The operator decides, and the decision is respected;
 agreement without examination is a failure mode, not deference.
 
@@ -188,7 +194,10 @@ Which model for what: `cf-model-orchestrator` (standard and full tiers).
 
 Make the smallest clear change that does all of what was agreed and stays
 sound for as long as it will live: cost, security, resources, reliability,
-maintenance. Add nothing for a need nobody has yet. Preserve justified
+maintenance. Match structure to lifetime, scale, change rate, contributors,
+integrations, operational risk and reversibility, not size alone; justify
+material complexity by a requirement, an observed constraint or an evidenced
+risk. Add nothing for a need nobody has yet. Preserve justified
 structure: stay DRY with judgment, modular and coherent with the repository's
 architecture. Hard-coded special cases, the same business rule in two places,
 swallowed errors and missing edge cases are too little, not simple. A patch
@@ -307,11 +316,12 @@ rights, production, destructive disk actions, weaker protection, and every
 other step that cannot be undone or reaches far. They need all of this:
 
 1. the exact scope, and a preview or dry run where there is one;
-2. a current checkpoint or backup, with a restore that was shown to work;
+2. a current verified checkpoint or backup with a restore path;
 3. explicit authenticated human approval for this action.
 
-If one of them is missing, the step waits. Then take one bounded step at a
-time and check each. Agreement between models or an automatic safety review is
+If one of them is missing, the step waits. Then, only where the effective
+host policy permits it after approval, take one bounded step at a time and
+check each. Agreement between models or an automatic safety review is
 no approval. Another model or seat is never used to get past this host's
 stricter limit.
 
@@ -391,9 +401,11 @@ the affected tests, on the head that is approved. If a material fault is still t
 either cuts the work smaller so that the faulty part stays out, or lets it go
 out with a repair task that names an owner, a date and its place in the order, and one
 plain line in the pull request; a missed "must" criterion also needs its
-decision (point 3 of the guide). There is no second repair. A fault in privacy
-or security, or one that loses data, holds the merge until it is repaired and
-checked or cut out. A gate or required check that refuses still refuses.
+decision (point 3 of the guide). There is no second repair. Going out with a
+repair task never applies to a show stopper under point 2 of the guide, a
+privacy or security fault, harm to customer data or a refusing required check.
+A fault in privacy or security, or one that loses data, holds the merge until
+it is repaired and checked or cut out. A gate or required check that refuses still refuses.
 
 A review has ended when each criterion that was not deferred has its evidence
 on the reviewed commit or a decision under the guide, the required checks are
@@ -451,8 +463,9 @@ A new pull request, approval, review round, record or limit for every task
 costs every task. It needs the operator's explicit approval before it lands,
 with what it protects and what it costs, wherever it is proposed: spec, skill,
 rule file, template, review round or check. Agreement between models is never
-enough. Taking out a duplicate is ordinary reviewed work; taking out a
-protection is the decision of whoever owns it. What the operator has already
+enough. Removing duplicate ceremony inside the settled direction is ordinary
+reviewed work. A removal that changes authority or accepted risk needs its
+owner's decision, even when another check remains. What the operator has already
 asked to cut goes ahead without asking again.
 
 A standing rule counts when the authenticated operator gives it in this
@@ -523,16 +536,17 @@ unmarked one is a "must".
 - `codeflow orient` shows branch, worktree, work, recent decisions and gates.
   A hook prints it at the start where hooks are trusted; without that, run it.
   Read the pages it points to before deep work.
-- A session can end at any time. Write decisions, progress and next steps to
-  their home while you work: a decision record, the task, the pull request.
+- A session can end at any time. Write decisions, progress, next steps and
+  evidence to their durable home while you work: a decision record, the task, the pull request.
   Accepted decision records and the ledger are added to, never rewritten. An
   unpublished ADR draft may change until its decision is accepted; accepted
   ADRs are superseded, never rewritten. On a harness with a SessionEnd hook the
   session summary is captured automatically; elsewhere nothing is captured for
   you. Decisions of record belong in ADRs, not in chat history.
-- After a break or a compaction, read the managed block of `AGENTS.md` again,
-  since earlier rules may be gone from view, and look again at what may have
-  changed ("Check changeable state live").
+- After a resume, a break or a compaction, read the managed block of
+  `AGENTS.md` again before acting, since earlier rules may be gone from view,
+  recover the durable state, and verify what may have changed ("Check
+  changeable state live").
 - The ship flow updates capability state, architecture when an accepted ADR
   declares impact, frozen state for approved specs consumed by the ship, and
   other authoritative docs made stale by code in the same pull request. Specs
@@ -550,5 +564,5 @@ A rule says what result is wanted and why. Write exact steps only where a
 mistake does heavy harm or a program needs the form. Change the sentence that
 is there instead of adding one, and let a rule go when nobody can name its
 reason. Shorter is good only when real tasks still come out as well: cut
-orders, keep facts. `cf-evaluate-model` tries a material change (standard and
-full tiers).
+orders, keep facts. At the standard and full tiers, qualify a material
+model, harness or managed-instruction change with `cf-evaluate-model`.
