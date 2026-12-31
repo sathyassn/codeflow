@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-D7NGUXZH.js.br",
-      "name": "service/app-D7NGUXZH.js.br",
+      "bom-ref": "service/app-CA4YY4LM.js.br",
+      "name": "service/app-CA4YY4LM.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6aabc240b337ae0102098a5cc31960e1314d3595d737a42ec698253e81fba4c6"
+          "content": "45175766c033dfcae7d2d8379f8ca694c9394252b286fd413ac230220eef6e22"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-D7NGUXZH.js.gz",
-      "name": "service/app-D7NGUXZH.js.gz",
+      "bom-ref": "service/app-CA4YY4LM.js.gz",
+      "name": "service/app-CA4YY4LM.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "4245a217449fda37a8c0baa7952a1b7f90b776cc8bd204fbf00a260a7b0318a1"
+          "content": "6ca9046d305843b0f232b6b5b706a228dbab99a77c568c922b86df0f97e228e4"
         }
       ]
     },

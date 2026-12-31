@@ -120,6 +120,11 @@ export function changedFormAnswers(): string[] {
   return controllers.filter((form) => form.changed() && form.heldBack()).map((form) => form.label());
 }
 
+/** Whether the reviewer entered or sent an answer since the page loaded. */
+export function formsTouched(): boolean {
+  return controllers.some((form) => form.touched());
+}
+
 /** Every unsent answer, by form id and digest. */
 export function formDrafts(): Record<string, FormDraft> {
   const drafts: Record<string, FormDraft> = {};
@@ -133,13 +138,15 @@ export function formDrafts(): Record<string, FormDraft> {
 /**
  * Puts each kept answer back in its form. Returns the answers whose form is
  * not on the page any more, or whose question changed, so the page can name
- * them with their text.
+ * them with their text. With `aroundTyped`, for the draft the page opens
+ * with, what was entered while it loaded stays.
  */
-export function restoreFormDrafts(drafts: Readonly<Record<string, FormDraft>>): FormDraft[] {
+export function restoreFormDrafts(drafts: Readonly<Record<string, FormDraft>>, aroundTyped = false): FormDraft[] {
   const gone: FormDraft[] = [];
   for (const [key, draft] of Object.entries(drafts)) {
     const form = controllers.find((candidate) => candidate.key() === key);
-    if (form) form.restore(draft);
+    if (form && aroundTyped) form.restoreAroundTyped(draft);
+    else if (form) form.restore(draft);
     else gone.push(draft);
   }
   return gone;
@@ -237,6 +244,10 @@ class FormController {
   // What the controls held when they last matched a stored answer, or when
   // the page loaded: an entry that differs from it is not sent (A2).
   private baseline = "";
+  // What each control held when the page loaded, for a draft that comes later.
+  private readonly loaded: ReadonlyMap<FormControl, string>;
+  // An answer sent from this page got its receipt.
+  private receipted = false;
 
   public constructor(
     private readonly article: HTMLElement,
@@ -277,6 +288,7 @@ class FormController {
       this.render("");
     }
     this.baseline = this.entered();
+    this.loaded = new Map(controlsOf(article).map((control) => [control, entryOf(control)]));
   }
 
   /** Whether the reviewer entered an answer here that is not sent. */
@@ -301,20 +313,37 @@ class FormController {
     return `${this.id}:${this.digest}`;
   }
 
-  /** The entered answer while it is not sent; null when nothing is unsent. */
+  /** The entered answer until its own receipt, also while it is being sent; null when nothing is unsent. */
   public snapshot(): FormDraft | null {
-    if (!this.unsent()) return null;
+    if (this.closed || this.gone || !this.heldBack()) return null;
     const { values, rationales } = this.draft("submit");
     const reason = this.declineArea?.querySelector("textarea")?.value ?? "";
     return { values, rationales, reason, declining: this.declining, label: this.label(), lines: this.draftLines() };
   }
 
-  /** Puts a kept answer back in the controls; nothing is sent. */
-  public restore(draft: FormDraft): void {
+  /** Whether the reviewer entered or sent an answer here since the page loaded. */
+  public touched(): boolean {
+    return this.receipted || this.sent !== null || this.declining || this.heldBack();
+  }
+
+  /**
+   * Puts a kept answer back that loaded after the reviewer could already
+   * type: each control changed meanwhile keeps its entry, and the kept answer
+   * fills the others. An answer sent meanwhile is newer than the kept one.
+   */
+  public restoreAroundTyped(draft: FormDraft): void {
+    if (this.receipted || this.sent) return;
+    const typed = new Set(controlsOf(this.article).filter((control) => entryOf(control) !== this.loaded.get(control)));
+    const declining = this.touched() ? this.declining : draft.declining;
+    this.restore({ ...draft, declining }, (control) => typed.has(control));
+  }
+
+  /** Puts a kept answer back in the controls, except in those `stays` names; nothing is sent. */
+  public restore(draft: FormDraft, stays: (control: FormControl) => boolean = () => false): void {
     if (this.closed || this.state === "submitting") return;
-    fillSent(this.article, { outcome: draft.declining ? "decline" : "submit", values: draft.values, rationales: draft.rationales, ...(draft.reason ? { reason: draft.reason } : {}) } as SentAnswer);
+    fillSent(this.article, { outcome: draft.declining ? "decline" : "submit", values: draft.values, rationales: draft.rationales, ...(draft.reason ? { reason: draft.reason } : {}) } as SentAnswer, stays);
     const reason = this.declineArea?.querySelector("textarea");
-    if (reason) reason.value = draft.reason;
+    if (reason && !stays(reason)) reason.value = draft.reason;
     // A stored answer is corrected from the kept words, as Amend would.
     if (this.state === "stored" || this.state === "delivered" || this.state === "acknowledged") this.amending = true;
     this.declining = draft.declining;
@@ -536,6 +565,9 @@ class FormController {
     this.stale = null;
     this.amending = false;
     this.declining = false;
+    // Its own receipt: what the controls hold is sent.
+    this.baseline = this.entered();
+    this.receipted = true;
     this.render(STORED_TEXT, "stored");
     this.showDelivery();
   }
@@ -726,10 +758,9 @@ class FormController {
     let storedLate: string | null = null;
     const answerState = state === "stored" || state === "delivered" || state === "acknowledged" ? state : null;
     if (answerState && !this.closed) this.answered = answerState;
-    // A stored answer is what the controls show: nothing in them is unsent,
-    // and the review draft lets go of it (A3).
-    if (answerState === "stored") {
-      this.baseline = this.entered();
+    // The end of a send, stored or not, reaches the review draft: only this
+    // answer's own receipt lets go of it (A3).
+    if (answerState === "stored" || (this.state === "submitting" && state !== "submitting" && !this.closed)) {
       this.root.dispatchEvent(new CustomEvent(FORM_DRAFT_EVENT));
     }
     if (this.closed && state !== "closed") {
@@ -846,27 +877,43 @@ function readSent(article: HTMLElement): SentAnswer | null {
 
 // Puts a sent answer back in the controls, as they were when it was sent: a
 // decline or cancel sent no values, and a decline's reason goes back in its box.
-function fillSent(article: HTMLElement, sent: SentAnswer | null): void {
+// A control that `stays` names keeps its entry, and so does its whole group
+// when only one option of it can be chosen.
+function fillSent(article: HTMLElement, sent: SentAnswer | null, stays: (control: FormControl) => boolean = () => false): void {
   if (!sent) return;
   for (const field of article.querySelectorAll<HTMLElement>("[data-cf-field]")) {
     const id = field.dataset.cfField ?? "";
     const kind = field.dataset.cfFieldKind as FieldKind;
     const value = Object.hasOwn(sent.values, id) ? sent.values[id] : undefined;
     if (kind === "boolean" || kind === "choice" || kind === "choices") {
-      for (const input of field.querySelectorAll<HTMLInputElement>("input[data-cf-value]")) {
+      const inputs = [...field.querySelectorAll<HTMLInputElement>("input[data-cf-value]")];
+      const chosen = kind !== "choices" && inputs.some(stays);
+      for (const input of inputs) {
+        if (chosen || stays(input)) continue;
         input.checked = kind === "choices"
           ? Array.isArray(value) && value.includes(input.value)
           : value !== undefined && String(value) === input.value;
       }
     } else {
       const input = field.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-cf-value]");
-      if (input) input.value = value === undefined || value === null ? "" : String(value);
+      if (input && !stays(input)) input.value = value === undefined || value === null ? "" : String(value);
     }
     const rationale = field.querySelector<HTMLTextAreaElement>("[data-cf-rationale-input]");
-    if (rationale) rationale.value = Object.hasOwn(sent.rationales, id) ? sent.rationales[id] ?? "" : "";
+    if (rationale && !stays(rationale)) rationale.value = Object.hasOwn(sent.rationales, id) ? sent.rationales[id] ?? "" : "";
   }
   const reason = article.querySelector<HTMLTextAreaElement>("[data-cf-decline-reason]");
-  if (reason) reason.value = sent.outcome === "decline" ? sent.reason ?? "" : "";
+  if (reason && !stays(reason)) reason.value = sent.outcome === "decline" ? sent.reason ?? "" : "";
+}
+
+type FormControl = HTMLInputElement | HTMLTextAreaElement;
+
+/** Every control the reviewer can enter something in. */
+function controlsOf(article: HTMLElement): FormControl[] {
+  return [...article.querySelectorAll<FormControl>("[data-cf-value], [data-cf-rationale-input], [data-cf-decline-reason]")];
+}
+
+function entryOf(control: FormControl): string {
+  return control.type === "radio" || control.type === "checkbox" ? String((control as HTMLInputElement).checked) : control.value;
 }
 
 function readValue(field: HTMLElement, kind: FieldKind): unknown {

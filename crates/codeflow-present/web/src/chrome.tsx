@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, changedFormAnswers, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, changedFormAnswers, formDrafts, formsTouched, hasForm, restoreFormDrafts, sendingFormAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { isOtherWindow, postJson, PresentRequestError } from "./http";
 import { DraftSync, LOAD_RETRY_MS, READ_ONLY_MAX_RETRIES, READ_ONLY_RETRY_MS, claimServiceDraft, currentWriter, loadServiceDraft, probeServiceDraft, releaseServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -850,8 +850,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const gone = draft ? draft.notes.filter((note) => !blockExists(documentRoot, note.block_id)).length : 0;
     const placeNotice = gone ? ` The place of ${gone} ${gone === 1 ? "note" : "notes"} is gone in this version; ${gone === 1 ? "its" : "their"} text is kept.` : "";
     // Form answers go back in their forms; an answer whose question changed
-    // or is gone is named with its text, and stays in the draft.
-    const lost = draft?.forms ? restoreFormDrafts(draft.forms) : [];
+    // or is gone is named with its text, and stays in the draft. The forms
+    // take entries before the draft is loaded: those stay, and are saved.
+    const touched = formsTouched();
+    const lost = draft?.forms ? restoreFormDrafts(draft.forms, true) : [];
+    if (touched) documentRoot.dispatchEvent(new CustomEvent(FORM_DRAFT_EVENT));
     const formNotice = lost.map((form) => ` Your answer to "${form.label}" belongs to a question that changed: ${form.lines.join("; ")}.`).join("");
     if (notice) setRestoreNotice(`${notice}${placeNotice}${formNotice}`);
   }, []);
@@ -3095,7 +3098,10 @@ function draftContentKey(draft: Draft): string {
  * pictures).
  */
 function sameDraftContent(local: Draft, kept: Draft): boolean {
-  if (draftContentKey(local) !== draftContentKey(kept)) return false;
+  // The tab's copy never holds a form answer: a side that has none is compared
+  // without them, and the service's draft brings them back.
+  const answers = Object.keys(local.forms ?? {}).length > 0;
+  if (draftContentKey(answers ? local : withoutAnswers(local)) !== draftContentKey(answers ? kept : withoutAnswers(kept))) return false;
   return local.notes.every((note, index) => (
     !note.excerpt?.image || JSON.stringify(note.excerpt.image) === JSON.stringify(kept.notes[index]?.excerpt?.image)
   )) && (local.removed ?? []).every(({ note }, index) => (
@@ -3133,6 +3139,7 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
         return saved?.excerpt?.image && !note.excerpt?.image && saved.body === note.body ? saved : note;
       }),
       ...((local.forms ?? kept.forms) ? { forms: local.forms ?? kept.forms } : {}),
+      ...((local.notSaved ?? "") === withoutAnswers(kept).notSaved ? { notSaved: kept.notSaved ?? "" } : {}),
     },
     readOnly: false,
     staleCopy: false,
@@ -3152,10 +3159,24 @@ function readDraft(sessionId: string): Draft | null {
   }
 }
 
-// The tab's copy keeps the reviewer's words, anchors and form answers, so
-// a reload after a failed save brings them back (6); never a picture of the
-// page: the service keeps those (A1).
-function writeDraft(sessionId: string, draft: Draft): void {
+/**
+ * A draft without any form answer: neither the answers themselves nor those
+ * that Edit here listed in the block of unsaved words, which is cut at the
+ * first of them.
+ */
+function withoutAnswers(draft: Draft): Draft {
+  const { forms: _answers, ...rest } = draft;
+  const text = draft.notSaved ?? "";
+  const at = text.search(/^Answer to "/mu);
+  return { ...rest, notSaved: at < 0 ? text : text.slice(0, at).trimEnd() };
+}
+
+// The tab's copy keeps the reviewer's words and anchors, so a reload after a
+// failed save brings them back (6). It never holds a form answer, which must
+// not enter browser storage (SPC-014), nor a picture of the page: the
+// service keeps both (A1, A3).
+export function writeDraft(sessionId: string, whole: Draft): void {
+  const draft = withoutAnswers(whole);
   if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;
