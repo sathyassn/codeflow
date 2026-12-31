@@ -1,0 +1,11 @@
+id = "TSK-1838"
+uid = "3b0225c4-d600-4412-8faf-e55f0dc87ce9"
+kind = "TSK"
+title = "Ready work is ordered by what it unblocks"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:47Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
