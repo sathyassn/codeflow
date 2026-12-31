@@ -85,12 +85,23 @@ def main():
         except OSError:
             print('  links cannot be made here, so they are not tested')
 
+        # the page names another look folder: that alone opens it to nobody
+        write_page = lambda add: open(page, 'w', encoding='utf8').write(right.replace('"assets/', '"../look/').replace('</main>', add + '</main>'))
+        write_page('<img src="../look/own.png" alt="A boat">')
+        try:
+            got, said = bundle.bundle(page), ''
+        except SystemExit as e:
+            got, said = '', str(e)
+        tell(not got and 'outside' in said, 'one file refuses: a look folder that only the page names')
+
         def one_file(add):
-            open(page, 'w', encoding='utf8').write(right.replace('"assets/', '"../look/').replace('</main>', add + '</main>'))
+            write_page(add)
             try:
-                return bundle.bundle(page), ''
+                return bundle.bundle(page, os.path.join(t, 'look')), ''
             except SystemExit as e:
                 return '', str(e)
+        out = os.path.join(t, 'out.html')
+        tell(bundle.main([page, out, '--look', os.path.join(t, 'look')]) == 0 and os.path.exists(out), 'one file takes the look that --look names')
         got, said = one_file('<img src="own.png" alt="A boat"><img src="../look/own.png" alt="A boat">')
         tell(got.count('data:image/png') == 2, 'one file takes pictures of the page and of the look' + (f': {said}' if said else ''))
         for why, add in wrong.items():

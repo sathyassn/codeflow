@@ -41,6 +41,7 @@ sub('scripts/check.py', ('import bundle, theme_css  # noqa: E402', 'import bundl
     ("read(os.path.join(ASSETS, 'depth.css')) + ", "read(os.path.join(ASSETS, 'scale.css')) + read(os.path.join(ASSETS, 'depth.css')) + "))
 sub('scripts/new.py', ('ROOT = os.path.dirname(HERE)\n', 'ROOT = os.path.dirname(HERE)\n' + P), ("assets = os.path.join(ROOT, 'assets')", "assets = '' if '--assets' in a else look.folder()"), ('Without --assets the page uses the assets of this skill. In a repository name your own copy.', 'Without --assets the page uses the look in this repository, .codeflow/ui/look.'))
 sub('scripts/theme_css.py', ("BASE = os.path.join(HERE, '..', 'assets', 'themes', 'clear.json')", P + "BASE = os.path.join(look.folder(), 'themes', 'clear.json')"), ('assets/themes/clear.json', '.codeflow/ui/look/themes/clear.json'))
+sub('scripts/bundle.py', ('HERE = os.path.dirname(os.path.abspath(__file__))\n', 'HERE = os.path.dirname(os.path.abspath(__file__))\n' + P), ("return os.path.join(os.path.dirname(HERE), 'assets')", 'return look.folder()'), ('from the look of this skill.', 'from the look in this repository.'))
 # -- the texts: no way to a file that is not here
 fix_look = lambda s: re.sub(r'(?<![.\w/-])ui/look(?![\w-])', '.codeflow/ui/look', s)
 t = rd('SKILL.md'); t, n = re.subn(r'(?m)^(\| .* \| `[a-z.-]+` \|) `examples/[^|]*\|$', r'\1', t); assert n == 29, n; wr('SKILL.md', t)
