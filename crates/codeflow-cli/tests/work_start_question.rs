@@ -748,6 +748,37 @@ fn a_repository_without_reflogs_gets_none_and_nothing_is_written() {
     assert!(!root.join(".git/logs").exists());
 }
 
+/// An unchanged file whose time differs from the one the index recorded, and
+/// equals the time of the index itself: a status read that may refresh the
+/// index rewrites it here on every platform, however fine its clock is.
+#[test]
+fn a_file_with_an_out_of_date_index_time_leaves_the_index_untouched() {
+    let fx = Fixture::new();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    let index = fx.root().join(".git/worktrees/wt/index");
+    // Two seconds back, so the file differs from its index entry even where
+    // the checkout and the index were written in one clock tick.
+    let time =
+        std::fs::metadata(&index).unwrap().modified().unwrap() - std::time::Duration::from_secs(2);
+    for path in [index, wt.join("project-management/tasks/TSK-001.md")] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    let before = snapshot(fx.parent.path());
+    let (doc, code) = ask(&wt, "TSK-001");
+    assert_same(
+        &before,
+        &snapshot(fx.parent.path()),
+        "repository with an out of date index time",
+    );
+    assert_eq!(code, 0, "{doc:#}");
+    yes(&doc, "place");
+}
+
 #[test]
 fn nothing_under_the_repository_or_home_is_written() {
     let fx = Fixture::new();

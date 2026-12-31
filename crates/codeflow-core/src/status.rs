@@ -482,7 +482,10 @@ fn working_state(path: &Path) -> (Option<bool>, bool) {
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false);
+        .include_ignored(false)
+        // Unset, libgit2 2.0 may rewrite the index of the worktree it reads;
+        // the cleanup inventory is read-only.
+        .update_index(false);
     let Ok(statuses) = repo.statuses(Some(&mut options)) else {
         return (None, false);
     };
@@ -1079,6 +1082,38 @@ mod tests {
             "git {args:?} failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    /// An unchanged file whose time differs from the one the index recorded:
+    /// reading the state of the checkout leaves its index as it was.
+    #[test]
+    fn the_state_of_a_checkout_is_read_without_writing_its_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "core.autocrlf", "false"]);
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "docs: a"]);
+        let index = root.join(".git/index");
+        let state = || {
+            (
+                std::fs::metadata(&index).unwrap().modified().unwrap(),
+                std::fs::read(&index).unwrap(),
+            )
+        };
+        let time = state().0 - std::time::Duration::from_secs(2);
+        for path in [index.clone(), root.join("a.txt")] {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        }
+        let before = state();
+        assert_eq!(working_state(root), (Some(false), false));
+        assert!(before == state(), "the index was written");
     }
 
     /// Review finding on issue 79: an `origin/HEAD` that names a branch whose
