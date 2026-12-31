@@ -1,0 +1,11 @@
+id = "TSK-1832"
+uid = "a59d77dd-8b14-46a2-b77b-1f8f6eaaa2b5"
+kind = "TSK"
+title = "Warn about the form of commits and task records"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:14:56Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
