@@ -1,0 +1,11 @@
+id = "TSK-1836"
+uid = "2aaffd55-33bd-4888-8d3d-6735e5798129"
+kind = "TSK"
+title = "The file tools of a session do not write outside its own worktree, and the refusal names the same file in the right folder"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:31Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
