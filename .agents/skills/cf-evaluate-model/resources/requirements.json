@@ -884,7 +884,7 @@
             "## Navigate blockers",
             "reproduce it and try one probe with a new idea behind it, not the same thing again.",
             "Never run the same thing again unchanged",
-            "take the safest route that keeps the agreed result, scope and quality.",
+            "take the safest evidence-backed reversible one that keeps the agreed result, scope, authority and quality.",
             "Understand it first, then decide",
             "Repair it before shipping; there is no other option.",
             "Bring them three options with a recommendation: repair now, ship and repair in a named follow-up task by a named date, or change the requirement.",
@@ -976,7 +976,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Start here before research or edits, and when unsure too."
+            "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too."
           ]
         }
       ]
@@ -990,7 +990,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "Claude and Codex each return their findings before they see the other's.",
-            "Both seats get the same brief and return: evidence from code and documentation",
+            "Both seats get the same immutable brief; its scope is where each starts. Each returns: evidence from code and documentation",
             "Both seats looked at the question before they saw each other's answer.",
             "The other family tests it against its own findings",
             "There is no second plan."
@@ -1046,7 +1046,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "**Host coordinates.** The model in the operator's active session holds the brief, the assignments, the evidence and the decisions.",
+            "**Host coordinates.** The model in the operator's active session is the host. It owns the brief, the plan, the task ledger, the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
             "Seats are chosen by what the task needs, their tools and context, and independence.",
             "The plan's assignment line names the primary, how the unit is run, and the reviewer from another family."
           ]
@@ -1072,10 +1072,10 @@
             "**Review is author-relative.**",
             "Then the Claude judgment primary reads the settled design and the whole change, reruns the relevant tests and grades every criterion.",
             "One whole review by the family that did not write the unit",
-            "If that Claude seat is not available, record the fallback; never report that it reviewed.",
+            "If that Claude seat is not available, record the fallback and the reduced assurance of the missing primary judgment; never report that it reviewed.",
             "**Build and check** with `/cf-develop`, each unit in its worktree.",
-            "The accountable primary looks at what came back and accepts it, without doing it again.",
-            "Nobody reviews their own unit, and a pass by the same family does not replace this review.",
+            "the accountable primary inspects, integrates and accepts what came back, without doing it again.",
+            "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
             "Where it wrote the unit itself, the other family's review is the independent one; record it so, and do not label the integrated judgment an independent unit review."
           ]
         },
@@ -1098,7 +1098,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "The Claude judgment primary drafts the one plan in its own interactive session",
-            "The accountable primary looks at what came back and accepts it",
+            "the accountable primary inspects, integrates and accepts what came back",
             "A worker replaces no primary and no reviewer."
           ]
         },
@@ -1139,7 +1139,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "**Degrade legibly, never silently.**",
-            "A seat that fails in the middle gets one retry with a diagnosis, then its work moves on",
+            "A seat lost in the middle gets one retry with a diagnosis; then its work moves to that participant's next eligible alternative",
             "A missing seat is named in the record, never faked and never silent."
           ]
         }
@@ -1154,7 +1154,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "models, effort and fallbacks in [the current seats](resources/current-ensemble.json)",
-            "it goes to that family's qualified primary at its default effort.",
+            "it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "The primary keeps its default effort.",
             "A worker replaces no primary and no reviewer.",
             "with xhigh at once where the trigger fits.",
@@ -1208,9 +1208,9 @@
             "**Host coordinates.**",
             "Only the host runs this skill.",
             "The first line of a task for another family is `ROLE: peer`",
-            "and a pass by the same family does not replace this review.",
+            "and a pass by the same family replaces neither this review nor primary judgment.",
             "A `peer` or `worker` does its part, returns evidence and starts no second round.",
-            "it goes to that family's qualified primary at its default effort.",
+            "it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
             "neither starts this skill nor hands work back.",
             "A task that went out wrong (the wrong seat, role or effort) is stopped and sent again: approving it afterwards does not repair it, since the work was done under the wrong order."
           ]
@@ -1293,7 +1293,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Multi-task plans use `resources/task-graph.md`.",
+            "Multi-task plans use `resources/task-graph.md`, and the records reproduce its approved direct dependencies.",
             "A new version is needed only when the outcome, an interface between tasks, the dependency graph or a safety limit changes."
           ]
         }
@@ -1315,7 +1315,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Keep both, with their disagreements."
+            "Keep each return, with their disagreements."
           ]
         },
         {
@@ -1645,7 +1645,7 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "in `/cf-method` \"Planning an epic\" say what must be clear before a record is written."
+            "in `/cf-method` \"Planning an epic\" say what must be clear before the plan or a record is drafted."
           ]
         },
         {
@@ -1699,7 +1699,7 @@
             "**An epic** is one outcome that somebody can walk from start to end",
             "One task that is valid alone needs no epic.",
             "The tasks name the line `integration/<epic-id>-<slug>` (`--into`).",
-            "This is the normal shape; another one needs its reason in the approved plan."
+            "This is the normal shape, chosen without asking the operator once outcome, acceptance boundaries and dependency graph are clear; another one needs its reason in the approved plan before tasks are allocated"
           ]
         },
         {
@@ -1708,12 +1708,12 @@
             "Sort a set of tasks by outcome and real dependency first.",
             "A batch can become several epics, single tasks, or both.",
             "A multi-task epic collects its tasks on an integration line and reaches `main` through one pull request that a person reviews.",
-            "another one needs its reason in the approved plan.",
+            "another one needs its reason recorded in the approved plan before tasks are allocated",
             "A line never collects tasks that have nothing to do with each other.",
-            "You choose this shape without asking",
+            "you choose this shape without asking",
             "Cut and push `integration/<epic-id>-<slug>` from the protected target",
             "It merges the target in before review and completes producer verification and cross-lineage review before it joins a batch.",
-            "Everything reviewed and ready goes on one candidate, in order of dependency",
+            "the primary puts everything reviewed and ready on one candidate, in order of dependency",
             "Each member's own tests and review do not replace that check",
             "a review carries through a merge only when the merge's tree equals the re-merge of its parents, as `codeflow ci` binds it",
             "The line is no side door: every other check applies there too",
@@ -2124,8 +2124,8 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Look for everything, then act by consequence: what happens to whom if it stays, how likely, how far.",
-            "Keep in view which task or blocker the result waits for.",
+            "Look for everything (strategic, architectural, structural, correctness, security, robustness, operational and edge-case faults), then act by consequence: what happens to whom if it stays, how likely, how far.",
+            "Keep explicit which dependency or blocker the result waits for, and reassess it when evidence, dependencies or gates change.",
             "A small, safe improvement inside the task is made while context is warm when validation is bounded.",
             "Nothing outside the task changes without its owner.",
             "without an owner, a date and a follow-up task does not count",
@@ -2489,9 +2489,9 @@
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
             "the exact scope, and a preview or dry run where there is one;",
-            "a current checkpoint or backup, with a restore that was shown to work;",
+            "a current verified checkpoint or backup with a restore path;",
             "explicit authenticated human approval",
-            "Then take one bounded step at a time and check each."
+            "take one bounded step at a time and check each."
           ]
         },
         {
@@ -3168,8 +3168,8 @@
         {
           "path": ".agents/skills/cf-method/SKILL.md",
           "markers": [
-            "Everything reviewed and ready",
-            "goes on one candidate, in order of dependency; what comes later joins the next one.",
+            "the primary puts everything reviewed and ready",
+            "on one candidate, in order of dependency; what comes later joins the next one, never held behind another pull request's landing or hosted run.",
             "One candidate per line at a time; different lines land side by side.",
             "Each member's own tests and review do not replace that check"
           ]

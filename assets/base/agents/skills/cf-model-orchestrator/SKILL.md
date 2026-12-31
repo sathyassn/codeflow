@@ -169,7 +169,7 @@ Detect capabilities, not model identity.
 | Another tool, such as Hermes | Give the repository task to one of the hosts above; coordinate yourself only when both seats and the whole contract are proven | As that host |
 
 - **UI work:** Claude builds and checks it, Codex tests it as an independent
-  user. More in [design routing](resources/routing/design.md) when a task has product, UX, UI, interaction, or visual design work.
+  user. Follow [design routing](resources/routing/design.md) when a task has product, UX, UI, interaction, or visual design work.
 - **Roles.** The first line of a task for another family is `ROLE: peer`; it
   goes to that family's qualified primary at its default effort, and the prompt
   forbids starting this skill or delegating back to the host lineage. `ROLE: worker`
@@ -211,17 +211,18 @@ assignment, review and fallback. Check state that can change live
    `cf-method/references/autonomy.md` reserves to them. A task of an approved
    epic starts from the epic's plan after a short check of its currency,
    acceptance, dependencies and planning anchors.
-2. **`codeflow doctor --preflight`** shows seats, sandbox and tools, each marked
+2. **`codeflow doctor --preflight`**: run it first, before step 1, and read
+   it. It shows seats, sandbox and tools, each marked
    configured, observed or unavailable, and whether a Codex builder can start
    and write its gate lock and commits. Exit 1: one of these failed. "Builder
    readiness is not established" with exit 0 means not checked: that line is
    information, never readiness evidence. It cannot see which model and effort
    a running session really has: look there.
 3. **No process lists** (`ps`, `pgrep`, `pkill`, `lsof`, `pidof`, `/proc`): a
-   sandboxed Codex seat refuses them. Use `codeflow orient`, the doctor
+   sandboxed Codex seat refuses them. Use only `codeflow orient`, the doctor
    (`codeflow doctor --builder-write-probe` inside a Codex seat), `command -v`,
-   version commands, configuration and a real answer in the interactive
-   session. If the sandbox refuses a probe, write `unknown` and go on;
+   version commands, configuration and environment reads, and a real answer
+   in the signed-in interactive session. If the sandbox refuses a probe, write `unknown` and go on;
    `unknown` is never "ready".
 4. **Each seat of the chosen lane** (identify the active host and the lane
    it needs from the seat table first): program there, signed in and answering
@@ -267,8 +268,9 @@ assignment, review and fallback. Check state that can change live
      Native Codex needs its elevated sandbox and a guard for PowerShell and
      Bash. Claude Code has no sandbox there: such dangerous work goes to WSL2
      or a container, or stops.
-6. **Tools the task needs** (web, source control, tests, browser or screen,
-   design, tracker, database, cloud): check them before you promise their
+6. **Tools the task needs** (live web research and authoritative docs, source
+   control, the stack's format, lint, test, coverage, dependency and security
+   tools, browser or screen, design, tracker, database, cloud): check them before you promise their
    evidence. Sign-ins go through their own broker or keychain; a raw token
    never enters a prompt, log, file or command.
 7. **Record** models, effort, platform and the sandbox in effect once per

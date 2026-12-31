@@ -172,8 +172,8 @@ Work side by side where that gets the result sooner, with the dependency
 graph, the owners of files and the landing order settled first. Use the
 orchestrator's canonical node and edge notation for multi-task work (standard
 and full tiers). One owner, branch and worktree for each task. Two sessions
-never write to one worktree, or at the same time to a shared interface, schema
-or migration. The host sets a bounded concurrency cap from available CPU,
+never write to one worktree, or at the same time to a shared interface, schema,
+migration or other merge hotspot. The host sets a bounded concurrency cap from available CPU,
 memory, disk and tool limits, monitors pressure, and reduces fan-out before
 swapping, duplicate heavyweight builds or context sprawl degrade quality.
 Dependent work stays sequential.

@@ -49,7 +49,8 @@ until all six answers are clear:
 1. **Problem and audience.** What hurts, for whom.
 2. **Outcome.** What users notice afterwards, as one line under `## Outcome` of
    the epic and of each task: "after this merges, <who> can <do what>".
-   `codeflow validate --docs` refuses a new open record without it.
+   `codeflow validate --docs` refuses an open record without it that was
+   created after the project adopted the section.
 3. **Limits.** What is in, and what is out. Look at the non-goals in
    `docs/product.md`; a conflict goes to the operator. Name limits of
    authority, security and recovery.
@@ -117,8 +118,10 @@ starts".
    own criteria, its status and its acceptance block. It merges the target in
    before review and completes producer verification and cross-lineage review
    before it joins a batch.
-3. **Land in batches.** Everything reviewed and ready goes on one candidate, in
-   order of dependency; what comes later joins the next one. One candidate per
+3. **Land in batches.** When a line lands, the primary puts everything
+   reviewed and ready on one candidate, in order of dependency; what comes
+   later joins the next one, never held behind another pull request's landing
+   or hosted run. One candidate per
    line at a time; different lines land side by side. The primary looks at each
    merge: a review carries through a merge only when the merge's tree equals
    the re-merge of its parents, as `codeflow ci` binds it; a hand-resolved
