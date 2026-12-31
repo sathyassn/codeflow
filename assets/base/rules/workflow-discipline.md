@@ -284,7 +284,8 @@ for a long test after every merge.
   still runs every target on its candidate, and the shipped CI runs the full
   test whenever no short test would run.
 - **A time limit is at least twice the longest measured time,** for one test
-  and for a hosted job. It is there to stop a test that hangs. `codeflow test`
+  and for a hosted job. It is there to stop a test that hangs, and a slow
+  machine must not reach it. `codeflow test`
   warns when a target used more than half.
 - **No test judges by the stopwatch.** It waits for the event it needs, under
   a generous limit. Measure speed apart from the tests and report the number.
