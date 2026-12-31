@@ -359,8 +359,10 @@ fn local_base(
 /// `defaults` that resolves) is newer than, a descendant of, its merge-base
 /// with the target. Every commit the head adds over the default branch is
 /// then also counted against the target, together with every commit the
-/// default branch gained since the target forked. Two cheap merge-base
-/// reads decide it, before any range is compared.
+/// default branch gained since the target forked. Only a target whose every
+/// commit the default branch already holds is far behind: a line with
+/// commits of its own is still in use, and what it never received has to be
+/// checked. Cheap history reads decide it, before any range is compared.
 fn far_behind(root: &Path, tip: &str, head: &str, defaults: &[String]) -> Result<bool, String> {
     let Some(default_tip) = resolve_base(root, defaults)? else {
         return Ok(false);
@@ -377,10 +379,15 @@ fn far_behind(root: &Path, tip: &str, head: &str, defaults: &[String]) -> Result
     if tip == default_tip {
         return Ok(false);
     }
-    let merge_base = |other| {
-        history::merge_base_opt(&repository, head, other).map_err(|error| error.to_string())
+    let merge_base = |one, other| {
+        history::merge_base_opt(&repository, one, other).map_err(|error| error.to_string())
     };
-    let (Some(to_default), Some(to_target)) = (merge_base(default_tip)?, merge_base(tip)?) else {
+    if merge_base(default_tip, tip)? != Some(tip) {
+        return Ok(false);
+    }
+    let (Some(to_default), Some(to_target)) =
+        (merge_base(head, default_tip)?, merge_base(head, tip)?)
+    else {
         return Ok(false);
     };
     Ok(to_default != to_target

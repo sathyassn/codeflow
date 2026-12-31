@@ -285,6 +285,8 @@ fn a_declared_target_far_behind_main_warns_and_main_is_the_base() {
         &line_tip,
     ]);
     f.git(&["switch", "-q", "main"]);
+    // Main holds the whole line, so the line has nothing of its own.
+    f.merge(LINE);
     // Main's own work lands a task record with each commit, as it does in
     // the real history, so the old base made every one of them judged.
     let task =
@@ -331,6 +333,38 @@ fn a_declared_target_far_behind_main_warns_and_main_is_the_base() {
     );
     assert!(
         text.contains("— 1 non-merge commit(s), 0 merge(s)"),
+        "{text}"
+    );
+}
+
+/// A declared line that still has commits of its own stays the base when
+/// main is the newer merge base: the line never received main's commits, so
+/// the head brings them to it and they are checked.
+#[test]
+fn a_declared_line_with_its_own_commits_stays_the_base_when_main_is_newer() {
+    let f = Line::new();
+    f.write("line.md", "Line notes.\n");
+    let line_tip = f.commit("docs: line notes");
+    f.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{LINE}"),
+        &line_tip,
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    f.write("main.md", "Main notes.\n");
+    f.commit("docs: main notes");
+    f.git(&["push", "-q", "origin", "main"]);
+    f.git(&["switch", "-qc", "task/TSK-001-work"]);
+    f.write("work.md", "Task notes.\n");
+    f.commit("docs: task notes");
+    let text = output(&ci(&f, &[], None));
+    assert!(!text.contains("far behind"), "{text}");
+    assert!(
+        text.contains(&format!("branch declared target '{LINE}'")),
+        "{text}"
+    );
+    assert!(
+        text.contains("— 2 non-merge commit(s), 0 merge(s)"),
         "{text}"
     );
 }
