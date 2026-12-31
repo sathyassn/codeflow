@@ -93,7 +93,8 @@ unavailable and the reduced assurance.
       `codeflow test --mode quick` once before ready (a push runs
       no test) and `codeflow validate --docs`, each cited with revision and
       command. Before a landing on an integration line, targeted tests and
-      `codeflow test --mode quick` are enough; before a merge to `main`, the
+      `codeflow test --mode quick` with the candidate's own checks are
+      enough; before a merge to `main`, the
       full test runs on exactly the version merged (locally or by manual CI
       start, since shipped `codeflow-ci.yml` runs `essential` on pull
       requests), and the long suites run at night. Run a

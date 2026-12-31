@@ -25,7 +25,7 @@ Set a time limit for test probes and prefer targeted probes over unbounded full-
 | Where | Evidence to check |
 |---|---|
 | Local | Run fast checks before handoff. Verify the builder's targeted and quick test results and any required local candidate gate on the matching revision. Run focused probes for doubtful claims or missing coverage. Check the configured coverage floor and run `codeflow validate --docs` (the docs spine ships from standard tier up) or `codeflow validate` at minimal. |
-| CI | Check every hosted run that exists or is required for the reviewed head. Decide a red one by the guide, "When a check fails or an issue turns up" in `.codeflow/rules/workflow-discipline.md`. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
+| CI | Check every hosted run that exists or is required for the reviewed head. Decide a red one by the guide, "When a check fails or an issue turns up" in `.codeflow/rules/workflow-discipline.md`. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, never reuse a green hosted result from an earlier run, even when the resulting tree and required inputs match the reviewed run. Cite only evidence from the required run on the exact version; a different version needs fresh evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
 | Both | Check applicable lint, build, tests, commit and policy validation, and scanners wherever the repository runs them. Cite each required result with its revision and scope. Local and hosted results each satisfy the gate assigned to that surface. |
 
 For an external repository that has never adopted `.codeflow/policy.json`,
@@ -195,9 +195,10 @@ in `not_verified`.
 
 Use the standalone canonical `hill-climbing` skill installed by the team or
 host when available, and record if it is unavailable. Reproduce each material
-failure and hand it to the implementer even when `hill-climbing` is
-unavailable. Rerun failed probes and affected tests and neighbors on the
-repaired revision within the single repair check. If a material fault
+failure safely where feasible, otherwise record the strongest evidence and the
+reproduction limit, and hand it to the implementer even when `hill-climbing`
+is unavailable. Rerun failed probes, the affected tests and the dependent and
+consumer checks on the repaired revision within the single repair check. If a material fault
 remains, follow "Review verdicts".
 
 If no other model family is available after the prescribed recovery, record
@@ -242,8 +243,9 @@ never stops a merge; every other check before a merge stays. For each, state
 its `axis: standards` or `axis: spec` (or both),
 trigger, consequence, priority rationale, smallest evidenced remedy, and
 verification criterion. When the remedy is uncertain, give the required
-outcome and a bounded diagnostic next step; for an operator decision or a
-design question, give the options instead. Include the security checklist's finding metadata
+outcome and a bounded diagnostic next step in place of the remedy and its
+criterion; for an operator decision or a design question, give the options
+in their place. Include the security checklist's finding metadata
 when it applies. Effort never lowers severity.
 
 ### Worth-asking
