@@ -151,7 +151,7 @@ test("the tab's copy of a draft holds no form answer, reason or decline text", a
   try {
     writeDraft("one", { ...empty, forms });
     assert.equal(storage.size, 0, "a draft with only an answer left a copy in the tab");
-    writeDraft("one", { ...empty, instruction: "Kept summary.", forms, notSaved: 'Note: kept aside\nAnswer to "Q": SECRET-LINE\nsecond line SECRET' });
+    writeDraft("one", { ...empty, instruction: "Kept summary.", forms, notSaved: "Note: kept aside", notSavedForms: 'Answer to "Q": SECRET-LINE\nsecond line SECRET' });
     const copy = [...storage.values()].join("");
     assert.ok(copy.includes("Kept summary.") && copy.includes("Note: kept aside"), "the tab's copy lost the reviewer's other words");
     assert.ok(!copy.includes("SECRET"), `the tab's copy holds a form answer: ${copy}`);
@@ -209,7 +209,7 @@ test("Edit here keeps each note the saved draft lacks, whole and by its own iden
   const twin = noteOf("2", "Same words.", PICTURE);
   const older = noteOf("3", "Old text.");
   const undone = noteOf("4", "Same words.");
-  const { text: words, notes } = notInSaved(
+  const { words, notes } = notInSaved(
     draftOf({ notes: [same, twin, older], removed: [{ note: undone, index: 1 }] }),
     draftOf({ notes: [noteOf("1", "Same words.", PICTURE), noteOf("3", "New text.")] }),
   );
@@ -217,6 +217,27 @@ test("Edit here keeps each note the saved draft lacks, whole and by its own iden
   assert.deepEqual(notes.slice(0, 2), [{ note: undone, index: 1 }, { note: twin, index: 1 }], "a note lost its place or its picture");
   assert.ok(!["1", "2", "3", "4"].includes(notes[2].note.client_id), "Undo cannot bring back a note beside its other version");
   assert.equal(words, "Removed note: Same words.\nNote: Same words.\nNote: Old text.");
+});
+
+// Before the repair the block was one text: the tab's copy cut it at its first
+// form answer, and with it every word Edit here had put behind that answer.
+test("Edit here behind a kept form answer leaves the new summary in the tab's copy", async () => {
+  const { notInSaved, writeDraft } = await load('export { notInSaved, writeDraft } from "./src/chrome.tsx";');
+  const storage = new Map();
+  globalThis.sessionStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); }, removeItem: (key) => { storage.delete(key); } };
+  const form = (line) => ({ values: {}, rationales: {}, reason: "", declining: false, label: "Q", lines: [line] });
+  const saved = draftOf({ instruction: "Saved summary.", notSaved: "Note: kept before.", notSavedForms: 'Answer to "Q": SECRET-ONE' });
+  const shown = draftOf({ instruction: 'New summary.\nAnswer to "Q" is still open.\nLast line.', forms: { "a:d1": form("SECRET-TWO") } });
+  try {
+    const { words, answers } = notInSaved(shown, saved);
+    assert.equal(answers, 'Answer to "Q": SECRET-ONE\nAnswer to "Q": SECRET-TWO', "the block lost a form answer");
+    writeDraft("one", { ...saved, notSaved: words, notSavedForms: answers, unsavedSince: 1 });
+    const copy = JSON.parse([...storage.values()][0]);
+    assert.equal(copy.notSaved, 'Note: kept before.\nSummary: New summary.\nAnswer to "Q" is still open.\nLast line.', "the tab's copy lost words of the new summary");
+    assert.ok(!JSON.stringify(copy).includes("SECRET"), "the tab's copy holds a form answer");
+  } finally {
+    delete globalThis.sessionStorage;
+  }
 });
 
 test("a restored draft that holds only a form answer is named", async () => {

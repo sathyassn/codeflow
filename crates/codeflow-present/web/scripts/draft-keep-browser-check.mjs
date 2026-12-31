@@ -157,10 +157,11 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     // (1) The second window only looks: the first one still writes.
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     if (!(await second.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("From the first window."))) throw new Error("the looking window does not show the saved draft");
+    if (await first.getByTestId("other-window").count()) throw new Error("showing a second window made the first read-only");
     await saveNote(first, "Still the first window.");
     await waitSaved(first);
     if (await first.getByTestId("other-window").count()) throw new Error("opening a second window took the writing from the first");
@@ -175,11 +176,26 @@ try {
     if (session(id).status !== "active") throw new Error("the review was ended from a window that does not write");
     if (!await second.getByTestId("submit-all").isDisabled()) throw new Error("the looking window can send");
 
-    // Edit here in the second window; the first turns read-only at its next save.
+    // Edit here in the second window; the first turns read-only at its next
+    // save. That save waits until the note is written, and its question every
+    // 20 seconds gets no answer, or it could turn read-only before.
+    await first.route("**/app/api/draft/writer", (route) => route.abort());
+    const holdFirstSave = boundedHold("the first window's save");
+    await first.route("**/app/api/draft/save", async (route) => {
+      await holdFirstSave.wait();
+      await route.continue();
+    });
     await second.getByTestId("edit-here").click();
     await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
-    await saveNote(first, "Only in the first window.");
+    try {
+      await saveNote(first, "Only in the first window.");
+    } finally {
+      holdFirstSave.release();
+    }
+    holdFirstSave.assertNotExpired();
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.unroute("**/app/api/draft/writer");
+    await first.unroute("**/app/api/draft/save");
     if (!(await first.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Only in the first window."))) throw new Error("the read-only window lost its words");
     if (await first.locator("#cf-review-instruction").getAttribute("readonly") === null) throw new Error("the summary can still be changed in the read-only window");
     await delay(1_000);
@@ -306,12 +322,15 @@ try {
     await saveNote(page, "Sent once.");
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await waitSaved(page);
+    let answerLost = false;
     await page.route("**/app/api/reviews", async (route) => {
       await route.fetch();
       await route.abort();
+      answerLost = true;
     });
     await page.getByTestId("submit-all").click();
     await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await until(() => answerLost, 10_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     const holdSave = boundedHold("the save of the sent words");
     let held = false;
@@ -489,12 +508,15 @@ try {
     await saveNote(page, "Sent once.");
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await waitSaved(page);
+    let answerLost = false;
     await page.route("**/app/api/reviews", async (route) => {
       await route.fetch();
       await route.abort();
+      answerLost = true;
     });
     await page.getByTestId("submit-all").click();
     await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await until(() => answerLost, 10_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     await delay(1_000);
     const kept = await serviceDraft(id);
@@ -828,7 +850,7 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     const secondSaves = [];
     second.on("request", (req) => {
@@ -855,15 +877,16 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    let refused = 0;
+    let typed = false;
     await second.route("**/app/api/draft/load", async (route) => {
-      if (refused++ === 0) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
+      if (!typed) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
       else await route.continue();
     });
     await second.reload({ timeout: EVENT_TIMEOUT_MS });
     await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(second);
     await saveNote(second, "Typed in second window.");
+    typed = true;
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 15_000 });
     await first.close();
     // Wait for one read-only retry probe after the first window closed.
@@ -1337,7 +1360,7 @@ try {
     await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     await second.getByTestId("edit-here").click();
     await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
     await saveNote(second, "Saved by the second window.");
@@ -1563,10 +1586,20 @@ async function openNotes(page) {
   const dock = page.getByTestId("notes-dock");
   if ((await dock.getAttribute("data-open")) !== "true") {
     await page.locator("#cf-comment-toggle").click();
+    await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
   }
   if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") {
     await page.getByTestId("notes-expand").click();
   }
+}
+
+// Opens the notes of a window that only looks, once its draft is loaded: the
+// page then holds the notice, in the closed panel. Before that the panel opens
+// folded and unfolds with the load, and a press on "Show notes" at that moment
+// folds it again. Callers still require the notice to be visible.
+async function openLookingNotes(page) {
+  await page.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ state: "attached", timeout: 20_000 });
+  await openNotes(page);
 }
 
 async function saveNote(page, body) {
