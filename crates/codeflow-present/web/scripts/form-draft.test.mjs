@@ -159,3 +159,62 @@ test("the tab's copy of a draft holds no form answer, reason or decline text", a
     delete globalThis.sessionStorage;
   }
 });
+
+const PICTURE = { media_type: "image/jpeg", data_base64: "AAAA" };
+const noteOf = (id, body, image) => ({ client_id: id, block_id: `block-${id}`, block_label: id, kind: "comment", body, ...(image ? { excerpt: { text: "quoted", image } } : {}) });
+const draftOf = (parts) => ({ revision: 1, notes: [], verdict: "", instruction: "", editor: null, attempt: null, removed: [], ...parts });
+
+test("a review found to be stored takes only its own words out of the draft", async () => {
+  const { withoutSent } = await load('export { withoutSent } from "./src/chrome.tsx";');
+  const attempt = { fingerprint: "f", eventId: "e1" };
+  const [one, two, three] = [noteOf("1", "One."), noteOf("2", "Two."), noteOf("3", "Three.")];
+  const sent = draftOf({ notes: [one, two, three], verdict: "approve", instruction: "Sent.", attempt });
+  assert.deepEqual(withoutSent(sent, sent), draftOf({}), "a sent word came back");
+  const added = noteOf("4", "One.", PICTURE);
+  const changed = { ...two, body: "Two, changed." };
+  const editor = { body: "Three, being changed.", editingId: "3", pin: null };
+  const left = withoutSent({ ...sent, notes: [changed, three, added], removed: [{ note: one, index: 0 }], instruction: "New summary.", editor }, sent);
+  assert.deepEqual(left, draftOf({ notes: [changed, three, added], instruction: "New summary.", editor }));
+});
+
+test("the save after a review found to be stored holds only what is new", async () => {
+  const { DraftSync } = await load('export { DraftSync } from "./src/draft-store.ts";');
+  globalThis.window = { setInterval() {}, setTimeout: () => 0, clearTimeout() {} };
+  const bodies = [];
+  let answer;
+  globalThis.fetch = (_path, { body }) => {
+    bodies.push(JSON.parse(body));
+    if (bodies.length > 1) return Promise.resolve(Response.json({ state: "saved", version: 3 }));
+    return new Promise((done) => { answer = () => done(Response.json({ state: "already_sent", version: 2 })); });
+  };
+  const heard = [];
+  try {
+    const sync = new DraftSync({ version: 1, draft: null, writer: "w" }, () => null, () => {}, () => {}, (sent) => { heard.push(sent); sync.schedule({ words: "new" }); });
+    sync.schedule({ words: "sent" });
+    const saved = sync.flush();
+    sync.schedule({ words: "sent and new" });
+    answer();
+    await saved;
+    assert.deepEqual(heard, [{ words: "sent" }], "the page does not hear which draft was sent");
+    assert.deepEqual(bodies.map((body) => body.draft.words), ["sent", "new"], "the sent words were saved again");
+    assert.equal(sync.state, "saved");
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("Edit here keeps each note the saved draft lacks, whole and by its own identity", async () => {
+  const { notInSaved } = await load('export { notInSaved } from "./src/chrome.tsx";');
+  const same = { ...noteOf("1", "Same words."), excerpt: { text: "quoted" } };
+  const twin = noteOf("2", "Same words.", PICTURE);
+  const older = noteOf("3", "Old text.");
+  const undone = noteOf("4", "Same words.");
+  const { text: words, notes } = notInSaved(
+    draftOf({ notes: [same, twin, older], removed: [{ note: undone, index: 1 }] }),
+    draftOf({ notes: [noteOf("1", "Same words.", PICTURE), noteOf("3", "New text.")] }),
+  );
+  assert.deepEqual(notes.map(({ note }) => note.body), ["Same words.", "Same words.", "Old text."]);
+  assert.deepEqual(notes.slice(0, 2), [{ note: undone, index: 1 }, { note: twin, index: 1 }], "a note lost its place or its picture");
+  assert.ok(!["1", "2", "3", "4"].includes(notes[2].note.client_id), "Undo cannot bring back a note beside its other version");
+  assert.equal(words, "Removed note: Same words.\nNote: Same words.\nNote: Old text.");
+});

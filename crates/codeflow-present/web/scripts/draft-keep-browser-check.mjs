@@ -270,6 +270,76 @@ try {
     await first.getByTestId("not-saved-here").filter({ hasText: "Removed note: Failed, then removed." }).waitFor({ timeout: 10_000 });
   });
 
+  // Before the repair Edit here kept only the text of an unsaved note, and
+  // not even that when a saved note had the same text.
+  await runCase("Edit here keeps an unsaved note whole beside a saved one with the same text", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Same words.");
+    await waitSaved(first);
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Same words.");
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.close();
+    await first.unroute("**/app/api/draft/save");
+    await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("not-saved-here").filter({ hasText: "Note: Same words." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("undo-remove").click();
+    await until(async () => await first.getByTestId("note-row").count() === 2, 10_000, "the note to come back beside the other");
+    await waitSaved(first);
+    const notes = (await serviceDraft(id))?.notes ?? [];
+    if (notes.length !== 2 || notes[0].client_id === notes[1].client_id) throw new Error(`the draft does not hold both notes: ${notes.map((note) => note.client_id)}`);
+    if (!notes.every((note) => note.excerpt?.image && note.region_selector)) throw new Error("a note lost its picture or its place");
+  });
+
+  // Before the repair the answer "already sent" also cleared what was
+  // written after the draft it names.
+  await runCase("a review found to be stored leaves what was written since", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "Sent once.");
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await waitSaved(page);
+    await page.route("**/app/api/reviews", async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await page.getByTestId("submit-all").click();
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await page.unroute("**/app/api/reviews");
+    const holdSave = boundedHold("the save of the sent words");
+    let held = false;
+    await page.route("**/app/api/draft/save", async (route) => {
+      if (!held && JSON.parse(route.request().postData() ?? "{}").send_id) {
+        held = true;
+        await holdSave.wait();
+      }
+      await route.continue();
+    });
+    const summary = page.locator("#cf-review-instruction");
+    try {
+      // Changed and changed back: the draft holds exactly the sent words again.
+      await summary.fill("x");
+      await summary.fill("");
+      await until(() => held, 10_000, "the save of the sent words");
+      await summary.fill("Written after the send.");
+    } finally {
+      holdSave.release();
+    }
+    await until(async () => await page.getByTestId("note-row").filter({ hasText: "Sent once." }).count() === 0, 10_000, "the sent note to go");
+    holdSave.assertNotExpired();
+    await waitSaved(page);
+    if (await summary.inputValue() !== "Written after the send.") throw new Error("the new summary was cleared with the sent review");
+    const kept = await serviceDraft(id);
+    if (kept?.instruction !== "Written after the send." || kept.notes.length) throw new Error(`the draft is not what was written since: ${JSON.stringify(kept)}`);
+  });
+
   // (E3) Before the repair Submit sent the review even when saving its
   // send id had failed.
   await runCase("Submit does not send when the draft cannot be saved", async () => {

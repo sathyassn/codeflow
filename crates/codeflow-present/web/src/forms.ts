@@ -145,9 +145,9 @@ export function restoreFormDrafts(drafts: Readonly<Record<string, FormDraft>>, a
   const gone: FormDraft[] = [];
   for (const [key, draft] of Object.entries(drafts)) {
     const form = controllers.find((candidate) => candidate.key() === key);
-    if (form && aroundTyped) form.restoreAroundTyped(draft);
-    else if (form) form.restore(draft);
-    else gone.push(draft);
+    if (!form) gone.push(draft);
+    else if (aroundTyped) form.restoreAroundTyped(draft);
+    else form.restore(draft);
   }
   return gone;
 }
@@ -333,17 +333,13 @@ class FormController {
    */
   public restoreAroundTyped(draft: FormDraft): void {
     if (this.receipted || this.sent) return;
-    const typed = new Set(controlsOf(this.article).filter((control) => entryOf(control) !== this.loaded.get(control)));
-    const declining = this.touched() ? this.declining : draft.declining;
-    this.restore({ ...draft, declining }, (control) => typed.has(control));
+    this.restore({ ...draft, declining: this.touched() ? this.declining : draft.declining }, (control) => entryOf(control) !== this.loaded.get(control));
   }
 
   /** Puts a kept answer back in the controls, except in those `stays` names; nothing is sent. */
   public restore(draft: FormDraft, stays: (control: FormControl) => boolean = () => false): void {
     if (this.closed || this.state === "submitting") return;
-    fillSent(this.article, { outcome: draft.declining ? "decline" : "submit", values: draft.values, rationales: draft.rationales, ...(draft.reason ? { reason: draft.reason } : {}) } as SentAnswer, stays);
-    const reason = this.declineArea?.querySelector("textarea");
-    if (reason && !stays(reason)) reason.value = draft.reason;
+    fillSent(this.article, draft, stays);
     // A stored answer is corrected from the kept words, as Amend would.
     if (this.state === "stored" || this.state === "delivered" || this.state === "acknowledged") this.amending = true;
     this.declining = draft.declining;
@@ -791,8 +787,7 @@ class FormController {
       this.stateLine.textContent = message;
     }
     const editable = (state === "editing" || state === "stale") && !this.gone;
-    this.article.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-cf-value], [data-cf-rationale-input], [data-cf-decline-reason]")
-      .forEach((control) => { control.disabled = !editable; });
+    controlsOf(this.article).forEach((control) => { control.disabled = !editable; });
     const show: Record<Action, boolean> = {
       submit: editable && !this.stale,
       decline: editable && !this.stale,
@@ -876,10 +871,11 @@ function readSent(article: HTMLElement): SentAnswer | null {
 }
 
 // Puts a sent answer back in the controls, as they were when it was sent: a
-// decline or cancel sent no values, and a decline's reason goes back in its box.
+// decline or cancel sent no values, and only a decline sent a reason, which
+// goes back in its box; a kept answer can hold one beside its values.
 // A control that `stays` names keeps its entry, and so does its whole group
 // when only one option of it can be chosen.
-function fillSent(article: HTMLElement, sent: SentAnswer | null, stays: (control: FormControl) => boolean = () => false): void {
+function fillSent(article: HTMLElement, sent: Pick<SentAnswer, "values" | "rationales" | "reason"> | null, stays: (control: FormControl) => boolean = () => false): void {
   if (!sent) return;
   for (const field of article.querySelectorAll<HTMLElement>("[data-cf-field]")) {
     const id = field.dataset.cfField ?? "";
@@ -902,7 +898,7 @@ function fillSent(article: HTMLElement, sent: SentAnswer | null, stays: (control
     if (rationale && !stays(rationale)) rationale.value = Object.hasOwn(sent.rationales, id) ? sent.rationales[id] ?? "" : "";
   }
   const reason = article.querySelector<HTMLTextAreaElement>("[data-cf-decline-reason]");
-  if (reason && !stays(reason)) reason.value = sent.outcome === "decline" ? sent.reason ?? "" : "";
+  if (reason && !stays(reason)) reason.value = sent.reason ?? "";
 }
 
 type FormControl = HTMLInputElement | HTMLTextAreaElement;
