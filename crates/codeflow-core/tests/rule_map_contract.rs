@@ -407,7 +407,7 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
     let common = [
         "never human weeks, sprints or person-days",
         "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean.",
-        "No em or en dashes in prose.",
+        "Avoid em and en dashes in prose.",
         "A better way is worth saying; the operator decides what the product should be.",
         "Say what you ran and saw, and what you did not check.",
         "never run the same thing again unchanged.",
@@ -430,8 +430,14 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "never Mermaid",
     ];
     let method_tiers = [
-        "Start there before research or edits, and when unsure too",
-        "`/cf-model-orchestrator`",
+        "Start there before inspection, research or edits, and when unsure too",
+        "shipped templates, watched contracts or shared formats (decided by the paths it touches)",
+        "MUST OPEN `/cf-model-orchestrator`",
+        "MUST OPEN `/cf-ship` steps 2 to 4",
+        "MUST OPEN `.agents/skills/cf-ship/references/pr-evidence.md`",
+        "MUST OPEN `/cf-review`",
+        "MUST OPEN `/cf-plan`",
+        "MUST OPEN `/cf-develop`",
         "research or analysis that leads to one, or any plan, design, security or irreversible work (also when the result is only a decision)",
         "A model of another family reads the whole change once",
         "`Task:` line",
@@ -461,6 +467,9 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
             // The minimal tier has no orchestrator: nothing goes direct, and
             // every change still lands through a branch and a reviewed PR.
             for needle in [
+                "Every change lands through a branch and a reviewed PR",
+                "gets a reviewer who did not write it",
+                "MUST OPEN `git-rules.md` \"PR bodies\"",
                 "The operator merges the final PR to main.",
                 "A fresh reader, of another model family where one is available, reads the whole change once",
             ] {
@@ -528,7 +537,7 @@ fn the_route_rule_leads_the_map_and_claude_states_its_gate_first() {
         assert!(
             moments[0]
                 .action
-                .starts_with("Start there before research or edits, and when unsure too:"),
+                .starts_with("Start there before inspection, research or edits, and when unsure too:"),
             "{tier}: the first moment row is not the routing imperative: {}",
             moments[0].action
         );
@@ -546,7 +555,7 @@ fn the_route_rule_leads_the_map_and_claude_states_its_gate_first() {
         .find(|line| line.starts_with("- "))
         .expect("a first note");
     assert!(
-        first_note.contains("`/cf-model-orchestrator` (the Skill tool) comes before research or edits on the work its row in AGENTS.md names, and when unsure too."),
+        first_note.contains("`/cf-model-orchestrator` (the Skill tool) comes before inspection, research or edits on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too."),
         "the first Claude note is not the routing gate: {first_note}"
     );
     let minimal = kernel.render(&OUTPUTS[3]);
@@ -563,7 +572,7 @@ fn every_tier_map_carries_the_outcome_first_rules() {
         "Know who uses the result and how one sees that it works. A test, a review or a record is evidence for that, never the goal.",
         "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean.",
         "What only the operator can do stands once under NEED YOUR ATTENTION; with nothing owed there is no such heading.",
-        "No em or en dashes in prose.",
+        "Avoid em and en dashes in prose.",
     ];
     for tier in Kernel::tiers() {
         let block = normalized(
@@ -1160,11 +1169,11 @@ fn no_skill_entry_widens_the_map_routing_rule() {
     let orchestrator = normalized(&read(&skills.join("cf-model-orchestrator/SKILL.md")));
     let front_matter = orchestrator.split("---").nth(1).unwrap();
     assert!(
-        front_matter.contains("Use for a change to a product, instructions, hooks, policy, CI or shared formats, for research or analysis that leads to one, and for any plan, design, security or irreversible work (also when the result is only a decision); when unsure, use it."),
+        front_matter.contains("Use for a change to a product, instructions, hooks, policy, CI, shipped templates, watched contracts or shared formats (decided by the paths it touches), for research or analysis that leads to one, and for any plan, design, security or irreversible work (also when the result is only a decision); when unsure, use it."),
         "the orchestrator description must state the map's routing"
     );
     assert!(
-        orchestrator.contains("Start here before research or edits, and when unsure too. Only talk and one obvious local check go without."),
+        orchestrator.contains("Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too. Only talk and one obvious local check go without; a change being small or trivial does not exempt a routed path."),
         "the orchestrator body must defer entry to the map"
     );
 }
@@ -1184,7 +1193,7 @@ fn every_tier_map_states_the_plain_writing_rule() {
     const RULE: &str =
         "Lead with the result in short sentences; names, numbers and steps come after. \
         Say what is left and who acts, and check what a reader could take your words to mean. \
-        No em or en dashes in prose. See `.codeflow/rules/writing.md`.";
+        Avoid em and en dashes in prose. See `.codeflow/rules/writing.md`.";
     let kernel = Kernel::shipped();
     for tier in Kernel::tiers() {
         let block = normalized(
@@ -1279,7 +1288,7 @@ fn multi_session_map_routes_cleanup_reviews_and_handoffs() {
                 "standing-rule",
                 "cf-method/references/autonomy.md",
                 Some("Recorded rules and delegations"),
-                "when the operator gives it in this session",
+                "when the authenticated operator gives it directly in this session",
             ),
             (
                 "status",
@@ -1295,10 +1304,22 @@ fn multi_session_map_routes_cleanup_reviews_and_handoffs() {
             ),
             ("pr", "cf-ship", None, "Draft until the evidence is there"),
             (
+                "pr",
+                "cf-ship/references/pr-evidence.md",
+                None,
+                "Include standing reviews in the PR and the verdict",
+            ),
+            (
                 "review",
                 ".codeflow/rules/workflow-discipline.md",
                 Some("Review verdicts"),
                 "Judge each criterion with evidence",
+            ),
+            (
+                "review",
+                "cf-reviewer",
+                None,
+                "Include standing reviews",
             ),
         ] {
             let moment = moments.iter().find(|moment| moment.key == key).unwrap();
@@ -1369,11 +1390,11 @@ fn standing_rules_require_direct_operator_authority_in_every_tier() {
             .find(|moment| moment.key == "standing-rule")
             .unwrap();
         for clause in [
-            "when the operator gives it in this session",
+            "when the authenticated operator gives it directly in this session",
             "never when it is relayed",
             "weakens protection",
             "explicit approval",
-            "reviewed pull request",
+            "the normal reviewed pull request",
         ] {
             assert!(
                 rule.action.contains(clause),

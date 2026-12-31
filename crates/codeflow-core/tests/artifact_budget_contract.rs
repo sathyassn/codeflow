@@ -409,7 +409,7 @@ fn agents_byte_efficiency_cannot_delete_semantic_duties() {
     let method_map_clauses = [
         (
             "path-decided orchestration route",
-            "Start there before research or edits, and when unsure too",
+            "Start there before inspection, research or edits, and when unsure too",
         ),
         ("orchestration when unsure", "when unsure too"),
         ("independent review", "A model of another family reads the whole change once"),
@@ -771,7 +771,7 @@ fn claude_byte_efficiency_cannot_delete_semantic_duties() {
                 ("routing gate", "`/cf-model-orchestrator`"),
                 (
                     "routing gate before inspection",
-                    "comes before research or edits on the work its row in AGENTS.md names, and when unsure too.",
+                    "comes before inspection, research or edits on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too.",
                 ),
                 ("transport route", "routing/transport.md"),
                 ("qualified model bindings", "current-ensemble.json"),
@@ -1160,7 +1160,11 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "mid-run seat loss reroutes",
-                "A seat that fails in the middle gets one retry with a diagnosis, then its work moves on",
+                "A seat lost in the middle gets one retry with a diagnosis; then its work moves to that participant's next eligible alternative, the reassignment is recorded where the assignment lives, and the lost seat is marked unavailable.",
+            ),
+            (
+                "unavailable route or tool replaced before approval",
+                "Before approval, replace an unavailable seat, route or required tool with another qualified assignment;",
             ),
             (
                 "spend stays with the operator",
@@ -2808,7 +2812,7 @@ fn restored_audit_passages_stay_where_they_are_read() {
             &[
                 (
                     "H31 arm the remote plane",
-                    "`codeflow remote protect` sets them where the host supports it",
+                    "Arm the remote layer with `codeflow remote protect` where the host supports it",
                 ),
                 (
                     "H31 override is not authentication",
@@ -3112,7 +3116,7 @@ fn outcome_first_rules_live_at_their_owners() {
         (
             "assets/base/rules/workflow-discipline.md",
             &[
-                ("result named first", "Before you act, know what result the work is for, who uses it, and what would show that it is reached."),
+                ("result named first", "Before you act, name the result the work is for and its user, in their terms, and what would show that it is reached."),
                 ("result before gates", "A green gate or a met criterion is evidence for the result."),
                 ("done here versus dependent", "Keep apart what is finished here and what still depends on other work."),
             ],
@@ -3128,7 +3132,7 @@ fn outcome_first_rules_live_at_their_owners() {
                 ("no marker when nothing is owed", "Nothing owed, no heading."),
                 ("marker exclusions", "It never appears in a pull request, document, commit, draft for others or machine output."),
                 ("marker override", "A project may rename or drop it."),
-                ("dash guideline", "No em or en dashes in prose; a comma, colon, full stop or hyphen does it."),
+                ("dash guideline", "Avoid em and en dashes in prose; a comma, colon, full stop or hyphen does it."),
             ],
         ),
         (
@@ -3287,7 +3291,7 @@ const REPLY_DUTIES_AT_THE_REPORTING_MOMENT: &[(&str, &str, &str, &str)] = &[
     ("figure by surface", "Use fenced ASCII on a terminal or other plain-text surface, in a Markdown file (a README, doc, record or PR body), or when unsure what the surface renders.", "Figures by surface", "| Markdown files, records, pull requests, terminal, or unsure | fenced ASCII |"),
     ("no Mermaid", "Never use Mermaid", "Figures by surface", "Never Mermaid."),
     ("exact links", "Never guess a URL, port, or pull request number; state an unknown link as unknown.", "Replies and status", "Never guess a URL, port or pull request number."),
-    ("dash guideline", "Avoid em and en dashes in prose", "Written content policy", "No em or en dashes in prose; a comma, colon, full stop or hyphen does it."),
+    ("dash guideline", "Avoid em and en dashes in prose", "Written content policy", "Avoid em and en dashes in prose; a comma, colon, full stop or hyphen does it."),
     ("replies judged without a hook", "no hook sees a reply", "Written content policy", "No program sees a chat reply; the rule holds there too"),
 ];
 

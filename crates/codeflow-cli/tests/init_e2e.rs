@@ -2638,7 +2638,7 @@ fn a_refused_push_shows_in_the_ceremony_report_and_a_warned_push_does_not() {
 #[test]
 fn init_and_update_bring_the_plain_writing_rule_at_every_tier() {
     const RULE_LINE: &str =
-        "- **Plain words.** Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean. No em or en dashes in prose.";
+        "- **Plain words.** Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean. Avoid em and en dashes in prose.";
     const LEAD: &str = "**Write plainly.** The reader comes from other work and wants to know what";
     const SHORT: &str = "Write the synthesis plainly:";
     for tier in ["--minimal", "--standard", "--full"] {

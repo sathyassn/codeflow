@@ -225,7 +225,7 @@ fn every_cross_harness_dispatch_declares_a_bounded_role() {
         ORCHESTRATOR,
         &[
             "ROLE: peer",
-            "qualified primary at its default effort",
+            "qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage",
             "ROLE: worker",
             "native subagent of its own primary",
             "neither starts this skill nor hands work back",
@@ -757,7 +757,7 @@ fn native_fallback_keeps_authority_and_claim_boundaries() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "another qualified one, then the recorded fallback of the same family, then the solo fallback",
+            "exhaust the qualified routes, then the recorded fallback of the same family, before the solo fallback",
             "cf-delegate",
         ],
     );
@@ -855,9 +855,10 @@ fn process_round_guidance_names_the_evidence_before_action() {
     assert_contains(
         "assets/base/rules/worktrees.md",
         &[
-            "When a `CODEFLOW_STATUS.txt` is supplied, read it too and check it against Git, because it may be old.",
+            "When a `CODEFLOW_STATUS.txt` is supplied, read it before removing anything and check it against Git, because it may be old.",
             // TSK-194 first batch, case 15: a sandboxed removal stopped partway.
-            "So make the proof first, then run the removal once through the harness's approved way outside the sandbox",
+            "Only where the effective sandbox denies the writes the removal needs: make the proof first (merge, clean worktree, inactive owner), then run the removal once through the harness's approved way outside the sandbox",
+            "Otherwise remove inside the sandbox.",
             "with no first try inside.",
             "keep the worktree and give the operator the proof and the exact command",
             "never change sandbox or permission settings for it.",

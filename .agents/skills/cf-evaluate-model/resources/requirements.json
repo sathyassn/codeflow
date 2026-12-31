@@ -962,15 +962,15 @@
           "path": "AGENTS.md",
           "markers": [
             "research or analysis that leads to one, or any plan, design, security or irreversible work (also when the result is only a decision)",
-            "Start there before research or edits",
+            "Start there before inspection, research or edits",
             "and when unsure too"
           ]
         },
         {
           "path": "CLAUDE.md",
           "markers": [
-            "`/cf-model-orchestrator` (the Skill tool) comes before research or edits",
-            "on the work its row in AGENTS.md names, and when unsure too."
+            "`/cf-model-orchestrator` (the Skill tool) comes before inspection, research or edits",
+            "on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too."
           ]
         },
         {
@@ -1340,7 +1340,7 @@
             "A summary that buries this in detail fails, however short it is.",
             "A simple question gets a simple answer: one line can be enough, without heading, figure or recap.",
             "A reading that is wrong, unsafe, alarming, offensive or a false promise is a material finding in review.",
-            "No em or en dashes in prose"
+            "Avoid em and en dashes in prose"
           ]
         },
         {

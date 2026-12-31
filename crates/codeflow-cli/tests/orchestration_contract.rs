@@ -800,7 +800,7 @@ fn catalog_rules_and_routing_policy_keep_extra_family_review() {
         "economical-default",
         "Nobody reviews their own unit",
         "neither starts this skill nor hands work back",
-        "Nobody reviews their own unit, and a pass by the same family does not replace this review.",
+        "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
         "no third vote that nobody assigned",
         "the plan names the further family that is available and the host keeps the evidence it returns; when none is, the record says why.",
         "Grok Build (interactive)",
@@ -938,8 +938,13 @@ fn independent_discovery_precedes_the_one_challenged_plan() {
 
     for required in [
         "Claude and Codex each return their findings before they see the other's.",
-        "Both seats get the same brief and return:",
-        "Claude drafts it with the options and a recommendation.",
+        "Both seats get the same immutable brief; its scope is where each starts.",
+        "Keep each return, with their disagreements.",
+        "Claude drafts it with the options and a recommendation, once the six points of `cf-method` \"Planning an epic\" are clear.",
+        "For multi-task work the approval covers the canonical task graph.",
+        "the records reproduce its approved direct dependencies.",
+        "Every invoked session declares its role, and the current session is `host`.",
+        "the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
         "The other family tests it against its own findings: can it be done, how does it fail, is it safe and testable,",
         "does it fit the existing code (what it extends, reuses and leaves, and why)",
         "one failure where two of its mechanisms meet",
@@ -1058,8 +1063,8 @@ fn design_review_and_security_roles_cannot_silently_drift() {
 
     for required in [
         "compares two or three options, unless the brief fixes the direction.",
-        "Claude drafts it with the options and a recommendation.",
-        "The family that did not write a unit reviews it, whoever is accountable for it. Nobody reviews their own unit, and a pass by the same family does not replace this review.",
+        "Claude drafts it with the options and a recommendation, once the six points of `cf-method` \"Planning an epic\" are clear.",
+        "The family that did not write a unit reviews it, whoever is accountable for it. Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
         "Then the Claude judgment primary reads the settled design and the whole change, reruns the relevant tests and grades every criterion.",
         "**A separate Claude session for advice or review** runs in auto mode, never in plan or bypass mode:",
     ] {
@@ -1203,7 +1208,7 @@ fn always_loaded_reasoning_and_output_contract_survives_refactors() {
         "## Challenge decisions",
         "compare what each means later as well as now.",
         "An unfinished job is missing evidence, not a failed test.",
-        "Understand it first, then decide.",
+        "Understand it first, then decide, taking the six points in order.",
         "## Write only what earns its keep",
         "Add nothing for a need nobody has yet.",
         "Hard-coded special cases, the same business rule in two places, swallowed errors and missing edge cases are too little, not simple.",
@@ -1283,7 +1288,7 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     // 2026-09-26); the map states it, CLAUDE.md carries the stage detail.
     let agents = normalize_whitespace(&agents);
     for required in [
-        "Start there before research or edits, and when unsure too:",
+        "Start there before inspection, research or edits, and when unsure too:",
         "`/cf-model-orchestrator`",
         "when unsure too",
     ] {
@@ -1304,7 +1309,7 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     );
     let claude_normalized = normalize_whitespace(&claude);
     for required in [
-        "@AGENTS.md ## Claude-specific notes - `/cf-model-orchestrator` (the Skill tool) comes before research or edits on the work its row in AGENTS.md names, and when unsure too.",
+        "@AGENTS.md ## Claude-specific notes - `/cf-model-orchestrator` (the Skill tool) comes before inspection, research or edits on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too.",
         "when unsure too",
     ] {
         assert!(
@@ -1321,8 +1326,8 @@ fn solo_fallback_requires_fresh_context_independent_review() {
     let discipline = normalize_whitespace(&read("assets/base/rules/workflow-discipline.md"));
 
     assert!(
-        skill.contains("Nobody reviews their own unit, and a pass by the same family does not replace this review.")
-            && skill.contains("then the solo fallback")
+        skill.contains("Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.")
+            && skill.contains("before the solo fallback (with its fresh-context independent review: `cf-reviewer` where available, else a separate read-only pass; self-review is not review)")
             && !skill.contains("review where possible"),
         "orchestrator solo fallback lost its unconditional independent-review floor"
     );
@@ -1556,7 +1561,7 @@ fn records_and_planning_name_deliverables_and_homes() {
     }
     let method = normalize_whitespace(&read("assets/base/claude/skills/cf-method/SKILL.md"));
     for required in [
-        "Do not write records, for an epic or a single task, before you can state all six:",
+        "Do not draft the plan or its records, for an epic or a single task, until all six answers are clear:",
         "6. **Deliverables and homes.**",
         "Check the paths against the document that says where things live, where there is one.",
         "A home not yet known is marked provisional, with what decides it.",
@@ -1568,7 +1573,7 @@ fn records_and_planning_name_deliverables_and_homes() {
     }
     let plan = normalize_whitespace(&read("assets/base/agents/skills/cf-plan/SKILL.md"));
     assert!(
-        plan.contains("**The six points** in `/cf-method` \"Planning an epic\" say what must be clear before a record is written.")
+        plan.contains("**The six points** in `/cf-method` \"Planning an epic\" say what must be clear before the plan or a record is drafted.")
             && plan.contains("**`## Deliverables`:** what the task or epic produces and its path."),
         "cf-plan lost the deliverables check"
     );
@@ -2150,7 +2155,7 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
     let texts = shipped_texts();
     let guide = &texts[HOME];
     for sentence in [
-        "Understand it first, then decide.",
+        "Understand it first, then decide, taking the six points in order.",
         "Never weaken a test to make it pass.",
         "A security fault, data loss or harm to customer data always holds the merge.",
         "repair now, ship and repair in a named follow-up task by a named date, or change the requirement.",
@@ -3023,7 +3028,7 @@ const LIVE_STATE_OBLIGATIONS: &[LiveStateObligation] = &[
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Sessions and state",
-        clause: "After a break or a compaction, read the managed block of `AGENTS.md` again, since earlier rules may be gone from view, and look again at what may have changed (\"Check changeable state live\").",
+        clause: "After a resume, a break or a compaction, read the managed block of `AGENTS.md` again before acting, since earlier rules may be gone from view, recover the durable state, and verify what may have changed (\"Check changeable state live\").",
         reversed: "After a break, rely on the facts from before the break.",
     },
     LiveStateObligation {
