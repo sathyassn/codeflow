@@ -15,7 +15,7 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
   after a reload only once the page has the answer to the submission and the
   browser can store the draft.
 
-## [4.4.0] - 2026-12-30
+## [4.4.0] - 2026-12-31
 
 CodeFlow closes a task once its reviewed work is on the default branch and
 shows which checks stopped work and how often. A repository can choose the
@@ -537,6 +537,10 @@ defaults to blocking in new projects while existing projects keep theirs.
   does not let Chromium start that way, such as some Linux systems,
   `npm run browser:verify` counts that part as not run and ends with exit
   code 3.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal and its starter use js-yaml 4.3.3.** The older 4.3.2
+  could use up all memory on a small YAML file.
 
 [4.4.0]: https://github.com/sathyassn/codeflow/compare/v4.3.1...v4.4.0
 
