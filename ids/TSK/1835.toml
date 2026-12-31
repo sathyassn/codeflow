@@ -1,0 +1,11 @@
+id = "TSK-1835"
+uid = "ff9ad197-74a7-434a-96f6-fba12fe44ee2"
+kind = "TSK"
+title = "The record steps of codeflow ci read each record directory and landing walk once, not once per changed record"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-31T18:15:23Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
