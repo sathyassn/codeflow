@@ -656,7 +656,11 @@ try {
     // The correction refused above was never stored, so the draft kept it.
     await waitState(decision, "editing");
     assert.ok(await decision.locator("input[value='a']").isChecked(), "after the 410: the refused correction did not come back");
-    // The page's copy of the draft loses its mark once the service has it all.
+    // Leaving the last field is a change too and saves the draft again. It is
+    // left here, not with Submit, so the session does not close during that
+    // save: the page keeps its copy until the service confirms every word.
+    // The copy loses its mark then.
+    await field("contact").locator("input").blur();
     await page.waitForFunction((key) => {
       const copy = JSON.parse(sessionStorage.getItem(key) ?? "null");
       return copy !== null && copy.unsavedSince === undefined;
