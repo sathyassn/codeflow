@@ -1950,11 +1950,14 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
             ),
         "the discipline reference lost the review rule"
     );
-    // The rerun after every repair has no exception: a pass that found
-    // nothing material is not exempted from it.
+    // A pass that finds nothing material still reruns a probe that failed
+    // earlier in the unit: the sentence stands only with its exception.
+    let discipline = normalize_whitespace(&read(TSK131_DISCIPLINE));
     assert!(
-        !normalize_whitespace(&read(TSK131_DISCIPLINE)).contains("needs no check"),
-        "the discipline reference exempts a pass from the rerun after a repair"
+        discipline.contains(
+            "A PR-ready pass that finds nothing material needs no check, except that a probe that failed earlier in the unit runs again, with the affected tests, on the head that is approved."
+        ) && discipline.matches("needs no check").count() == 1,
+        "the discipline reference lost the rerun exception of a pass that finds nothing material"
     );
     assert!(
         normalize_whitespace(&read(TSK131_QUALITY_INDEX)).contains(
@@ -2849,6 +2852,7 @@ fn review_cadence_and_security_lens_are_stated_once() {
     for sentence in [
         "**When:** Review runs at four stages, and only these: an epic's breakdown; a pull request that is ready; a landing candidate, only where a conflict in product code was resolved by hand (a clean merge carries the review); and the close of an epic: its criteria and the user's journeys on the final candidate.",
         "After every repair, material or small, the failed probe and the affected tests run again on the repaired revision, naming the repaired commit; a finding that came with no probe still has its affected tests run again. For a small fix this runs with no model turn and not a review round; for a material fix, the finder also confirms the delta once. That closes the review.",
+        "A PR-ready pass that finds nothing material needs no check, except that a probe that failed earlier in the unit runs again, with the affected tests, on the head that is approved.",
         "**The same fault elsewhere:** before the first review of a fix whose cause can recur, the builder searches for its siblings and lists each place with file:line in the pull request.",
         "Only when no other family's seat is available does `cf-reviewer` (in Claude Code) or a separate session of the same family step in, and the record says that the assurance is lower.",
         "when hooks, guards, policy, CI, templates, sandbox or credential paths, untrusted input or dependencies change, the same review also works through `.agents/skills/cf-review/references/security.md`, and the Claude side judges the scanners' output.",

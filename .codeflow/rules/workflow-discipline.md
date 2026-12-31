@@ -385,7 +385,9 @@ run again on the repaired revision, naming the repaired commit; a finding that
 came with no probe still has its affected tests run again. For a small fix
 this runs with no model turn and not a review round; for a material fix, the
 finder also confirms the delta once. That closes the review. No second
-holistic pass follows. If a material fault is still there, the lead
+holistic pass follows. A PR-ready pass that finds nothing material needs no
+check, except that a probe that failed earlier in the unit runs again, with
+the affected tests, on the head that is approved. If a material fault is still there, the lead
 either cuts the work smaller so that the faulty part stays out, or lets it go
 out with a repair task that names an owner, a date and its place in the order, and one
 plain line in the pull request; a missed "must" criterion also needs its
