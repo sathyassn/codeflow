@@ -1068,6 +1068,22 @@ fn fetched_at(repo: &Repository) -> Option<String> {
     Some(super::rfc3339_at(modified))
 }
 
+/// A record's path as a message shows it: `/` between the parts on every
+/// platform, and each byte that is not UTF-8 escaped (`\xff`). The separator
+/// is changed first, so the backslash of an escape is kept.
+fn shown_record_path(relative: &Path) -> String {
+    let bytes = relative
+        .as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|byte| match *byte {
+            b'\\' if cfg!(windows) => b'/',
+            byte => byte,
+        })
+        .collect();
+    GitName::from_vec(bytes).display().to_string()
+}
+
 /// The declared targets of the task records in the working tree, as
 /// written, and the default target for records that declare none. A record
 /// that cannot be read is left out and named in `skipped`.
@@ -1080,10 +1096,7 @@ fn declared_targets(
     for path in crate::workgraph::layout::task_record_files(&repo_root.join("project-management"))
         .map_err(|error| error.to_string())?
     {
-        let shown = || {
-            crate::git::name::display_path(path.strip_prefix(repo_root).unwrap_or(&path))
-                .replace('\\', "/")
-        };
+        let shown = || shown_record_path(path.strip_prefix(repo_root).unwrap_or(&path));
         // A record whose name is not UTF-8 may still declare a target, so it
         // is named as skipped, never left out without a word.
         let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -4011,6 +4024,18 @@ pub fn is_live_integration_line(repo_root: &Path, branch: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The path alone, so it is tested where no such file can be created.
+    #[cfg(unix)]
+    #[test]
+    fn a_shown_record_path_keeps_the_bytes_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::OsStr::from_bytes(b"project-management/tasks/TSK-1\xff.md");
+        assert_eq!(
+            shown_record_path(Path::new(path)),
+            "project-management/tasks/TSK-1\\xff.md"
+        );
+    }
 
     #[cfg(unix)]
     #[test]
