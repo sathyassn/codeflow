@@ -218,3 +218,12 @@ test("Edit here keeps each note the saved draft lacks, whole and by its own iden
   assert.ok(!["1", "2", "3", "4"].includes(notes[2].note.client_id), "Undo cannot bring back a note beside its other version");
   assert.equal(words, "Removed note: Same words.\nNote: Same words.\nNote: Old text.");
 });
+
+test("a restored draft that holds only a form answer is named", async () => {
+  const { draftNotice } = await load('export { draftNotice } from "./src/chrome.tsx";');
+  const forms = { "a:d1": { values: { days: "45" }, rationales: {}, reason: "", declining: false, label: "a", lines: ["days: 45"] } };
+  assert.equal(draftNotice(draftOf({ forms }), 1), "Restored your draft.");
+  assert.equal(draftNotice(draftOf({ forms }), 2), "Restored your draft of revision 1.");
+  assert.equal(draftNotice(draftOf({}), 1), null);
+  assert.equal(draftNotice(draftOf({ removed: [{ note: noteOf("1", "One."), index: 0 }] }), 1), "Removed notes can still be brought back with Undo.");
+});

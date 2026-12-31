@@ -290,11 +290,13 @@ try {
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     const rail = await page.locator("[data-testid='feedback-history'] li[data-review]").evaluateAll((items) => items
       .filter((item) => item.querySelector(".cf-history-meta"))
-      .map((item) => [...item.querySelector(".cf-history-meta").children].map((part) => part.textContent.trim())));
-    assert.equal(rail.length, 2, `rail: ${JSON.stringify(rail)}`);
-    assert.ok(rail[0].includes("delivered") && rail[0].includes("acknowledged by agent"), `rail: the acknowledged review shows ${JSON.stringify(rail[0])}`);
-    assert.ok(rail[1].includes("delivered") && !rail[1].includes("acknowledged by agent"), `rail: the delivered review shows ${JSON.stringify(rail[1])}`);
-    passed.push(`rail: a delivered review reads ${JSON.stringify(rail[1].slice(0, 2))} and an acknowledged one ${JSON.stringify(rail[0].slice(0, 3))}`);
+      .map((item) => ({ id: item.dataset.thread, parts: [...item.querySelector(".cf-history-meta").children].map((part) => part.textContent.trim()) })));
+    // Sent reviews are listed newest first; each is matched by its own id.
+    assert.deepEqual(rail.map(({ id }) => id), [unacked, acked], `rail: ${JSON.stringify(rail)}`);
+    const [deliveredParts, ackedParts] = rail.map(({ parts }) => parts);
+    assert.ok(ackedParts.includes("delivered") && ackedParts.includes("acknowledged by agent"), `rail: the acknowledged review shows ${JSON.stringify(ackedParts)}`);
+    assert.ok(deliveredParts.includes("delivered") && !deliveredParts.includes("acknowledged by agent"), `rail: the delivered review shows ${JSON.stringify(deliveredParts)}`);
+    passed.push(`rail: newest first, a delivered review reads ${JSON.stringify(deliveredParts.slice(0, 2))} and an acknowledged one ${JSON.stringify(ackedParts.slice(0, 3))}`);
   }
 
   // A service restart: the pending answer is delivered once, none is lost.
