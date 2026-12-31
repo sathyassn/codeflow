@@ -18,8 +18,10 @@ patterns with a plain version of each (standard and full tiers).
 
 ## Meaning the reader takes
 
-A reader takes from a text whatever it can mean, not what the writer meant.
-Read your draft once as somebody who does not know the intent, and once as a
+A reader takes from a text whatever it can plausibly mean, not only what the
+writer meant. This check is part of thinking, not a pass after drafting:
+choose each word, name, figure and image with its readings in mind. Then
+read your draft once as somebody who does not know the intent, and once as a
 careless or hostile reader, then go name by name and claim by claim. What would
 they conclude, and what would they do? If that differs from what you mean,
 change the text. Prefer the plainer word and the literal statement over a

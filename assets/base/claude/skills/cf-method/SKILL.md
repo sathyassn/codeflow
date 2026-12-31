@@ -178,7 +178,11 @@ up and bind the account in question (`codeflow remote protect` sets the
 supported ones). Look at the required checks, bypass rights and actual results
 before you call a repository protected; report a missing boundary and keep the
 project's safety and review duties. The override variables prove nothing about
-who set them; agents never set them. `.codeflow/rules/git-rules.md`
+who set them; agents never set them. Setting one in a session is laundering:
+the in-session guard blocks it wherever a PreToolUse guard binds (Claude Code
+always; interactive Codex after the one-time `/hooks` trust), while the
+git-hook layer honours it by design as the approved path for a human; the
+remote perimeter is the hard line. `.codeflow/rules/git-rules.md`
 "Enforcement" says what each layer checks.
 
 ## When an ADR is warranted: Tier-3 triggers

@@ -219,8 +219,8 @@ checks:
   A change to documents only names the checks that ran. Evidence counts only
   for the exact head it ran on; a full gate this pull request owes is cited by
   run id and revision, with its coverage. When a batch lands, the primary
-  links the candidate-gate evidence its landing route requires, with run id,
-  revision and coverage; a standalone pull request is its own candidate.
+  links the full gate on the landing candidate, with run id, revision and
+  coverage; a standalone pull request runs it as its own candidate.
 - **`## Reviews`** for code: one row for each current review with the reviewer,
   the scope (`whole unit at <commit>`) and the verdict, or "None: <reason>".
   On every pull request, code or not, include the standing reviews owed that

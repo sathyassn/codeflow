@@ -99,7 +99,7 @@ forms.
 | Epic with tasks | One planning pull request from a `plan/` branch: the epic, every task with its criteria, and `depends_on`. The tasks name the line `integration/<epic-id>-<slug>` (`--into`). This is the normal shape, chosen without asking the operator once outcome, acceptance boundaries and dependency graph are clear; another one needs its reason in the approved plan before tasks are allocated, and the line is created before allocation. A task that goes to `main` first: `.codeflow/rules/worktrees.md` "Where a branch starts" |
 | Standalone task | `codeflow task new --standalone-reason "<why>"` on the task branch. Record and code land in one pull request |
 | Later changes to other tasks of an epic | Collected in one amendment on a `plan/` branch, reviewed once by another model family. A task's change to its own criteria rides in its own pull request |
-| New target for records already on the default branch | One planning pull request on the line. `codeflow ci` lists records whose target differs from the default branch. A move to the default branch itself lands there |
+| New target for records already on the default branch | One planning pull request on the line. The hooks read nothing from task records, so the new target cannot refuse a command; `codeflow ci` lists records whose target differs from the default branch. A move to the default branch itself lands there |
 | Spec | Only where an interface, format or behaviour must be pinned down. `specs` holds SPC IDs only; an outside source is a link in the record or in an SPC body |
 | ADR draft | For a Tier-3 decision (`/cf-method`) |
 

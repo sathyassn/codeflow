@@ -1309,7 +1309,7 @@
           "markers": [
             "## Shape the deliverable",
             "Shorten by ordering, never by leaving out key facts.",
-            "Read your draft once as somebody who does not know the intent"
+            "read your draft once as somebody who does not know the intent"
           ]
         },
         {
@@ -3113,7 +3113,7 @@
           "path": ".codeflow/rules/writing.md",
           "markers": [
             "## Meaning the reader takes",
-            "Read your draft once as somebody who does not know the intent",
+            "read your draft once as somebody who does not know the intent",
             "and once as a careless or hostile reader, then go name by name and claim by claim.",
             "A `verify` that checks nothing, a `cleanup` that deletes",
             "blaming, alarming, offensive",
