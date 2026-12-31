@@ -512,9 +512,11 @@ mod tests {
         assert!(unvetted.contains("`/repo/.worktrees/w`"), "{unvetted}");
         found.same = found.proposed();
         let message = found.violation(PolicyLevel::Block).message;
-        assert!(
-            message.contains("the same file there is `/repo/.worktrees/w/README.md`"),
-            "{message}"
+        // The file is joined to the folder with the platform's separator.
+        let named = format!(
+            "the same file there is `/repo/.worktrees/w{}README.md`",
+            std::path::MAIN_SEPARATOR
         );
+        assert!(message.contains(&named), "{named} missing: {message}");
     }
 }
