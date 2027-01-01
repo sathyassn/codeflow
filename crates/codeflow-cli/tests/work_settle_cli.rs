@@ -52,12 +52,7 @@ fn acceptance(reviewed: &str) -> String {
     )
 }
 
-#[test]
-fn work_settle_write_on_line_b_before_a_leaves_records_only_a_unchanged() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let line = "integration/EPC-001-joined";
-
+fn seed_line_b_before_a(root: &Path, line: &str) {
     git(root, &["init", "-q", "-b", "main"]);
     write(root, "README.md", "fixture\n");
     write(root, ".codeflow/policy.json", "{}\n");
@@ -160,6 +155,14 @@ fn work_settle_write_on_line_b_before_a_leaves_records_only_a_unchanged() {
             "Merge pull request #21 from owner/integration/EPC-001-joined",
         ],
     );
+}
+
+#[test]
+fn work_settle_write_on_line_b_before_a_leaves_records_only_a_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let line = "integration/EPC-001-joined";
+    seed_line_b_before_a(root, line);
 
     let task_before =
         std::fs::read_to_string(root.join("project-management/tasks/TSK-101.md")).unwrap();

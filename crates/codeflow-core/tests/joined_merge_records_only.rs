@@ -1075,6 +1075,34 @@ fn merge_subject_and_host_pr_reject_records_only_branch_that_merged_another_bran
     use codeflow_core::board::doc::TestResult;
     use codeflow_core::board::online::{BoardHost, HostAnswer, HostPr};
 
+    struct PrHost(Oid, Oid);
+    impl BoardHost for PrHost {
+        fn read(&self, _: &Path, _: Option<&str>) -> Result<HostAnswer, String> {
+            Ok(HostAnswer {
+                host: "github.com".into(),
+                repository: "owner/fixture".into(),
+                pull_requests: vec![HostPr {
+                    number: 40,
+                    head_branch: "task/TSK-101-a".into(),
+                    head_commit: self.1.to_string(),
+                    draft: false,
+                    merged: true,
+                    merge_commit: Some(self.0.to_string()),
+                    approved_commit: None,
+                    approved_at: None,
+                    head_checks: Some(TestResult::Passed),
+                    head_checks_at: None,
+                    head_checks_unknown: None,
+                    created_at: None,
+                    last_fix_at: Err("not read for a merged pull request".into()),
+                }],
+                main_checks: None,
+                main_checks_unknown: None,
+                full_test_check: None,
+            })
+        }
+    }
+
     let mut fx = Fixture::new();
     let base = setup_base(&mut fx, None, "main");
 
@@ -1120,33 +1148,6 @@ fn merge_subject_and_host_pr_reject_records_only_branch_that_merged_another_bran
     );
 
     // Online board export (`HostPr` via `online::apply_merge`): same refusal.
-    struct PrHost(Oid, Oid);
-    impl BoardHost for PrHost {
-        fn read(&self, _: &Path, _: Option<&str>) -> Result<HostAnswer, String> {
-            Ok(HostAnswer {
-                host: "github.com".into(),
-                repository: "owner/fixture".into(),
-                pull_requests: vec![HostPr {
-                    number: 40,
-                    head_branch: "task/TSK-101-a".into(),
-                    head_commit: self.1.to_string(),
-                    draft: false,
-                    merged: true,
-                    merge_commit: Some(self.0.to_string()),
-                    approved_commit: None,
-                    approved_at: None,
-                    head_checks: Some(TestResult::Passed),
-                    head_checks_at: None,
-                    head_checks_unknown: None,
-                    created_at: None,
-                    last_fix_at: Err("not read for a merged pull request".into()),
-                }],
-                main_checks: None,
-                main_checks_unknown: None,
-                full_test_check: None,
-            })
-        }
-    }
     let options = Options {
         offline: false,
         as_of: None,

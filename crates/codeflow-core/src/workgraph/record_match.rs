@@ -1155,63 +1155,113 @@ fn own_work(
     };
     let reviewed_parents = history::parents(repo, reviewed_commit).map_err(|e| e.to_string())?;
     if reviewed_parents.len() > 1 {
-        let mut task_paths = BTreeSet::new();
-        let mut any_non_record_own = false;
-        let mut walk = history::revwalk(repo).map_err(|e| e.to_string())?;
-        walk.push(reviewed).map_err(|e| e.to_string())?;
-        if let Some(base) = base {
-            walk.hide(base).map_err(|e| e.to_string())?;
-        }
-        for oid in walk {
-            let oid = oid.map_err(|e| e.to_string())?;
-            let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
-            let mut commit_paths = super::own_work::commit_non_record_paths(repo, &commit)
-                .map_err(|e| e.to_string())?;
-            commit_paths.retain(|p| changed.contains_key(p));
-            if commit_paths.is_empty() {
-                continue;
-            }
-            // A commit reachable from more than one parent of the merge is not
-            // uniquely one branch's work.
-            let mut reaching = 0usize;
-            for &parent in &reviewed_parents {
-                if parent == oid
-                    || history::descendant_of(repo, parent, oid).map_err(|e| e.to_string())?
-                {
-                    reaching += 1;
-                }
-            }
-            if reaching != 1 {
-                continue;
-            }
-            if names_it(&commit) || commit_paths.iter().any(|p| path_is_deliverable(p)) {
-                any_non_record_own = true;
-                task_paths.extend(commit_paths);
-            }
-        }
-        if reviewed_parents.len() == 2 && names_it(reviewed_commit) {
-            let first = reviewed_parents[0];
-            let second = reviewed_parents[1];
-            let side_paths = super::own_work::branch_non_record_paths(repo, second, |cur, _| {
-                Ok(Some(cur) == base || cur == first || history::descendant_of(repo, first, cur)?)
-            })
-            .map_err(|e| e.to_string())?;
-            for path in side_paths {
-                if changed.contains_key(&path) {
-                    any_non_record_own = true;
-                    task_paths.insert(path);
-                }
-            }
-        }
-        changed.retain(|path, _| task_paths.contains(path));
-        if !any_non_record_own || changed.is_empty() {
-            return Err(format!(
-                "its reviewed commit {shown} changes only records, so it is not its work"
-            ));
-        }
-        return Ok(());
+        return own_work_merge(
+            repo,
+            reviewed_commit,
+            &reviewed_parents,
+            base,
+            shown,
+            &names_it,
+            &path_is_deliverable,
+            changed,
+        );
     }
+    own_work_chain(
+        repo,
+        claim,
+        landing,
+        inner_landing,
+        base,
+        reviewed,
+        shown,
+        &names_it,
+        &path_is_deliverable,
+        changed,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn own_work_merge(
+    repo: &Repository,
+    reviewed_commit: &git2::Commit<'_>,
+    reviewed_parents: &[Oid],
+    base: Option<Oid>,
+    shown: &str,
+    names_it: &dyn Fn(&git2::Commit<'_>) -> bool,
+    path_is_deliverable: &dyn Fn(&[u8]) -> bool,
+    changed: &mut BTreeMap<Vec<u8>, (Oid, Oid)>,
+) -> Result<(), String> {
+    let reviewed = reviewed_commit.id();
+    let mut task_paths = BTreeSet::new();
+    let mut any_non_record_own = false;
+    let mut walk = history::revwalk(repo).map_err(|e| e.to_string())?;
+    walk.push(reviewed).map_err(|e| e.to_string())?;
+    if let Some(base) = base {
+        walk.hide(base).map_err(|e| e.to_string())?;
+    }
+    for oid in walk {
+        let oid = oid.map_err(|e| e.to_string())?;
+        let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+        let mut commit_paths =
+            super::own_work::commit_non_record_paths(repo, &commit).map_err(|e| e.to_string())?;
+        commit_paths.retain(|p| changed.contains_key(p));
+        if commit_paths.is_empty() {
+            continue;
+        }
+        // A commit reachable from more than one parent of the merge is not
+        // uniquely one branch's work.
+        let mut reaching = 0usize;
+        for &parent in reviewed_parents {
+            if parent == oid
+                || history::descendant_of(repo, parent, oid).map_err(|e| e.to_string())?
+            {
+                reaching += 1;
+            }
+        }
+        if reaching != 1 {
+            continue;
+        }
+        if names_it(&commit) || commit_paths.iter().any(|p| path_is_deliverable(p)) {
+            any_non_record_own = true;
+            task_paths.extend(commit_paths);
+        }
+    }
+    if reviewed_parents.len() == 2 && names_it(reviewed_commit) {
+        let first = reviewed_parents[0];
+        let second = reviewed_parents[1];
+        let side_paths = super::own_work::branch_non_record_paths(repo, second, |cur, _| {
+            Ok(Some(cur) == base || cur == first || history::descendant_of(repo, first, cur)?)
+        })
+        .map_err(|e| e.to_string())?;
+        for path in side_paths {
+            if changed.contains_key(&path) {
+                any_non_record_own = true;
+                task_paths.insert(path);
+            }
+        }
+    }
+    changed.retain(|path, _| task_paths.contains(path));
+    if !any_non_record_own || changed.is_empty() {
+        return Err(format!(
+            "its reviewed commit {shown} changes only records, so it is not its work"
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn own_work_chain(
+    repo: &Repository,
+    claim: &Claim<'_>,
+    landing: &git2::Commit<'_>,
+    inner_landing: Option<&git2::Commit<'_>>,
+    base: Option<Oid>,
+    reviewed: Oid,
+    shown: &str,
+    names_it: &dyn Fn(&git2::Commit<'_>) -> bool,
+    path_is_deliverable: &dyn Fn(&[u8]) -> bool,
+    changed: &mut BTreeMap<Vec<u8>, (Oid, Oid)>,
+) -> Result<(), String> {
     // Non-merge reviewed commit: keep only non-record paths changed by
     // non-merge commits on `reviewed`'s own first-parent chain back to `base`.
     let mut named_by_own_work = false;
