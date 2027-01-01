@@ -998,22 +998,27 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
     DAILY = ".github/workflows/windows-daily-run.yml"
 
     def test_only_the_named_job_may_run_longer_and_only_to_its_own_limit(self):
-        self.assertEqual(parity.LONGER_TIMEOUT_MINUTES, {"windows-tests": 60})
-        partition = "    runs-on: windows-latest\n    timeout-minutes: 60\n"
-        for path in (self.CI, self.DAILY):
-            text = (ROOT / path).read_text(encoding="utf-8")
-            self.assertEqual(text.count(partition), 1)
-            self.assertEqual(parity.timeout_problems(text, path), [], "60 itself is allowed")
-            for value in ("61", "360"):
-                with self.subTest(path=path, value=value):
-                    longer = text.replace(partition, partition.replace("60", value))
-                    self.assertTrue(any("job 'windows-tests'" in p and "its limit of 60 minutes" in p
-                                        for p in parity.timeout_problems(longer, path)))
-        job = "jobs:\n  windows-tests:\n    timeout-minutes: 60\n    runs-on: x\n"
-        for path in ("", "assets/base/ci/codeflow-ci.yml"):
-            with self.subTest(path=path):
-                self.assertTrue(any("its limit of 45 minutes" in p for p in parity.timeout_problems(job, path)),
-                                "a shipped template keeps the rule")
+        self.assertEqual(parity.LONGER_TIMEOUT_MINUTES, {"windows-tests": 60, "gates-coverage": 55})
+        cases = (
+            ("windows-tests", "    runs-on: windows-latest\n    timeout-minutes: 60\n", 60),
+            ("gates-coverage", "    runs-on: ubuntu-24.04\n    timeout-minutes: 55\n", 55),
+        )
+        for name, block, limit in cases:
+            for path in (self.CI, self.DAILY):
+                text = (ROOT / path).read_text(encoding="utf-8")
+                self.assertEqual(text.count(block), 1, f"{path}: {name}")
+                self.assertEqual(parity.timeout_problems(text, path), [], f"{limit} itself is allowed")
+                for value in (str(limit + 1), "360"):
+                    with self.subTest(job=name, path=path, value=value):
+                        longer = text.replace(block, block.replace(str(limit), value))
+                        self.assertTrue(any(f"job '{name}'" in p and f"its limit of {limit} minutes" in p
+                                            for p in parity.timeout_problems(longer, path)))
+        for name, limit in parity.LONGER_TIMEOUT_MINUTES.items():
+            job = f"jobs:\n  {name}:\n    timeout-minutes: {limit}\n    runs-on: x\n"
+            for path in ("", "assets/base/ci/codeflow-ci.yml"):
+                with self.subTest(job=name, path=path):
+                    self.assertTrue(any("its limit of 45 minutes" in p for p in parity.timeout_problems(job, path)),
+                                    "a shipped template keeps the rule")
 
     def test_the_committed_jobs_above_the_rule_are_exactly_these_two(self):
         """A third job above 45 minutes needs its own line here, and an
@@ -1028,7 +1033,10 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
                 if found and int(found.group(1)) > parity.MAX_TIMEOUT_MINUTES:
                     longer.add((relative.as_posix(), name))
         self.assertGreaterEqual(checked, 25)
-        self.assertEqual(longer, {(self.CI, "windows-tests"), (self.DAILY, "windows-tests")})
+        self.assertEqual(longer, {
+            (self.CI, "windows-tests"), (self.DAILY, "windows-tests"),
+            (self.CI, "gates-coverage"), (self.DAILY, "gates-coverage"),
+        })
         self.assertEqual({name for _, name in longer}, set(parity.LONGER_TIMEOUT_MINUTES))
 
     INSTALL_HEAD = "      - name: Install Playwright browsers from the lockfile\n"

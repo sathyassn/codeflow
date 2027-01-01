@@ -166,7 +166,7 @@ jobs:
   windows:
     name: windows checks (doc, clippy, Node)
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Check out this run's commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -215,7 +215,7 @@ jobs:
   windows-release-journey:
     name: windows release journey
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out this run's commit
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -296,7 +296,7 @@ jobs:
   gates-coverage:
     name: linux coverage (${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:

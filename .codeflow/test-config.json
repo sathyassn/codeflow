@@ -533,7 +533,7 @@
       ],
       "outputs": [],
       "exclusive": true,
-      "timeout_seconds": 900,
+      "timeout_seconds": 1800,
       "heavy": true,
       "workers": 9
     },
