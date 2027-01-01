@@ -1020,8 +1020,8 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
                     self.assertTrue(any("its limit of 45 minutes" in p for p in parity.timeout_problems(job, path)),
                                     "a shipped template keeps the rule")
 
-    def test_the_committed_jobs_above_the_rule_are_exactly_these_two(self):
-        """A third job above 45 minutes needs its own line here, and an
+    def test_the_committed_jobs_above_the_rule_are_exactly_these_four(self):
+        """Any other job above 45 minutes needs its own line here, and an
         exception that no job needs any more is removed."""
         self.assertEqual(parity.all_timeout_problems(), [])
         checked, longer = 0, set()

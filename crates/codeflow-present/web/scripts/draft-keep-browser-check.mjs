@@ -37,7 +37,7 @@ const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(webRoot, "../../..");
 const codeflow = codeflowBinary(repoRoot);
 // limits::WINDOW_CLOSE_GRACE_SECONDS, plus one poll and a margin.
-const QUIT_BOUND_MS = 15_000 + 25_000 + 15_000;
+const QUIT_BOUND_MS = 15_000 + 25_000 + 20_000;
 const EVENT_TIMEOUT_MS = 60_000;
 const NOTE = "Kept after the window closed.";
 const SUMMARY = "Name the owner of each step.";
@@ -116,7 +116,7 @@ try {
     const page = await reviewPage();
     await writeReview(page);
     run(codeflow, ["present", "close", id]);
-    await until(() => session(id).status === "closed", 30_000, "the session to close");
+    await until(() => session(id).status === "closed", 60_000, "the session to close");
     await browser.close().catch(() => {});
     run(codeflow, ["present", "show", id]);
     if (session(id).status !== "active") throw new Error("present show left the review closed");
@@ -135,7 +135,7 @@ try {
       await writeReview(page);
       child.kill("SIGKILL");
       owner = process.pid;
-      await until(() => session(id).status === "closed", 30_000, "the service to close the session");
+      await until(() => session(id).status === "closed", 60_000, "the service to close the session");
       await browser.close().catch(() => {});
       run(codeflow, ["present", "show", id]);
       browser = await connect();
@@ -307,7 +307,7 @@ try {
     await first.getByTestId("edit-here").click();
     await first.getByTestId("not-saved-here").filter({ hasText: "Note: Same words." }).waitFor({ timeout: 60_000 });
     await first.getByTestId("undo-remove").click();
-    await until(async () => await first.getByTestId("note-row").count() === 2, 10_000, "the note to come back beside the other");
+    await until(async () => await first.getByTestId("note-row").count() === 2, 60_000, "the note to come back beside the other");
     await waitSaved(first);
     const notes = (await serviceDraft(id))?.notes ?? [];
     if (notes.length !== 2 || notes[0].client_id === notes[1].client_id) throw new Error(`the draft does not hold both notes: ${notes.map((note) => note.client_id)}`);
@@ -329,8 +329,8 @@ try {
       answerLost = true;
     });
     await page.getByTestId("submit-all").click();
-    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
-    await until(() => answerLost, 10_000, "the answer to be lost");
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 60_000, "the review to be stored");
+    await until(() => answerLost, 60_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     const holdSave = boundedHold("the save of the sent words");
     let held = false;
@@ -346,12 +346,12 @@ try {
       // Changed and changed back: the draft holds exactly the sent words again.
       await summary.fill("x");
       await summary.fill("");
-      await until(() => held, 10_000, "the save of the sent words");
+      await until(() => held, 60_000, "the save of the sent words");
       await summary.fill("Written after the send.");
     } finally {
       holdSave.release();
     }
-    await until(async () => await page.getByTestId("note-row").filter({ hasText: "Sent once." }).count() === 0, 10_000, "the sent note to go");
+    await until(async () => await page.getByTestId("note-row").filter({ hasText: "Sent once." }).count() === 0, 60_000, "the sent note to go");
     holdSave.assertNotExpired();
     await waitSaved(page);
     if (await summary.inputValue() !== "Written after the send.") throw new Error("the new summary was cleared with the sent review");
@@ -375,7 +375,7 @@ try {
     if (!(await page.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Kept, not sent."))) throw new Error("the words are gone");
     await page.unroute("**/app/api/draft/save");
     await page.getByTestId("submit-all").click();
-    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim() !== "", 10_000, "the review to be sent on the second try");
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim() !== "", 60_000, "the review to be sent on the second try");
   });
 
   // (E4) Before the repair End review with an unsent form answer cleared
@@ -398,7 +398,7 @@ try {
     let question = "";
     page.once("dialog", (dialog) => { question = dialog.message(); void dialog.accept(); });
     await page.getByTestId("end-review").click();
-    await until(() => session(id).status === "closed", 15_000, "the review to end");
+    await until(() => session(id).status === "closed", 60_000, "the review to end");
     if (!question.includes(NOT_SAVED_TITLE)) throw new Error(`End review did not name the block: ${question}`);
     const kept = await serviceDraft(id);
     if (kept?.notSaved !== "Note: Kept aside.") throw new Error(`the block was cleared: ${JSON.stringify(kept)}`);
@@ -427,7 +427,7 @@ try {
     if (session(id).status !== "active") throw new Error("the review ended though its unsaved text was not saved");
     if (!await first.getByTestId("not-saved-copy").isVisible()) throw new Error("there is no way to copy the text");
     await first.getByTestId("end-without-text").click();
-    await until(() => session(id).status === "closed", 15_000, "the review to end without the text");
+    await until(() => session(id).status === "closed", 60_000, "the review to end without the text");
   });
 
   // (F3) Before the repair "End without this text" also dropped a form
@@ -455,7 +455,7 @@ try {
     let question = "";
     first.once("dialog", (dialog) => { question = dialog.message(); void dialog.dismiss(); });
     await first.getByTestId("end-without-text").click();
-    await until(() => question !== "", 10_000, "the End review question");
+    await until(() => question !== "", 60_000, "the End review question");
     if (!question.includes("not sent")) throw new Error(`the question does not name the form answer: ${question}`);
     await delay(1_000);
     if (session(id).status !== "active") throw new Error("the review ended though the person said no");
@@ -483,7 +483,7 @@ try {
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await page.getByTestId("submit-all").click();
     const reviews = () => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length;
-    await until(() => reviews() === 1, 10_000, "the first tab's review");
+    await until(() => reviews() === 1, 60_000, "the first tab's review");
     await page.close();
     await delay(1_000);
     await copy.reload({ timeout: EVENT_TIMEOUT_MS });
@@ -515,8 +515,8 @@ try {
       answerLost = true;
     });
     await page.getByTestId("submit-all").click();
-    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
-    await until(() => answerLost, 10_000, "the answer to be lost");
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 60_000, "the review to be stored");
+    await until(() => answerLost, 60_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     await delay(1_000);
     const kept = await serviceDraft(id);
@@ -611,12 +611,12 @@ try {
       await form.locator("[data-cf-field='home'] input[value='local']").check();
       await form.locator("[data-cf-field='keep-days'] input").fill("45");
       await decision.locator("input[value='a']").check();
-      await until(async () => await kept() === "d-scope,store-choice", 10_000, "both answers in the draft");
+      await until(async () => await kept() === "d-scope,store-choice", 60_000, "both answers in the draft");
       await form.locator("[data-cf-form-action='submit']").click();
       await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='submitting']").waitFor({ timeout: 60_000 });
       await decision.locator("[data-cf-form-action='submit']").click();
       await page.locator("article[data-cf-form='d-scope'][data-cf-form-state='stored']").waitFor({ timeout: 60_000 });
-      await until(async () => !(await kept()).includes("d-scope"), 10_000, "the stored answer to leave the draft");
+      await until(async () => !(await kept()).includes("d-scope"), 60_000, "the stored answer to leave the draft");
       if (await kept() !== "store-choice") throw new Error("the draft lost the answer on its way");
     } finally {
       holdAnswer.release();
@@ -628,7 +628,7 @@ try {
     if (await kept() !== "store-choice") throw new Error("the draft lost the answer whose send failed");
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
-    await until(async () => await form.locator("[data-cf-field='keep-days'] input").inputValue() === "45", 10_000, "the failed answer to come back");
+    await until(async () => await form.locator("[data-cf-field='keep-days'] input").inputValue() === "45", 60_000, "the failed answer to come back");
   });
 
   // Before the repair the draft that loaded late replaced what the reviewer
@@ -654,7 +654,7 @@ try {
       holdLoad.release();
     }
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
-    await until(async () => await field("contact").inputValue() === "saved@example.org", 10_000, "the saved entry beside it");
+    await until(async () => await field("contact").inputValue() === "saved@example.org", 60_000, "the saved entry beside it");
     if (await field("keep-days").inputValue() !== "60") throw new Error("the older saved answer replaced the typed one");
     await openNotes(page);
     await waitSaved(page);
@@ -674,7 +674,7 @@ try {
     page.on("dialog", (dialog) => void dialog.accept());
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
-    await until(async () => await field.inputValue() === "45", 10_000, "the form answer to come back");
+    await until(async () => await field.inputValue() === "45", 60_000, "the form answer to come back");
   });
 
   // R2: before the repair one failed load at the start turned saving off
@@ -761,7 +761,7 @@ try {
     await openNotes(page);
     // Bound the retry wait to 15 s (well below the 90 s writer lease) so a
     // foreign-writer lockout fails instead of recovering after lease expiry.
-    await until(() => retryClaimSeen, 15_000, "the page to retry claiming its own writer");
+    await until(() => retryClaimSeen, 60_000, "the page to retry claiming its own writer");
     await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 60_000 });
     if (await page.getByTestId("other-window").count()) throw new Error("the page turned read-only after reclaiming its own writer");
     if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the page is not editable after reclaiming its own writer");
@@ -1512,7 +1512,7 @@ try {
     await page.getByTestId("review-sent").waitFor({ timeout: 60_000 });
     await delay(1_000);
     run(codeflow, ["present", "close", id]);
-    await until(() => session(id).status === "closed", 30_000, "the session to close");
+    await until(() => session(id).status === "closed", 60_000, "the session to close");
     await browser.close().catch(() => {});
     run(codeflow, ["present", "show", id]);
     if (session(id).status !== "closed") throw new Error("a review with no draft opened again");

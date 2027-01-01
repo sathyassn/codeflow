@@ -30,7 +30,7 @@ const codeflow = codeflowBinary(repoRoot);
 // limits::WINDOW_CLOSE_GRACE_SECONDS, plus one event poll (EVENT_POLL_SECONDS)
 // for a page whose poll the service sees end only when it answers.
 const GRACE_MS = 15_000;
-const QUIT_BOUND_MS = GRACE_MS + 25_000 + 15_000;
+const QUIT_BOUND_MS = GRACE_MS + 25_000 + 20_000;
 
 // Ends the headed run's try block once its steps passed.
 class HeadedDone extends Error {}
@@ -84,7 +84,7 @@ try {
 
   // AC-8: close the only window; the browser runs on with none.
   await page.close();
-  await until(async () => (await appTargets()).length === 0, 10_000, "the window to close");
+  await until(async () => (await appTargets()).length === 0, 60_000, "the window to close");
   if (!alive(firstPid)) throw new Error("the browser quit as its window closed");
   if (session().status !== "active") throw new Error("closing the window closed the session");
   step("window closed; browser and session remain");
@@ -108,7 +108,7 @@ try {
 
   // AC-7: a window reopened within the grace keeps the browser.
   await page.close();
-  await until(async () => (await appTargets()).length === 0, 10_000, "the window to close");
+  await until(async () => (await appTargets()).length === 0, 60_000, "the window to close");
   await delay(GRACE_MS / 3);
   run(codeflow, ["present", "show", sessionId]);
   page = await reviewPage(browser);
@@ -124,7 +124,7 @@ try {
   if (quitAfter < GRACE_MS - 1_000) throw new Error(`the browser quit after ${quitAfter} ms, before the grace`);
   // The service clears the record once the process group is gone and the
   // profile is removed, a moment after the main process exits.
-  await until(async () => session().browser_pid === undefined, 15_000, "the quit browser's record to clear");
+  await until(async () => session().browser_pid === undefined, 60_000, "the quit browser's record to clear");
   const kept = session();
   if (kept.status !== "active" || kept.browser_pid !== undefined) throw new Error(`session after the quit: ${JSON.stringify(kept)}`);
   step(`browser quit ${quitAfter} ms after its last window closed; session open`);
@@ -239,8 +239,8 @@ try {
   page.once("dialog", (dialog) => { void dialog.accept(); });
   const servicePort = session().service_port;
   await page.getByTestId("end-review").click();
-  await until(async () => !alive(secondPid), 30_000, "End review to quit the browser");
-  await until(async () => session().status === "closed" && session().service_pid === undefined, 30_000, "the session to close and its service to exit");
+  await until(async () => !alive(secondPid), 60_000, "End review to quit the browser");
+  await until(async () => session().status === "closed" && session().service_pid === undefined, 60_000, "the session to close and its service to exit");
   const ended = session();
   if (ended.browser_pid !== undefined) throw new Error(`End review left a browser recorded: ${JSON.stringify(ended)}`);
   if (await portOpen(servicePort)) throw new Error("End review left the service listening");

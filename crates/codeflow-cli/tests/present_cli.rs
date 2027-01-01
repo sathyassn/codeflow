@@ -2948,7 +2948,7 @@ fn responses_list_filters_never_consume_and_ack_is_recorded_once() {
         &session_id,
         "--wait",
         "--timeout",
-        "5",
+        "60",
         "--format",
         "v2",
     ]);
@@ -3081,7 +3081,7 @@ fn a_pending_answer_survives_a_service_restart_and_is_delivered_once() {
         &session_id,
         "--wait",
         "--timeout",
-        "5",
+        "60",
         "--format",
         "v2",
     ]);

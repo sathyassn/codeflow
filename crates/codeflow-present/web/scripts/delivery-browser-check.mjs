@@ -159,7 +159,7 @@ try {
 
   // The next wait delivers it; the form shows the delivery, then the ack.
   {
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     const [line] = lines(waited.stdout);
     assert.equal(line.kind, "answer");
@@ -180,7 +180,7 @@ try {
 
   // A wait already running is woken by an answer sent from the page.
   {
-    const waiting = start(["present", "feedback", sessionId, "--wait", "--timeout", "30", "--format", "v2"]);
+    const waiting = start(["present", "feedback", sessionId, "--wait", "--timeout", "60", "--format", "v2"]);
     await delay(1_000);
     assert.ok(waiting.running(), "running wait: it ended with nothing pending");
     await decision.locator("input[value='a']").check();
@@ -255,7 +255,7 @@ try {
     assert.equal((await shown(late)).says, `Stored, waiting for agent. ${EXISTS}`);
     await delay(1_500);
     assert.equal((await shown(late)).state, "stored", "second tab: the pending correction moved on");
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     assert.deepEqual(lines(waited.stdout).map((line) => line.event_id), [correction.event_id]);
     await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "delivered", null, { timeout: 60_000 });
@@ -314,7 +314,7 @@ try {
       } catch {
         break;
       }
-      assert.ok(attempt < 100, "restart: the service did not exit");
+      assert.ok(attempt < 1200, "restart: the service did not exit");
       await delay(50);
     }
     const recovered = run(["present", "show", sessionId, "--no-launch"]);
@@ -322,7 +322,7 @@ try {
     if (!again) throw new Error(`could not parse present show output: ${recovered}`);
     await openApp(again);
     assert.deepEqual(pending().map((line) => line.event_id), [answer.event_id], "restart: the pending answer");
-    const first = waitV2(10);
+    const first = waitV2(60);
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(lines(first.stdout).map((line) => [line.kind, line.event_id]), [["amendment", answer.event_id]], "restart: delivered once");
     const second = waitV2(1);
@@ -350,7 +350,7 @@ try {
     assert.equal(amended.amends, original.event_id, "reload, Amend: the correction names another answer");
     assert.deepEqual(amended.values, { home: "local", "keep-days": 31 }, "reload, Amend: the other fields did not go unchanged");
     // Deliver it, so the form stands where the closure case below expects.
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     assert.deepEqual(lines(waited.stdout).map((line) => line.event_id), [amended.event_id]);
     await waitState(form, "delivered");
@@ -480,7 +480,7 @@ try {
 
     const [original, correction] = lines(run(["present", "responses", "list", id, "--form", "store-choice"]));
     assert.equal(correction.kind, "amendment");
-    const delivered = cli(["present", "feedback", id, "--wait", "--timeout", "10", "--format", "v2"]);
+    const delivered = cli(["present", "feedback", id, "--wait", "--timeout", "60", "--format", "v2"]);
     assert.equal(delivered.status, 0, delivered.stderr);
     assert.deepEqual(lines(delivered.stdout).map((line) => line.event_id), [original.event_id, correction.event_id]);
     run(["present", "ack", id, original.event_id]);

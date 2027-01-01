@@ -535,7 +535,7 @@ fn same_refusal_count_as_ceremony_report_for_the_same_window() {
 }
 
 #[test]
-fn large_log_of_10000_entries_reads_in_under_a_second() {
+fn large_log_of_10000_entries_reads_within_ten_seconds() {
     let (repo, home) = init_repo();
     let dir = repo.path().join(".git/codeflow/ledger/refusals");
     std::fs::create_dir_all(&dir).unwrap();
@@ -569,8 +569,8 @@ fn large_log_of_10000_entries_reads_in_under_a_second() {
     assert_matches_schema(&doc);
     assert_eq!(doc["refusals"]["total_stops"], 10_000);
     assert!(
-        elapsed < Duration::from_secs(60),
-        "reading 10,000 entries took {elapsed:?} (must be < 60s)"
+        elapsed < Duration::from_secs(10),
+        "reading 10,000 entries took {elapsed:?} (must be < 10s)"
     );
 }
 
@@ -758,8 +758,9 @@ fn a_pipe_in_the_refusals_folder_is_refused_without_waiting() {
         .status()
         .unwrap()
         .success());
-    // Spawned and watched, so a reader that waits on the pipe fails the
-    // test after ten seconds instead of hanging it.
+    // Nobody opens the write end of this FIFO, so a reader that opens it
+    // waits forever; sixty seconds proves refusal without waiting instead of
+    // hanging the test.
     let empty_path = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_codeflow"))
         .args(["report", "checks", "--since", "2026-09-10", "--json"])
