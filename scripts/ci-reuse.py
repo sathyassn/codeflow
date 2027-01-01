@@ -581,7 +581,7 @@ class Api:
         request = urllib.request.Request(f"{self.url}/repos/{self.repo}/{path}", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {self.token}",
             "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             return json.load(response)
 
     def pages(self, path: str, key: str | None) -> list[dict]:

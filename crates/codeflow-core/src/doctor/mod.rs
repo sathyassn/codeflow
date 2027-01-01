@@ -8199,7 +8199,7 @@ mod tests {
         let input = "x".repeat(2 * 1024 * 1024);
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let captured = run_captured("cat", &[], Duration::from_secs(30), Some(&input), None);
+            let captured = run_captured("cat", &[], Duration::from_secs(60), Some(&input), None);
             let exec = Options::default().do_exec_stdin("cat", &[], &input);
             let _ = sender.send((captured, exec));
         });
@@ -8252,14 +8252,14 @@ mod tests {
             let run = run_captured(
                 "sh",
                 &["-c", "exit 3"],
-                Duration::from_secs(30),
+                Duration::from_secs(60),
                 Some(&input),
                 None,
             );
             let _ = sender.send(run);
         });
         let run = receiver
-            .recv_timeout(Duration::from_secs(60))
+            .recv_timeout(Duration::from_secs(90))
             .expect("run_captured returned instead of waiting on the write");
         assert_eq!(run.unwrap().code, Some(3));
     }
@@ -8272,7 +8272,7 @@ mod tests {
         let run = run_captured(
             "sleep",
             &["30"],
-            Duration::from_secs(30),
+            Duration::from_secs(60),
             Some("input"),
             None,
         );

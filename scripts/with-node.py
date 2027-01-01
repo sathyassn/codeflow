@@ -68,7 +68,7 @@ def reports(node: Path, version: str) -> bool:
         return False
     try:
         run = subprocess.run([str(node), "--version"], capture_output=True,
-                             text=True, timeout=30, check=False)
+                             text=True, timeout=60, check=False)
     except (OSError, subprocess.SubprocessError):
         return False
     return run.returncode == 0 and run.stdout.strip() == f"v{version}"

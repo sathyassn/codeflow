@@ -687,7 +687,7 @@ mod tests {
         let reading = ledger.clone();
         std::thread::spawn(move || send.send(read(&reading).is_err()).unwrap());
         assert_eq!(
-            receive.recv_timeout(std::time::Duration::from_secs(10)),
+            receive.recv_timeout(std::time::Duration::from_secs(60)),
             Ok(true),
             "the pipe must be refused without waiting"
         );

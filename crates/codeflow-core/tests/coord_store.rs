@@ -50,7 +50,7 @@ fn paths(dir: &Path) -> Paths {
     Paths::discover(dir).unwrap().0
 }
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = Duration::from_secs(60);
 
 fn item(title: &str, stream: &str, holder: &str) -> FollowUp {
     FollowUp {

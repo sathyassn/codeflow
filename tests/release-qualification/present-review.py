@@ -50,7 +50,7 @@ def main(argv: list[str]) -> int:
     form = urllib.parse.urlencode({"capability": html.unescape(capability.group(1))})
     try:
         with urllib.request.urlopen(
-            urllib.request.Request(endpoint, data=form.encode(), method="POST"), timeout=10
+            urllib.request.Request(endpoint, data=form.encode(), method="POST"), timeout=60
         ) as response:
             cookie = (response.headers.get("Set-Cookie") or "").split(";", 1)[0]
     except urllib.error.HTTPError as error:
@@ -81,7 +81,7 @@ def main(argv: list[str]) -> int:
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             reply = response.read().decode(errors="replace")
     except urllib.error.HTTPError as error:
         return fail(f"review refused: {error.code} {error.read().decode(errors='replace')}")

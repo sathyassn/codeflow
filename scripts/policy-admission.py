@@ -138,7 +138,7 @@ class Writer(reuse.Api):
         request = urllib.request.Request(f"{self.url}/repos/{self.repo}/{path}", data=b"{}", method="POST", headers={
             "Accept": "application/vnd.github+json", "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with urllib.request.urlopen(request, timeout=60) as response:
             if response.status not in (200, 201, 204):
                 raise Skip(f"POST {path} answered {response.status}")
 

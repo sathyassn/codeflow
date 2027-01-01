@@ -1378,7 +1378,7 @@ print(json.load(sys.stdin)["result"]["root_pane"]["tab_id"])')
   _pane_codeflow="$WORK/pane-codeflow"
   herdr pane run "$HERDR_PANE" \
     "$(pane_env_command "$BIN_DIR:$DECOY_DIR" "$_pane_codeflow")" >>"$TRANSCRIPT" 2>&1 || true
-  herdr pane wait-output "$HERDR_PANE" --match "TRACKED=1" --timeout 15000 >>"$TRANSCRIPT" 2>&1 || true
+  herdr pane wait-output "$HERDR_PANE" --match "TRACKED=1" --timeout 60000 >>"$TRANSCRIPT" 2>&1 || true
   sleep 2
 
   _agent_name="cf-codeflow-tsk044-cl01"

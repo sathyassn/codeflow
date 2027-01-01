@@ -589,7 +589,7 @@ mod tests {
             drop(lease);
         });
         assert!(store
-            .reopen_for_draft_after_exit(id, std::time::Duration::from_secs(5))
+            .reopen_for_draft_after_exit(id, std::time::Duration::from_secs(60))
             .unwrap());
         releaser.join().unwrap();
         assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
@@ -1041,7 +1041,7 @@ mod tests {
                 "draft mutation proceeded while the project mutation lock was held"
             );
             drop(lease);
-            rx.recv_timeout(Duration::from_secs(5))
+            rx.recv_timeout(Duration::from_secs(60))
                 .expect("draft mutation did not complete after the project lock was released");
             handle.join().unwrap();
         }

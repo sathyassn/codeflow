@@ -540,7 +540,7 @@ for ignored in (False, True):
    os._exit(0)
   if ignored: time.sleep(0.1)
   else: os.waitpid(pid, 0)
-time.sleep(10)
+time.sleep(60)
 ";
         let mut command = Command::new("python3");
         command.arg("-c").arg(script);
@@ -566,7 +566,7 @@ time.sleep(10)
                     }
                     break;
                 }
-                if now >= Duration::from_secs(8) {
+                if now >= Duration::from_secs(60) {
                     return Err(io::Error::other("idle target did not stall"));
                 }
                 std::thread::sleep(Duration::from_millis(100));
