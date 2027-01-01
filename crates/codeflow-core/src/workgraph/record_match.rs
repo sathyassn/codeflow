@@ -1063,8 +1063,15 @@ fn still_landed(
     if oid != tip && !history::descendant_of(repo, tip, oid).map_err(|e| e.to_string())? {
         return Err(format!("its reviewed commit {shown} is not on {target}"));
     }
-    let (landing, base) = landing_of(repo, oid, tip)?;
+    let (landing, outer_base) = landing_of(repo, oid, tip)?;
+    let (inner_landing, base) = work_base(repo, landing, oid, outer_base, claim.id)?;
     let landing_commit = repo.find_commit(landing).map_err(|e| e.to_string())?;
+    let inner_commit = match inner_landing {
+        Some(inner) if inner != landing => {
+            Some(repo.find_commit(inner).map_err(|e| e.to_string())?)
+        }
+        _ => None,
+    };
     let base_tree = match base {
         Some(base) => Some(
             repo.find_commit(base)
@@ -1079,7 +1086,15 @@ fn still_landed(
         .and_then(|c| c.tree())
         .map_err(|e| e.to_string())?;
     let changed = blob_changes(repo, base_tree.as_ref(), &reviewed_tree)?;
-    own_work(repo, claim, &landing_commit, base, oid, &changed)?;
+    own_work(
+        repo,
+        claim,
+        &landing_commit,
+        inner_commit.as_ref(),
+        base,
+        oid,
+        &changed,
+    )?;
     let later = blob_changes(repo, Some(&reviewed_tree), &tip_tree)?;
     for (path, (before, after)) in &changed {
         let now = later.get(path).map_or(*after, |(_, now)| *now);
@@ -1117,6 +1132,7 @@ fn own_work(
     repo: &Repository,
     claim: &Claim<'_>,
     landing: &git2::Commit<'_>,
+    inner_landing: Option<&git2::Commit<'_>>,
     base: Option<Oid>,
     reviewed: Oid,
     changed: &BTreeMap<Vec<u8>, (Oid, Oid)>,
@@ -1132,7 +1148,7 @@ fn own_work(
             .iter()
             .any(|(id, _, _)| id == claim.id)
     };
-    if names_it(landing) {
+    if names_it(landing) || inner_landing.is_some_and(names_it) {
         return Ok(());
     }
     let mut walk = history::revwalk(repo).map_err(|e| e.to_string())?;
@@ -1210,6 +1226,94 @@ fn landing_of(repo: &Repository, reviewed: Oid, tip: Oid) -> Result<(Oid, Option
         let base = history::merge_base_opt(repo, first, reviewed).map_err(|e| e.to_string())?;
         return Ok((current, base));
     }
+}
+
+/// Narrow `outer_base` inside a joined merge (such as an integration line or
+/// batch merge) so another task's earlier commits on the line never count as
+/// `reviewed`'s own changes.
+///
+/// Follows the merged side of `landing` along its first-parent line; whenever
+/// an inner merge brought `reviewed` in through a non-first parent (e.g. a
+/// task branch merged onto an integration line), the base narrows to that
+/// merge's first parent's merge-base with `reviewed`, and that merge is
+/// returned as the task's inner landing. Finally, if a strict ancestor of
+/// `reviewed` before `base` explicitly names another task (and not `task_id`),
+/// the base stops there so a squashed predecessor on the same line does not
+/// lend its product files to a records-only commit above it.
+fn work_base(
+    repo: &Repository,
+    landing: Oid,
+    reviewed: Oid,
+    outer_base: Option<Oid>,
+    task_id: &str,
+) -> Result<(Option<Oid>, Option<Oid>), String> {
+    if landing == reviewed {
+        return Ok((None, outer_base));
+    }
+    let contains_reviewed = |commit: Oid| -> Result<bool, String> {
+        Ok(commit == reviewed
+            || history::descendant_of(repo, commit, reviewed).map_err(|e| e.to_string())?)
+    };
+    let side_holding_reviewed = |commit: Oid| -> Result<Option<Oid>, String> {
+        let obj = repo.find_commit(commit).map_err(|e| e.to_string())?;
+        let parents = history::parents(repo, &obj).map_err(|e| e.to_string())?;
+        for &parent in parents.iter().skip(1) {
+            if contains_reviewed(parent)? {
+                return Ok(Some(parent));
+            }
+        }
+        Ok(None)
+    };
+
+    let mut base = outer_base;
+    let mut inner_landing = None;
+    let mut current = side_holding_reviewed(landing)?;
+    while let Some(oid) = current {
+        if oid == reviewed || Some(oid) == base {
+            break;
+        }
+        let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+        let parents = history::parents(repo, &commit).map_err(|e| e.to_string())?;
+        let Some(&first) = parents.first() else {
+            break;
+        };
+        if parents.len() > 1 && !contains_reviewed(first)? {
+            inner_landing = Some(oid);
+            base = history::merge_base_opt(repo, first, reviewed).map_err(|e| e.to_string())?;
+            current = side_holding_reviewed(oid)?;
+        } else {
+            current = Some(first);
+        }
+    }
+
+    // Stop before any squashed or stacked commit that explicitly names another
+    // task (and not this one).
+    let mut anc = repo
+        .find_commit(reviewed)
+        .and_then(|c| history::parents(repo, &c))
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next();
+    while let Some(oid) = anc {
+        if Some(oid) == base {
+            break;
+        }
+        let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
+        let names = commit_names(&ascii_view(commit.message_bytes()));
+        let names_other_task = !names.is_empty()
+            && names.iter().any(|(id, _, _)| id.starts_with("TSK-"))
+            && !names.iter().any(|(id, _, _)| id == task_id);
+        if names_other_task {
+            base = Some(oid);
+            break;
+        }
+        anc = history::parents(repo, &commit)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .next();
+    }
+
+    Ok((inner_landing, base))
 }
 
 /// Per path outside the records, the blob before and after between two

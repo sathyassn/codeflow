@@ -139,6 +139,22 @@ pub fn reverted_commit(message: &[u8]) -> Option<Oid> {
     Oid::from_str(&found[1]).ok()
 }
 
+/// Whether the tree diff from `old` to `new` touches no file outside
+/// `project-management/` (including an empty diff).
+fn diff_only_records(
+    repo: &Repository,
+    old: &git2::Tree<'_>,
+    new: &git2::Tree<'_>,
+) -> Result<bool, git2::Error> {
+    let diff = repo.diff_tree_to_tree(Some(old), Some(new), None)?;
+    Ok(diff.deltas().all(|delta| {
+        [delta.old_file().path(), delta.new_file().path()]
+            .into_iter()
+            .flatten()
+            .all(|path| path.starts_with("project-management"))
+    }))
+}
+
 /// Whether `commit` changes, against its first parent, at least one file
 /// and only files under `project-management/`. A commit without a parent
 /// changes more than records. An error means it could not be read.
@@ -506,6 +522,56 @@ impl MergeIndex {
         Some(self.merge_at(*self.brought_by.get(&oid)?, found_by, None))
     }
 
+    /// Whether the matched commit `oid` (brought in at `position` by `landing`)
+    /// proves no work outside `project-management/`.
+    ///
+    /// Walks `oid`'s own first-parent chain while staying inside the commits
+    /// brought by `landing` (stopping at `main`'s first-parent history, an
+    /// earlier landing, or a strict ancestor squashed for another task). Merge
+    /// commits on that chain are skipped, because a branch tip that merged an
+    /// integration line or `main` carries the other parent's product files in
+    /// its first-parent diff. Returns `Ok(true)` (`records_merge`) unless a
+    /// non-merge commit on that chain changes a file outside
+    /// `project-management/`, or `landing` itself changes only records.
+    fn work_only_records(
+        &self,
+        repo: &Repository,
+        task: &str,
+        oid: Oid,
+        position: usize,
+        landing: Oid,
+    ) -> Result<bool, git2::Error> {
+        if changes_only_records(repo, landing)? {
+            return Ok(true);
+        }
+        let mut current = oid;
+        loop {
+            if self.first_parent.contains(&current)
+                || self.brought_by.get(&current) != Some(&position)
+            {
+                return Ok(true);
+            }
+            let commit = repo.find_commit(current)?;
+            let parents = history::parents(repo, &commit)?;
+            let Some(&first) = parents.first() else {
+                return Ok(false);
+            };
+            if parents.len() == 1 {
+                if current != oid
+                    && squash_task(&first_line(commit.message_bytes()))
+                        .is_some_and(|(other, _)| other != task)
+                {
+                    return Ok(true);
+                }
+                let parent_tree = repo.find_commit(first)?.tree()?;
+                if !diff_only_records(repo, &parent_tree, &commit.tree()?)? {
+                    return Ok(false);
+                }
+            }
+            current = first;
+        }
+    }
+
     /// The merge of a task, trying the subject rules, then the branch head,
     /// then the reviewed commit. `reviewed` must come from the task record
     /// on the commit of `main` read, never from a branch. A landing that a
@@ -549,7 +615,7 @@ impl MergeIndex {
                 ));
                 continue;
             }
-            match changes_only_records(repo, landing) {
+            match self.work_only_records(repo, task, oid, position, landing) {
                 Ok(true) => {
                     why_not = Some((
                         ReasonKey::RecordsMerge,
