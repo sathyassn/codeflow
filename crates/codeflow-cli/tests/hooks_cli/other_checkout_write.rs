@@ -690,3 +690,120 @@ fn an_input_that_cannot_be_read_refuses() {
     }
     verdicts.check();
 }
+
+#[test]
+fn nested_invalid_head_refuses_at_block() {
+    let f = Fixture::new();
+    let bad_head = f.root.join("nested-bad-head");
+    std::fs::create_dir(&bad_head).unwrap();
+    git(&bad_head, &["init", "-b", "main"]);
+    std::fs::write(bad_head.join(".git/HEAD"), "not a valid head\n").unwrap();
+    let out = f.write(&f.root, &bad_head.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "malformed HEAD in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("HEAD"),
+        "{err}"
+    );
+    std::fs::remove_file(bad_head.join(".git/HEAD")).unwrap();
+    let missing = f.write(&f.root, &bad_head.join("README.md"));
+    let missing_err = String::from_utf8_lossy(&missing.stderr);
+    assert_eq!(
+        missing.status.code(),
+        Some(2),
+        "missing HEAD in nested marker must refuse at block: {missing:?}"
+    );
+    assert!(
+        missing_err.contains("cannot inspect edit target"),
+        "{missing_err}"
+    );
+}
+
+#[test]
+fn nested_unreadable_config_refuses_at_block() {
+    let f = Fixture::new();
+    let bad_config = f.root.join("nested-bad-config");
+    std::fs::create_dir(&bad_config).unwrap();
+    git(&bad_config, &["init", "-b", "main"]);
+    std::fs::remove_file(bad_config.join(".git/config")).unwrap();
+    std::fs::create_dir(bad_config.join(".git/config")).unwrap();
+    let out = f.write(&f.root, &bad_config.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "unreadable config in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("repository configuration"),
+        "{err}"
+    );
+}
+
+#[test]
+fn nested_mismatched_registration_refuses_at_block() {
+    let f = Fixture::new();
+    let mismatch = f.root.join("nested-mismatch");
+    git(
+        &f.foreign,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "task/mismatch",
+            &shell_path(&mismatch),
+        ],
+    );
+    std::fs::write(
+        f.foreign.join(".git/worktrees/nested-mismatch/gitdir"),
+        format!("{}\n", shell_path(&f.scratch.join(".git"))),
+    )
+    .unwrap();
+    let out = f.write(&f.root, &mismatch.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "mismatched registration in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("registration"),
+        "{err}"
+    );
+}
+
+#[test]
+fn normal_linked_worktree_and_submodule_still_work_with_nested_check() {
+    let f = Fixture::new();
+    let source = shell_path(&f.foreign);
+    git(
+        &f.w,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &source,
+            "sub",
+        ],
+    );
+    let mut verdicts = Verdicts::default();
+    verdicts.passes(
+        "normal worktree own",
+        &f.write(&f.w, &f.w.join("README.md")),
+    );
+    verdicts.refused(
+        "normal worktree other",
+        &f.write(&f.root, &f.w.join("README.md")),
+    );
+    verdicts.passes("submodule own", &f.write(&f.w, &f.w.join("sub/README.md")));
+    verdicts.refused(
+        "submodule other",
+        &f.write(&f.root, &f.w.join("sub/README.md")),
+    );
+    verdicts.check();
+}

@@ -281,27 +281,38 @@ impl Family {
 
     /// What the `.git` marker in `dir`, no listed checkout, stands for.
     fn nested(&self, dir: &Path) -> Result<Nested, String> {
-        if let Ok(Some(repo)) = super::repo::open(dir) {
-            // A submodule's Git directory lies in the shared one.
-            return Ok(if resolved(repo.commondir())?.starts_with(&self.common) {
-                Nested::Part
-            } else {
-                Nested::Foreign
-            });
+        match super::repo::open(dir) {
+            Ok(Some(repo)) => {
+                super::repo::current_branch_name(&repo)?;
+                // A submodule's Git directory lies in the shared one.
+                Ok(if resolved(repo.commondir())?.starts_with(&self.common) {
+                    Nested::Part
+                } else {
+                    Nested::Foreign
+                })
+            }
+            Ok(None) => Ok(Nested::Part),
+            Err(error) => {
+                // A worktree folder whose registration was pruned still names
+                // an absent directory under `<common>/worktrees`. Any other
+                // unreadable marker (invalid HEAD, unreadable config, or a
+                // mismatched registration) returns its error so edit-guard
+                // refuses it at `block` instead of treating it as part of an
+                // ancestor checkout.
+                let named = crate::bounded_file::read_bounded_regular(&dir.join(".git"), 4096)
+                    .ok()
+                    .and_then(|bytes| crate::git::name::gitfile_dir(&bytes))
+                    .and_then(|named| resolved(&dir.join(named)).ok());
+                if named.is_some_and(|named| {
+                    named.starts_with(self.common.join("worktrees"))
+                        && crate::absence::cannot_exist(&named).unwrap_or(false)
+                }) {
+                    Ok(Nested::Unlisted)
+                } else {
+                    Err(error)
+                }
+            }
         }
-        // A worktree folder whose registration was pruned still names it. Any
-        // other unreadable marker proves no separate repository.
-        let named = crate::bounded_file::read_bounded_regular(&dir.join(".git"), 4096)
-            .ok()
-            .and_then(|bytes| crate::git::name::gitfile_dir(&bytes))
-            .and_then(|named| resolved(&dir.join(named)).ok());
-        Ok(
-            if named.is_some_and(|named| named.starts_with(self.common.join("worktrees"))) {
-                Nested::Unlisted
-            } else {
-                Nested::Part
-            },
-        )
     }
 
     /// The session's own checkout in this family.
