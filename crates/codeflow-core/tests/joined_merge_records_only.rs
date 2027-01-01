@@ -1175,3 +1175,227 @@ fn merge_subject_and_host_pr_reject_records_only_branch_that_merged_another_bran
         Some(ReasonKey::RecordsMerge)
     );
 }
+
+fn build_stacked_branch_fixture(
+    a_has_product: bool,
+    merge_subject: &str,
+    a_status: &str,
+) -> (Fixture, Oid, Oid) {
+    let mut fx = Fixture::new();
+    let base = setup_base(&mut fx, None, "main");
+
+    // Commit B: product work naming TSK-102.
+    fx.checkout(base);
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let b_work = fx.commit(&[base], "feat: b (TSK-102)");
+
+    // Commit A stacked directly on B.
+    fx.checkout(b_work);
+    if a_has_product {
+        fx.write("src/a.rs", "pub fn a() {}\n");
+    }
+    fx.write(
+        "project-management/tasks/TSK-101.md",
+        &task_record("TSK-101", a_status, None, "main", "notes for A"),
+    );
+    let a_reviewed = fx.commit(&[b_work], "docs(records): notes for A (TSK-101)");
+
+    fx.write(
+        "project-management/tasks/TSK-101.md",
+        &task_record("TSK-101", a_status, None, "main", &acceptance(a_reviewed)),
+    );
+    let a_head = fx.commit(&[a_reviewed], "docs(records): acceptance for A (TSK-101)");
+
+    // Main merges A's stacked branch.
+    let main_tip = fx.commit(&[base, a_head], merge_subject);
+    fx.main_at(main_tip);
+    (fx, main_tip, a_head)
+}
+
+#[test]
+fn stacked_branch_records_only_a_on_b_is_not_done_on_board_export() {
+    let (fx, _, _) = build_stacked_branch_fixture(
+        false,
+        "Merge pull request #40 from owner/task/TSK-101-a",
+        "complete",
+    );
+    let board = fx.export();
+    let task_a = board_task(&board, "TSK-101");
+    assert_eq!(
+        task_a.on_main.value,
+        OnMainValue::NotFound,
+        "board export must not credit stacked B's product file to records-only A: {:?}",
+        task_a.facts.merge_on_main
+    );
+    assert!(task_a.not_proven);
+    assert_ne!(task_a.state.as_ref().map(|s| s.value), Some(State::Done));
+    assert_eq!(
+        task_a.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::RecordsMerge)
+    );
+}
+
+#[test]
+fn stacked_branch_records_only_a_on_b_is_not_done_on_host_pr() {
+    use codeflow_core::board::doc::TestResult;
+    use codeflow_core::board::online::{BoardHost, HostAnswer, HostPr};
+
+    struct StackedPrHost(Oid, Oid);
+    impl BoardHost for StackedPrHost {
+        fn read(&self, _: &Path, _: Option<&str>) -> Result<HostAnswer, String> {
+            Ok(HostAnswer {
+                host: "github.com".into(),
+                repository: "owner/fixture".into(),
+                pull_requests: vec![HostPr {
+                    number: 40,
+                    head_branch: "task/TSK-101-a".into(),
+                    head_commit: self.1.to_string(),
+                    draft: false,
+                    merged: true,
+                    merge_commit: Some(self.0.to_string()),
+                    approved_commit: None,
+                    approved_at: None,
+                    head_checks: Some(TestResult::Passed),
+                    head_checks_at: None,
+                    head_checks_unknown: None,
+                    created_at: None,
+                    last_fix_at: Err("not read for a merged pull request".into()),
+                }],
+                main_checks: None,
+                main_checks_unknown: None,
+                full_test_check: None,
+            })
+        }
+    }
+
+    // Both when offline lookup already saw the PR merge subject (RecordsMerge)
+    // and when only the host reports the merged PR branch.
+    for merge_subject in [
+        "Merge pull request #40 from owner/task/TSK-101-a",
+        "Merge #40",
+    ] {
+        let (fx, main_tip, a_head) = build_stacked_branch_fixture(false, merge_subject, "complete");
+        let options = Options {
+            offline: false,
+            as_of: None,
+            codeflow_version: "0.0.0-fixture".to_string(),
+            codeflow_source: "0".repeat(40),
+            home: Some(fx.home.path().to_path_buf()),
+            at: None,
+        };
+        let online = export::collect_with(
+            fx.root(),
+            &options,
+            Some(&StackedPrHost(main_tip, a_head)),
+            "2026-12-26T00:00:00Z",
+        )
+        .unwrap();
+        let task_a = board_task(&online, "TSK-101");
+        assert_eq!(
+            task_a.on_main.value,
+            OnMainValue::NotFound,
+            "host_pr ({merge_subject}) must not credit stacked B's file to records-only A: {:?}",
+            task_a.facts.merge_on_main
+        );
+        assert_ne!(task_a.state.as_ref().map(|s| s.value), Some(State::Done));
+        assert_eq!(
+            task_a.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+            Some(ReasonKey::RecordsMerge)
+        );
+    }
+}
+
+#[test]
+fn stacked_branch_records_only_a_on_b_stays_open_in_status_closures() {
+    let (fx, main_tip, a_head) = build_stacked_branch_fixture(
+        false,
+        "Merge pull request #40 from owner/task/TSK-101-a",
+        "todo",
+    );
+    let a_view = fx.task_view("TSK-101");
+    let assessment =
+        TaskClosures::on_line(&fx.repo, main_tip).assess(&a_view, &|_| Ok(green_checks(a_head)));
+    assert!(
+        !matches!(assessment, Closure::Closed(_) | Closure::LandedOnLine(_)),
+        "status --closures must not close records-only A stacked on B: {assessment:?}"
+    );
+}
+
+#[test]
+fn stacked_branch_true_product_a_on_b_stays_done() {
+    use codeflow_core::board::doc::TestResult;
+    use codeflow_core::board::online::{BoardHost, HostAnswer, HostPr};
+
+    struct StackedPrHost(Oid, Oid);
+    impl BoardHost for StackedPrHost {
+        fn read(&self, _: &Path, _: Option<&str>) -> Result<HostAnswer, String> {
+            Ok(HostAnswer {
+                host: "github.com".into(),
+                repository: "owner/fixture".into(),
+                pull_requests: vec![HostPr {
+                    number: 40,
+                    head_branch: "task/TSK-101-a".into(),
+                    head_commit: self.1.to_string(),
+                    draft: false,
+                    merged: true,
+                    merge_commit: Some(self.0.to_string()),
+                    approved_commit: None,
+                    approved_at: None,
+                    head_checks: Some(TestResult::Passed),
+                    head_checks_at: None,
+                    head_checks_unknown: None,
+                    created_at: None,
+                    last_fix_at: Err("not read for a merged pull request".into()),
+                }],
+                main_checks: None,
+                main_checks_unknown: None,
+                full_test_check: None,
+            })
+        }
+    }
+
+    let (fx, main_tip, a_head) = build_stacked_branch_fixture(
+        true,
+        "Merge pull request #40 from owner/task/TSK-101-a",
+        "todo",
+    );
+    let board = fx.export();
+    assert_eq!(
+        board_task(&board, "TSK-101")
+            .state
+            .as_ref()
+            .map(|s| s.value),
+        Some(State::Done)
+    );
+
+    let options = Options {
+        offline: false,
+        as_of: None,
+        codeflow_version: "0.0.0-fixture".to_string(),
+        codeflow_source: "0".repeat(40),
+        home: Some(fx.home.path().to_path_buf()),
+        at: None,
+    };
+    let online = export::collect_with(
+        fx.root(),
+        &options,
+        Some(&StackedPrHost(main_tip, a_head)),
+        "2026-12-26T00:00:00Z",
+    )
+    .unwrap();
+    assert_eq!(
+        board_task(&online, "TSK-101")
+            .state
+            .as_ref()
+            .map(|s| s.value),
+        Some(State::Done)
+    );
+
+    let a_view = fx.task_view("TSK-101");
+    let assessment =
+        TaskClosures::on_line(&fx.repo, main_tip).assess(&a_view, &|_| Ok(green_checks(a_head)));
+    assert!(
+        matches!(assessment, Closure::Closed(_) | Closure::LandedOnLine(_)),
+        "true product A stacked on B must stay closed: {assessment:?}"
+    );
+}

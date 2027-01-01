@@ -98,11 +98,17 @@ where
     Ok(paths)
 }
 
-/// Whether any non-merge commit along `tip`'s first-parent chain before
-/// `stop(oid, &commit)` returns `true` changes a file outside
-/// `project-management/`. Merge commits on the chain are skipped.
-pub(crate) fn branch_changes_outside_records<F>(
+/// Whether `task`'s own non-merge commits along `tip`'s first-parent chain
+/// before `stop(oid, &commit)` returns `true` change a file outside
+/// `project-management/`.
+///
+/// Merge commits on the chain are skipped so another parent's product files
+/// never count for this task. Non-merge commits that name another task (and
+/// not `task`, using the same `commit_names` rule as `work_base`) stop the
+/// walk so an earlier stacked task's product files never count for `task`.
+pub(crate) fn task_branch_changes_outside_records<F>(
     repo: &Repository,
+    task: &str,
     tip: Oid,
     mut stop: F,
 ) -> Result<bool, git2::Error>
@@ -116,8 +122,14 @@ where
             return Ok(false);
         }
         let parents = history::parents(repo, &commit)?;
-        if parents.len() <= 1 && commit_changes_outside_records(repo, &commit)? {
-            return Ok(true);
+        if parents.len() <= 1 {
+            if super::record_match::commit_names_another_task(commit.message_bytes(), task) {
+                if current != tip {
+                    return Ok(false);
+                }
+            } else if commit_changes_outside_records(repo, &commit)? {
+                return Ok(true);
+            }
         }
         let Some(&first) = parents.first() else {
             return Ok(false);
@@ -126,45 +138,22 @@ where
     }
 }
 
-/// Whether `head`'s own non-merge commits (walking `head`'s first-parent
-/// chain, skipping merges, stopping at any commit that equals or is an
-/// ancestor of any commit in `stop_tips`) change a file outside
-/// `project-management/`.
-pub(crate) fn head_changes_outside_records(
+/// Whether `task`'s own non-merge commits along `tip`'s first-parent chain
+/// (skipping merges, stopping at any commit in or reachable from `stop_tips`,
+/// and stopping before any non-merge commit that names another task and not
+/// `task`) change a file outside `project-management/`.
+pub(crate) fn task_head_changes_outside_records(
     repo: &Repository,
-    head: Oid,
+    task: &str,
+    tip: Oid,
     stop_tips: &[Oid],
 ) -> Result<bool, git2::Error> {
-    branch_changes_outside_records(repo, head, |oid, _| {
-        for &tip in stop_tips {
-            if oid == tip || history::descendant_of(repo, tip, oid)? {
+    task_branch_changes_outside_records(repo, task, tip, |oid, _| {
+        for &stop in stop_tips {
+            if oid == stop || history::descendant_of(repo, stop, oid)? {
                 return Ok(true);
             }
         }
         Ok(false)
     })
-}
-
-/// Whether a single-task landing commit `commit` brings non-record work from
-/// the task's own non-merge commits:
-/// - For a non-merge commit (direct or squash): `commit` itself must change at
-///   least one file outside `project-management/`.
-/// - For a 2-parent merge commit `[first, second]`: the merged branch `second`
-///   must have at least one non-merge commit along its first-parent chain back
-///   to `first` (skipping merges) that changes a file outside
-///   `project-management/`.
-/// - For a merge of more than two parents (octopus / joined merge): returns
-///   `Ok(false)`, since a multi-branch merge never counts as one task's own
-///   work.
-pub(crate) fn landing_changes_outside_records(
-    repo: &Repository,
-    commit: Oid,
-) -> Result<bool, git2::Error> {
-    let obj = repo.find_commit(commit)?;
-    let parents = history::parents(repo, &obj)?;
-    match parents.as_slice() {
-        [] | [_] => commit_changes_outside_records(repo, &obj),
-        [first, second] => head_changes_outside_records(repo, *second, &[*first]),
-        _ => Ok(false),
-    }
 }

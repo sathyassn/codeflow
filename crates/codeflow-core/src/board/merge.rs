@@ -389,9 +389,33 @@ impl MergeIndex {
         witness: Option<Oid>,
     ) -> Result<(), git2::Error> {
         // The work is the matched commit when the landing brought it in,
-        // else the landing itself.
+        // else the landing itself. Judge the task's own branch tip (second
+        // parent for a 2-parent merge) with the shared rule.
         let work = witness.unwrap_or(self.landings[position].commit);
-        if !crate::workgraph::own_work::landing_changes_outside_records(repo, work)? {
+        let work_obj = repo.find_commit(work)?;
+        let work_parents = history::parents(repo, &work_obj)?;
+        let has_own_work = match work_parents.as_slice() {
+            [] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                work,
+                &[],
+            )?,
+            [first] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                work,
+                &[*first],
+            )?,
+            [first, second] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                *second,
+                &[*first],
+            )?,
+            _ => false,
+        };
+        if !has_own_work {
             if self.by_task.contains_key(task) {
                 return Ok(());
             }
@@ -528,18 +552,13 @@ impl MergeIndex {
         if changes_only_records(repo, landing)? {
             return Ok(true);
         }
-        let has_work = crate::workgraph::own_work::branch_changes_outside_records(
+        let has_work = crate::workgraph::own_work::task_branch_changes_outside_records(
             repo,
+            task,
             oid,
-            |current, commit| {
-                if self.first_parent.contains(&current)
-                    || self.brought_by.get(&current) != Some(&position)
-                {
-                    return Ok(true);
-                }
-                Ok(current != oid
-                    && squash_task(&first_line(commit.message_bytes()))
-                        .is_some_and(|(other, _)| other != task))
+            |current, _| {
+                Ok(self.first_parent.contains(&current)
+                    || self.brought_by.get(&current) != Some(&position))
             },
         )?;
         Ok(!has_work)

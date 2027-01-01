@@ -1028,13 +1028,14 @@ pub fn apply_to_tasks(
         let Some(input) = tasks.get_mut(&id) else {
             continue;
         };
-        apply_merge(input, &prs, index);
+        apply_merge(&id, input, &prs, index);
         apply_approval(input, &prs);
         apply_full_test(input, &prs, answer.full_test_check.as_deref());
     }
 }
 
 fn apply_merge(
+    task: &str,
     input: &mut TaskInput,
     prs: &[&HostPr],
     index: Option<(&git2::Repository, &MergeIndex)>,
@@ -1042,6 +1043,13 @@ fn apply_merge(
     if matches!(input.lookup, Lookup::Found(_)) {
         return;
     }
+    let lookup_records_only = matches!(
+        input.lookup,
+        Lookup::NotProven {
+            key: ReasonKey::RecordsMerge,
+            ..
+        }
+    );
     let mut behind = None;
     for pr in prs.iter().filter(|pr| pr.merged) {
         let Some(commit) = pr.merge_commit.as_deref() else {
@@ -1058,14 +1066,42 @@ fn apply_merge(
         });
         match landing {
             Some((repo, oid, mut found)) => {
-                // The same check of the work as offline: a merge whose task's
-                // own non-merge commits change only records proves nothing.
-                match crate::workgraph::own_work::landing_changes_outside_records(repo, oid) {
-                    Ok(true) => {
+                // The same check of the work as offline: judge the task's own
+                // branch tip (the merge's second parent) with the shared rule,
+                // and never turn a `RecordsMerge` lookup back into `Found`.
+                let own_work = repo.find_commit(oid).and_then(|commit| {
+                    let parents = crate::workgraph::history::parents(repo, &commit)?;
+                    match parents.as_slice() {
+                        [] => crate::workgraph::own_work::task_head_changes_outside_records(
+                            repo,
+                            task,
+                            oid,
+                            &[],
+                        ),
+                        [first] => crate::workgraph::own_work::task_head_changes_outside_records(
+                            repo,
+                            task,
+                            oid,
+                            &[*first],
+                        ),
+                        [first, second] => {
+                            crate::workgraph::own_work::task_head_changes_outside_records(
+                                repo,
+                                task,
+                                *second,
+                                &[*first],
+                            )
+                        }
+                        _ => Ok(false),
+                    }
+                });
+                match own_work {
+                    Ok(true) if !lookup_records_only => {
                         found.pr = Some(pr.number);
                         input.lookup = Lookup::Found(found);
                         return;
                     }
+                    Ok(true) => {}
                     Ok(false) => {
                         input.lookup = Lookup::NotProven {
                             key: ReasonKey::RecordsMerge,
@@ -1479,7 +1515,7 @@ mod tests {
             merge_commit: Some(A.to_string()),
             ..open(7, "task/TSK-1-x", B, None, None)
         };
-        apply_merge(&mut task, &[&merged], None);
+        apply_merge("TSK-1", &mut task, &[&merged], None);
         assert!(matches!(task.lookup, Lookup::Unknown(_)));
     }
 

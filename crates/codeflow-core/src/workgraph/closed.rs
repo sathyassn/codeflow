@@ -189,9 +189,9 @@ impl<'repo> TaskClosures<'repo> {
             None => None,
         };
         let exact_source = witness == landing || exact_head == Some(source);
-        self.check_transport(&land_commit, source, exact_source, true)?;
+        self.check_transport(&land_commit, source, exact_source, Some(&task.id))?;
         if let Some(head) = exact_head.filter(|head| *head != source) {
-            self.check_transport(&land_commit, head, true, false)?;
+            self.check_transport(&land_commit, head, true, None)?;
         }
         let result = ClosureResult {
             landing: candidate.clone(),
@@ -321,19 +321,25 @@ impl<'repo> TaskClosures<'repo> {
         landing: &git2::Commit<'_>,
         source: Oid,
         exact: bool,
-        require_own_work: bool,
+        own_work_task: Option<&str>,
     ) -> Result<(), String> {
         let parent =
             history::parent_id(self.repo, landing, 0).map_err(|error| error.to_string())?;
         let base =
             history::merge_base(self.repo, source, parent).map_err(|error| error.to_string())?;
-        if require_own_work
-            && !super::own_work::head_changes_outside_records(self.repo, source, &[base])
-                .map_err(|error| error.to_string())?
-        {
-            return Err(
-                "the reviewed task change modifies only files under project-management/".into(),
-            );
+        if let Some(task_id) = own_work_task {
+            if !super::own_work::task_head_changes_outside_records(
+                self.repo,
+                task_id,
+                source,
+                &[base],
+            )
+            .map_err(|error| error.to_string())?
+            {
+                return Err(
+                    "the reviewed task change modifies only files under project-management/".into(),
+                );
+            }
         }
         let carries = if exact {
             carries_exact_reviewed_patch(self.repo, base, source, landing.id())
@@ -772,11 +778,11 @@ mod tests {
 
         // The batch head itself passes the exact check.
         assert!(closures
-            .check_transport(&land_commit, batch_head, true, false)
+            .check_transport(&land_commit, batch_head, true, None)
             .is_ok());
         // The task's own records-only source MUST still be refused!
         let err = closures
-            .check_transport(&land_commit, a_source, false, true)
+            .check_transport(&land_commit, a_source, false, Some("TSK-101"))
             .unwrap_err();
         assert!(
             err.contains("project-management"),

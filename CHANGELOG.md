@@ -347,6 +347,12 @@ defaults to blocking in new projects while existing projects keep theirs.
   `codeflow integrate` resets a worktree can be overwritten, and
   `codeflow integrate` can overwrite an ignored file whose name begins with a
   line break. These last three are the same in 4.3.1.
+  One squash commit that holds two tasks' files counts for the task it names
+  last, so the board and closure check can show that task as landed from the
+  other task's files; look at the task's own commits before closing.
+  An earlier commit that names no task counts for the task whose branch it
+  stands on, so the board, closure check and `work settle` can show that task
+  as landed from those files; look at the task's own commits before closing.
 
 <!-- codeflow:release-impact patch -->
 - **Before changing a name, guide or skill, find the tests that refer to it.**

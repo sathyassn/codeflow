@@ -365,6 +365,19 @@ fn ascii_view(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// Whether a commit message explicitly names another task (`TSK-...`) and
+/// not `task_id`, using the same `commit_names` rule that `work_base` uses.
+/// Non-task ids (such as epics) never stop at a task commit.
+pub(crate) fn commit_names_another_task(message_bytes: &[u8], task_id: &str) -> bool {
+    if !task_id.starts_with("TSK-") {
+        return false;
+    }
+    let names = commit_names(&ascii_view(message_bytes));
+    !names.is_empty()
+        && names.iter().any(|(id, _, _)| id.starts_with("TSK-"))
+        && !names.iter().any(|(id, _, _)| id == task_id)
+}
+
 /// The ids a commit message names, each with how; a revert names nothing.
 fn commit_names(message: &str) -> Vec<(String, NamedBy, Option<String>)> {
     if reverted(message).is_some() {
@@ -549,11 +562,7 @@ fn read_history(
         if names.is_empty() {
             continue;
         }
-        if !super::own_work::landing_changes_outside_records(repo, oid)
-            .map_err(|e| e.to_string())?
-        {
-            continue;
-        }
+        let parents = history::parents(repo, &commit).map_err(|e| e.to_string())?;
         let subject = subject_of(&message).to_string();
         let pr = pull_request(&subject);
         let day = day_of(&commit);
@@ -561,6 +570,23 @@ fn read_history(
         for (id, named_by, branch) in names {
             let id = resolve(&id, records);
             if !seen.insert(id.clone()) {
+                continue;
+            }
+            let has_own_work = match parents.as_slice() {
+                [] => super::own_work::task_head_changes_outside_records(repo, &id, oid, &[]),
+                [first] => {
+                    super::own_work::task_head_changes_outside_records(repo, &id, oid, &[*first])
+                }
+                [first, second] => super::own_work::task_head_changes_outside_records(
+                    repo,
+                    &id,
+                    *second,
+                    &[*first],
+                ),
+                _ => Ok(false),
+            }
+            .map_err(|e| e.to_string())?;
+            if !has_own_work {
                 continue;
             }
             evidence.proofs.entry(id).or_default().push((
@@ -1157,6 +1183,7 @@ fn own_work(
     if reviewed_parents.len() > 1 {
         return own_work_merge(
             repo,
+            claim.id,
             reviewed_commit,
             &reviewed_parents,
             base,
@@ -1183,6 +1210,7 @@ fn own_work(
 #[allow(clippy::too_many_arguments)]
 fn own_work_merge(
     repo: &Repository,
+    task_id: &str,
     reviewed_commit: &git2::Commit<'_>,
     reviewed_parents: &[Oid],
     base: Option<Oid>,
@@ -1229,8 +1257,12 @@ fn own_work_merge(
     if reviewed_parents.len() == 2 && names_it(reviewed_commit) {
         let first = reviewed_parents[0];
         let second = reviewed_parents[1];
-        let side_paths = super::own_work::branch_non_record_paths(repo, second, |cur, _| {
-            Ok(Some(cur) == base || cur == first || history::descendant_of(repo, first, cur)?)
+        let side_paths = super::own_work::branch_non_record_paths(repo, second, |cur, commit| {
+            Ok(Some(cur) == base
+                || cur == first
+                || history::descendant_of(repo, first, cur)?
+                || (history::parents(repo, commit)?.len() <= 1
+                    && commit_names_another_task(commit.message_bytes(), task_id)))
         })
         .map_err(|e| e.to_string())?;
         for path in side_paths {
@@ -1272,14 +1304,8 @@ fn own_work_chain(
             break;
         }
         let commit = repo.find_commit(current).map_err(|e| e.to_string())?;
-        if current != reviewed {
-            let names = commit_names(&ascii_view(commit.message_bytes()));
-            let names_other_task = !names.is_empty()
-                && names.iter().any(|(id, _, _)| id.starts_with("TSK-"))
-                && !names.iter().any(|(id, _, _)| id == claim.id);
-            if names_other_task {
-                break;
-            }
+        if current != reviewed && commit_names_another_task(commit.message_bytes(), claim.id) {
+            break;
         }
         let parents = history::parents(repo, &commit).map_err(|e| e.to_string())?;
         if parents.len() <= 1 {
@@ -1434,11 +1460,7 @@ fn work_base(
             break;
         }
         let commit = repo.find_commit(oid).map_err(|e| e.to_string())?;
-        let names = commit_names(&ascii_view(commit.message_bytes()));
-        let names_other_task = !names.is_empty()
-            && names.iter().any(|(id, _, _)| id.starts_with("TSK-"))
-            && !names.iter().any(|(id, _, _)| id == task_id);
-        if names_other_task {
+        if commit_names_another_task(commit.message_bytes(), task_id) {
             base = Some(oid);
             break;
         }
@@ -2309,15 +2331,15 @@ fn merged_evidence(
                 stop_tips.push(other);
             }
         }
-        if !super::own_work::head_changes_outside_records(repo, head, &stop_tips)
-            .map_err(|e| e.to_string())?
-        {
-            continue;
-        }
         let head_commit = repo.find_commit(head).map_err(|e| e.to_string())?;
         let day = day_of(&head_commit);
         for id in ids_in(name) {
             let id = resolve(&id, records);
+            if !super::own_work::task_head_changes_outside_records(repo, &id, head, &stop_tips)
+                .map_err(|e| e.to_string())?
+            {
+                continue;
+            }
             let proofs = evidence.proofs.entry(id).or_default();
             if proofs
                 .iter()
