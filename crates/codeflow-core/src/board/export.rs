@@ -536,34 +536,64 @@ fn holds_refusal(body: &str) -> bool {
         .any(|parsed| parsed.verdict != "approved")
 }
 
+/// When a `run.json` file was written on this machine: epoch seconds and
+/// sub-second nanoseconds. Full precision orders two runs written in the
+/// same second; `secs` goes into the board's UTC timestamp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct WrittenTime {
+    secs: i64,
+    nanos: u32,
+}
+
 /// Full test runs readable on this machine, keyed by revision.
 /// CHECK: `testing::delivery::durable_relative` is `pub`; run.json fields
 /// `revision`, `mode`, `passed`, `complete`, `outcomes[].name/state`.
 struct GateRuns {
     /// Revision -> its full runs: the run folder, `run.json`, and when that
-    /// file was written on this machine (epoch seconds; the record holds no
-    /// time of its own).
+    /// file was written on this machine (the record holds no time of its
+    /// own).
     by_revision: BTreeMap<String, Vec<GateRun>>,
     /// Run folders whose `run.json` exists but cannot be read: the folder,
     /// when it was written if that can be read, and a fixed reason. Their
     /// revision is not known, so each may be the newest run of any commit.
-    unread: Vec<(String, Option<i64>, String)>,
+    unread: Vec<(String, Option<WrittenTime>, String)>,
     unreadable: Option<String>,
 }
 
 /// One full run: its folder, its `run.json`, and when that file was
 /// written.
-type GateRun = (String, serde_json::Value, Option<i64>);
+type GateRun = (String, serde_json::Value, Option<WrittenTime>);
 
 /// The most run folders read from the `CodeFlow` home.
 const RUN_FOLDER_LIMIT: usize = 100_000;
 
 impl GateRuns {
-    /// The newest readable full run of `revision`. `Err` when a run whose
-    /// record cannot be read may be newer, so an older green run never
-    /// stands for it.
+    /// The newest readable full run of `revision`, by write time (never by
+    /// folder name, which is a random UUID). `Err` when any readable run of
+    /// `revision` has no write time, when two runs share the latest write
+    /// time and cannot be ordered, or when an unreadable run may be newer,
+    /// so an older green run never stands for a newer or unordered one.
     fn newest(&self, revision: &str) -> Option<Result<&GateRun, String>> {
-        let run = self.by_revision.get(revision)?.last()?;
+        let list = self.by_revision.get(revision)?;
+        if list.is_empty() {
+            return None;
+        }
+        if let Some((folder, _, None)) = list.iter().find(|(_, _, written)| written.is_none()) {
+            return Some(Err(format!(
+                "the run record in {folder} under the CodeFlow home has no write time, so the newest run of {revision} is not known"
+            )));
+        }
+        let latest_time = list.iter().filter_map(|(_, _, written)| *written).max()?;
+        let mut latest = list
+            .iter()
+            .filter(|(_, _, written)| *written == Some(latest_time));
+        let run = latest.next()?;
+        if let Some(other) = latest.next() {
+            return Some(Err(format!(
+                "two full runs of {revision} under the CodeFlow home ({} and {}) have the same write time, so the newest run is not known",
+                run.0, other.0
+            )));
+        }
         let newer = self
             .unread
             .iter()
@@ -581,14 +611,18 @@ impl GateRuns {
     }
 }
 
-/// The seconds since the epoch at which `metadata` says its file was
-/// written.
-fn written_at(metadata: &std::fs::Metadata) -> Option<i64> {
-    metadata
+/// The write time `metadata` says its file has, since the UNIX epoch.
+fn written_at(metadata: &std::fs::Metadata) -> Option<WrittenTime> {
+    let age = metadata
         .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|age| i64::try_from(age.as_secs()).ok())
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    let secs = i64::try_from(age.as_secs()).ok()?;
+    Some(WrittenTime {
+        secs,
+        nanos: age.subsec_nanos(),
+    })
 }
 
 /// The folder under `home` that holds this repository's durable full runs,
@@ -1220,8 +1254,8 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                         result: run_result(value),
                         run: run.clone(),
                         time: match written {
-                            Some(seconds) => known(
-                                secs(*seconds),
+                            Some(time) => known(
+                                secs(time.secs),
                                 &format!("run:{run}"),
                                 Visibility::ThisMachine,
                             ),
@@ -1880,6 +1914,80 @@ fn release_tags(repo: &Repository, index: Option<&MergeIndex>) -> Result<Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_runs_newest_orders_by_write_time_and_refuses_missing_or_tied_times() {
+        let rev = "a".repeat(40);
+        let mk = |passed: bool| {
+            serde_json::json!({
+                "mode": "full",
+                "revision": rev,
+                "passed": passed,
+                "complete": true,
+                "clean": true,
+                "outcomes": [],
+            })
+        };
+        let t = |secs: i64| Some(WrittenTime { secs, nanos: 0 });
+
+        // Newer failed run in an earlier-sorting folder beats older green run.
+        let mut runs = GateRuns {
+            by_revision: BTreeMap::from([(
+                rev.clone(),
+                vec![
+                    ("0000-new-red".into(), mk(false), t(200)),
+                    ("ffff-old-green".into(), mk(true), t(100)),
+                ],
+            )]),
+            unread: Vec::new(),
+            unreadable: None,
+        };
+        let picked = runs.newest(&rev).unwrap().unwrap();
+        assert_eq!(picked.0, "0000-new-red");
+        assert_eq!(picked.1["passed"], false);
+
+        // Two older runs tied, one strictly newer run: the strictly newer wins.
+        runs.by_revision
+            .get_mut(&rev)
+            .unwrap()
+            .push(("aaaa-older-tie".into(), mk(true), t(100)));
+        let picked = runs.newest(&rev).unwrap().unwrap();
+        assert_eq!(picked.0, "0000-new-red");
+
+        // Two runs sharing the latest write time cannot be ordered: unknown.
+        runs.by_revision
+            .get_mut(&rev)
+            .unwrap()
+            .push(("bbbb-tie-green".into(), mk(true), t(200)));
+        let err = runs.newest(&rev).unwrap().unwrap_err();
+        assert!(err.contains("same write time"), "{err}");
+
+        // Any readable run without a write time makes the newest unknown.
+        let missing_time = GateRuns {
+            by_revision: BTreeMap::from([(
+                rev.clone(),
+                vec![
+                    ("0000-no-time".into(), mk(false), None),
+                    ("ffff-with-time".into(), mk(true), t(200)),
+                ],
+            )]),
+            unread: Vec::new(),
+            unreadable: None,
+        };
+        let err = missing_time.newest(&rev).unwrap().unwrap_err();
+        assert!(err.contains("no write time"), "{err}");
+
+        let single_missing = GateRuns {
+            by_revision: BTreeMap::from([(
+                rev.clone(),
+                vec![("0000-no-time".into(), mk(true), None)],
+            )]),
+            unread: Vec::new(),
+            unreadable: None,
+        };
+        let err = single_missing.newest(&rev).unwrap().unwrap_err();
+        assert!(err.contains("no write time"), "{err}");
+    }
 
     #[test]
     fn a_run_with_uncommitted_changes_proves_no_target_on_main() {
