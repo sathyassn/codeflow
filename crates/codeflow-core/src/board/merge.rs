@@ -139,22 +139,6 @@ pub fn reverted_commit(message: &[u8]) -> Option<Oid> {
     Oid::from_str(&found[1]).ok()
 }
 
-/// Whether the tree diff from `old` to `new` touches no file outside
-/// `project-management/` (including an empty diff).
-fn diff_only_records(
-    repo: &Repository,
-    old: &git2::Tree<'_>,
-    new: &git2::Tree<'_>,
-) -> Result<bool, git2::Error> {
-    let diff = repo.diff_tree_to_tree(Some(old), Some(new), None)?;
-    Ok(diff.deltas().all(|delta| {
-        [delta.old_file().path(), delta.new_file().path()]
-            .into_iter()
-            .flatten()
-            .all(|path| path.starts_with("project-management"))
-    }))
-}
-
 /// Whether `commit` changes, against its first parent, at least one file
 /// and only files under `project-management/`. A commit without a parent
 /// changes more than records. An error means it could not be read.
@@ -407,7 +391,7 @@ impl MergeIndex {
         // The work is the matched commit when the landing brought it in,
         // else the landing itself.
         let work = witness.unwrap_or(self.landings[position].commit);
-        if changes_only_records(repo, work)? {
+        if !crate::workgraph::own_work::landing_changes_outside_records(repo, work)? {
             if self.by_task.contains_key(task) {
                 return Ok(());
             }
@@ -544,32 +528,21 @@ impl MergeIndex {
         if changes_only_records(repo, landing)? {
             return Ok(true);
         }
-        let mut current = oid;
-        loop {
-            if self.first_parent.contains(&current)
-                || self.brought_by.get(&current) != Some(&position)
-            {
-                return Ok(true);
-            }
-            let commit = repo.find_commit(current)?;
-            let parents = history::parents(repo, &commit)?;
-            let Some(&first) = parents.first() else {
-                return Ok(false);
-            };
-            if parents.len() == 1 {
-                if current != oid
-                    && squash_task(&first_line(commit.message_bytes()))
-                        .is_some_and(|(other, _)| other != task)
+        let has_work = crate::workgraph::own_work::branch_changes_outside_records(
+            repo,
+            oid,
+            |current, commit| {
+                if self.first_parent.contains(&current)
+                    || self.brought_by.get(&current) != Some(&position)
                 {
                     return Ok(true);
                 }
-                let parent_tree = repo.find_commit(first)?.tree()?;
-                if !diff_only_records(repo, &parent_tree, &commit.tree()?)? {
-                    return Ok(false);
-                }
-            }
-            current = first;
-        }
+                Ok(current != oid
+                    && squash_task(&first_line(commit.message_bytes()))
+                        .is_some_and(|(other, _)| other != task))
+            },
+        )?;
+        Ok(!has_work)
     }
 
     /// The merge of a task, trying the subject rules, then the branch head,

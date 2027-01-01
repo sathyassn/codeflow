@@ -189,9 +189,9 @@ impl<'repo> TaskClosures<'repo> {
             None => None,
         };
         let exact_source = witness == landing || exact_head == Some(source);
-        self.check_transport(&land_commit, source, exact_source)?;
+        self.check_transport(&land_commit, source, exact_source, true)?;
         if let Some(head) = exact_head.filter(|head| *head != source) {
-            self.check_transport(&land_commit, head, true)?;
+            self.check_transport(&land_commit, head, true, false)?;
         }
         let result = ClosureResult {
             landing: candidate.clone(),
@@ -321,11 +321,20 @@ impl<'repo> TaskClosures<'repo> {
         landing: &git2::Commit<'_>,
         source: Oid,
         exact: bool,
+        require_own_work: bool,
     ) -> Result<(), String> {
         let parent =
             history::parent_id(self.repo, landing, 0).map_err(|error| error.to_string())?;
         let base =
             history::merge_base(self.repo, source, parent).map_err(|error| error.to_string())?;
+        if require_own_work
+            && !super::own_work::head_changes_outside_records(self.repo, source, &[base])
+                .map_err(|error| error.to_string())?
+        {
+            return Err(
+                "the reviewed task change modifies only files under project-management/".into(),
+            );
+        }
         let carries = if exact {
             carries_exact_reviewed_patch(self.repo, base, source, landing.id())
         } else {
@@ -687,5 +696,91 @@ mod tests {
             TaskClosures::new(&repo, landing, true).assess(&record, &|_| Ok(cleared.clone())),
             Closure::Closed(_)
         ));
+    }
+
+    #[test]
+    fn check_transport_refuses_records_only_source_even_when_batch_head_is_exact() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, base) = crate::git::repo_with_tree(
+            dir.path(),
+            &[(PATH.as_bytes(), OPEN.as_bytes()), (b"file", b"before")],
+        );
+        let sig = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+        let base_commit = repo.find_commit(base).unwrap();
+        let base_tree = base_commit.tree().unwrap();
+
+        // Task A source commit: changes only project-management/notes-a.md.
+        let mut pm_builder = repo
+            .treebuilder(Some(
+                &base_tree
+                    .get_name("project-management")
+                    .unwrap()
+                    .to_object(&repo)
+                    .unwrap()
+                    .peel_to_tree()
+                    .unwrap(),
+            ))
+            .unwrap();
+        pm_builder
+            .insert("notes-a.md", repo.blob(b"notes only\n").unwrap(), 0o100_644)
+            .unwrap();
+        let pm_tree_oid = pm_builder.write().unwrap();
+        let mut a_builder = repo.treebuilder(Some(&base_tree)).unwrap();
+        a_builder
+            .insert("project-management", pm_tree_oid, 0o040_000)
+            .unwrap();
+        let a_tree = repo.find_tree(a_builder.write().unwrap()).unwrap();
+        let a_source = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "docs(plan): notes",
+                &a_tree,
+                &[&base_commit],
+            )
+            .unwrap();
+
+        // Batch head adds product file `file` alongside A's notes.
+        let mut batch_builder = repo.treebuilder(Some(&a_tree)).unwrap();
+        batch_builder
+            .insert("file", repo.blob(b"from B").unwrap(), 0o100_644)
+            .unwrap();
+        let batch_tree = repo.find_tree(batch_builder.write().unwrap()).unwrap();
+        let batch_head = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "feat: batch head",
+                &batch_tree,
+                &[&repo.find_commit(a_source).unwrap()],
+            )
+            .unwrap();
+        let landing = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "Merge pull request #50 from owner/batch/ab",
+                &batch_tree,
+                &[&base_commit, &repo.find_commit(batch_head).unwrap()],
+            )
+            .unwrap();
+        let land_commit = repo.find_commit(landing).unwrap();
+        let closures = TaskClosures::new(&repo, landing, true);
+
+        // The batch head itself passes the exact check.
+        assert!(closures
+            .check_transport(&land_commit, batch_head, true, false)
+            .is_ok());
+        // The task's own records-only source MUST still be refused!
+        let err = closures
+            .check_transport(&land_commit, a_source, false, true)
+            .unwrap_err();
+        assert!(
+            err.contains("project-management"),
+            "expected records-only refusal on task source, got: {err}"
+        );
     }
 }

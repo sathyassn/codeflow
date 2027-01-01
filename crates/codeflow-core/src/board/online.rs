@@ -1058,15 +1058,15 @@ fn apply_merge(
         });
         match landing {
             Some((repo, oid, mut found)) => {
-                // The same check of the work as offline: a merge that
-                // changes only records proves nothing.
-                match super::merge::changes_only_records(repo, oid) {
-                    Ok(false) => {
+                // The same check of the work as offline: a merge whose task's
+                // own non-merge commits change only records proves nothing.
+                match crate::workgraph::own_work::landing_changes_outside_records(repo, oid) {
+                    Ok(true) => {
                         found.pr = Some(pr.number);
                         input.lookup = Lookup::Found(found);
                         return;
                     }
-                    Ok(true) => {
+                    Ok(false) => {
                         input.lookup = Lookup::NotProven {
                             key: ReasonKey::RecordsMerge,
                             detail: format!(

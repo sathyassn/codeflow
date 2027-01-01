@@ -968,3 +968,209 @@ fn true_product_task_a_taken_back_later_is_not_done() {
         listing.to_close
     );
 }
+
+// ===========================================================================
+// Pieces 1, 2 & fifth place: own_work on batch merge, landing_notes before
+// commit, and merge_subject / host_pr when a records-only task branch merged
+// another branch's product files.
+// ===========================================================================
+
+#[test]
+fn work_settle_refuses_batch_merge_as_reviewed_commit_for_records_only_a() {
+    // Piece 1 (`record_match.rs:1135`): open TSK-101 names the batch merge M
+    // as `reviewed`. M merges TSK-101's records-only branch (which has a
+    // commit naming TSK-101) together with TSK-102's product branch (`src/b.rs`).
+    let mut fx = Fixture::new();
+    let base = setup_base(&mut fx, None, "main");
+
+    // Task A branch: changes only project-management/, names TSK-101 in message.
+    fx.checkout(base);
+    fx.write("project-management/notes-a.md", "notes only\n");
+    let a_head = fx.commit(&[base], "docs(plan): notes (TSK-101)");
+
+    // Task B branch: changes product file src/b.rs.
+    fx.checkout(base);
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let b_head = fx.commit(&[base], "feat(b): product code (TSK-102)");
+
+    // Batch merge M on main bringing both A and B in one octopus merge commit.
+    fx.checkout(base);
+    fx.write("project-management/notes-a.md", "notes only\n");
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let batch_merge = fx.commit(
+        &[base, a_head, b_head],
+        "Merge branches 'task/TSK-101-a' and 'task/TSK-102-b'",
+    );
+
+    // Later records commit on main sets TSK-101's acceptance block `reviewed: M`.
+    fx.checkout(batch_merge);
+    fx.write(
+        "project-management/tasks/TSK-101.md",
+        &task_record("TSK-101", "todo", None, "main", &acceptance(batch_merge)),
+    );
+    let main_tip = fx.commit(&[batch_merge], "docs(records): point A at batch merge");
+    fx.main_at(main_tip);
+
+    let listing = record_match::list_at(&fx.repo, "main", main_tip, true).unwrap();
+    assert!(
+        !listing.to_close.iter().any(|e| e.id == "TSK-101"),
+        "work settle must not close records-only A when reviewed points at batch merge M: {:?}",
+        listing.to_close
+    );
+}
+
+#[test]
+fn landing_notes_does_not_name_records_only_branch_in_joined_merge() {
+    // Piece 1 (`record_match.rs:2054` / `merged_evidence`): before a joined
+    // merge is committed, `landing_notes` must not report a records-only
+    // branch as having landed product work just because a sibling branch in
+    // the same merge changed product files.
+    let mut fx = Fixture::new();
+    let base = setup_base(&mut fx, None, "main");
+
+    // Task A branch: changes only its record.
+    fx.checkout(base);
+    fx.write("project-management/notes-a.md", "notes only\n");
+    let a_head = fx.commit(&[base], "docs(plan): notes");
+
+    // Task B branch: changes product file src/b.rs.
+    fx.checkout(base);
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let b_head = fx.commit(&[base], "feat(b): product code");
+
+    // Checkout main at base, stage the combined tree of both branches (as git
+    // does during an in-progress octopus merge before the merge commit).
+    fx.main_at(base);
+    fx.write("project-management/notes-a.md", "notes only\n");
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let mut index = fx.repo.index().unwrap();
+    index
+        .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+
+    let merge = record_match::Merge {
+        heads: vec![a_head, b_head],
+        names: vec!["task/TSK-101-a".into(), "task/TSK-102-b".into()],
+    };
+    let notes = record_match::landing_notes(fx.root(), &merge)
+        .unwrap()
+        .expect("merge into main produces landing notes");
+    assert!(
+        notes.iter().any(|line| line.starts_with("TSK-102:")),
+        "real product branch TSK-102 must be named in landing notes: {notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|line| line.starts_with("TSK-101:")),
+        "records-only branch TSK-101 must not be named via B's files: {notes:?}"
+    );
+}
+
+#[test]
+fn merge_subject_and_host_pr_reject_records_only_branch_that_merged_another_branch() {
+    // Fifth place (`board/merge.rs` `record` + `board/online.rs` `apply_merge`):
+    // task A's branch edits only records, merges B's product branch into A,
+    // and then merges into main as `Merge pull request #40 from owner/task/TSK-101-a`.
+    // A's own non-merge commits never touched any file outside project-management/.
+    use codeflow_core::board::doc::TestResult;
+    use codeflow_core::board::online::{BoardHost, HostAnswer, HostPr};
+
+    let mut fx = Fixture::new();
+    let base = setup_base(&mut fx, None, "main");
+
+    // Task A: edits only its record.
+    fx.checkout(base);
+    fx.write(
+        "project-management/tasks/TSK-101.md",
+        &task_record("TSK-101", "complete", None, "main", "notes only"),
+    );
+    let a_notes = fx.commit(&[base], "docs(records): notes for A");
+
+    // Task B: edits product file src/b.rs.
+    fx.checkout(base);
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let b_work = fx.commit(&[base], "feat(b): real product work (TSK-102)");
+
+    // A merges B into A's branch, then lands on main under A's PR branch name.
+    fx.checkout(a_notes);
+    fx.write("src/b.rs", "pub fn b() {}\n");
+    let a_merged_b = fx.commit(
+        &[a_notes, b_work],
+        "Merge branch 'task/TSK-102-b' into task/TSK-101-a",
+    );
+    let main_tip = fx.commit(
+        &[base, a_merged_b],
+        "Merge pull request #40 from owner/task/TSK-101-a",
+    );
+    fx.main_at(main_tip);
+
+    // Offline board export (`MergeSubject` via `record`): A must NOT be proven.
+    let board = fx.export();
+    let task_a = board_task(&board, "TSK-101");
+    assert_eq!(
+        task_a.on_main.value,
+        OnMainValue::NotFound,
+        "merge_subject must not credit another branch's merged files to records-only A: {:?}",
+        task_a.facts.merge_on_main
+    );
+    assert!(task_a.not_proven);
+    assert_eq!(
+        task_a.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::RecordsMerge)
+    );
+
+    // Online board export (`HostPr` via `online::apply_merge`): same refusal.
+    struct PrHost(Oid, Oid);
+    impl BoardHost for PrHost {
+        fn read(&self, _: &Path, _: Option<&str>) -> Result<HostAnswer, String> {
+            Ok(HostAnswer {
+                host: "github.com".into(),
+                repository: "owner/fixture".into(),
+                pull_requests: vec![HostPr {
+                    number: 40,
+                    head_branch: "task/TSK-101-a".into(),
+                    head_commit: self.1.to_string(),
+                    draft: false,
+                    merged: true,
+                    merge_commit: Some(self.0.to_string()),
+                    approved_commit: None,
+                    approved_at: None,
+                    head_checks: Some(TestResult::Passed),
+                    head_checks_at: None,
+                    head_checks_unknown: None,
+                    created_at: None,
+                    last_fix_at: Err("not read for a merged pull request".into()),
+                }],
+                main_checks: None,
+                main_checks_unknown: None,
+                full_test_check: None,
+            })
+        }
+    }
+    let options = Options {
+        offline: false,
+        as_of: None,
+        codeflow_version: "0.0.0-fixture".to_string(),
+        codeflow_source: "0".repeat(40),
+        home: Some(fx.home.path().to_path_buf()),
+        at: None,
+    };
+    let online = export::collect_with(
+        fx.root(),
+        &options,
+        Some(&PrHost(main_tip, a_merged_b)),
+        "2026-12-26T00:00:00Z",
+    )
+    .unwrap();
+    let online_a = board_task(&online, "TSK-101");
+    assert_eq!(
+        online_a.on_main.value,
+        OnMainValue::NotFound,
+        "host_pr must not credit another branch's merged files to records-only A: {:?}",
+        online_a.facts.merge_on_main
+    );
+    assert_eq!(
+        online_a.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::RecordsMerge)
+    );
+}
