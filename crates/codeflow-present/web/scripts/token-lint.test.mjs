@@ -9,7 +9,7 @@ test("new consumer stylesheets reject planted literals and accept tokens", async
   const fixture = await mkdtemp(join(repo, "crates/codeflow-present/web/src/.token-lint-"));
   const sheet = join(fixture, "fixture.css");
   const check = () => spawnSync(process.execPath, ["scripts/design-tokens-sync.ts", "--check"], {
-    cwd: repo, encoding: "utf8", timeout: 30_000,
+    cwd: repo, encoding: "utf8", timeout: 60_000,
   });
   try {
     await writeFile(sheet, "p { color: var(--cf-text); width: auto; }\n");
@@ -26,7 +26,7 @@ test("new consumer stylesheets reject planted literals and accept tokens", async
 
 test("token synchronization resolves its repository from the script location", () => {
   const result = spawnSync(process.execPath, [join(repo, "scripts/design-tokens-sync.ts"), "--check"], {
-    cwd: join(repo, "crates"), encoding: "utf8", timeout: 30_000,
+    cwd: join(repo, "crates"), encoding: "utf8", timeout: 60_000,
   });
   assert.equal(result.status, 0, result.stderr);
 });

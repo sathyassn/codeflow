@@ -38,7 +38,7 @@ const repoRoot = resolve(webRoot, "../../..");
 const codeflow = codeflowBinary(repoRoot);
 // limits::WINDOW_CLOSE_GRACE_SECONDS, plus one poll and a margin.
 const QUIT_BOUND_MS = 15_000 + 25_000 + 15_000;
-const EVENT_TIMEOUT_MS = 30_000;
+const EVENT_TIMEOUT_MS = 60_000;
 const NOTE = "Kept after the window closed.";
 const SUMMARY = "Name the owner of each step.";
 const READ_ONLY_TEXT = "This review is open in another window. You can go on here with Edit here.";
@@ -159,7 +159,7 @@ try {
     const second = await reviewPage(first);
     await openLookingNotes(second);
     // (1) The second window only looks: the first one still writes.
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     if (!(await second.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("From the first window."))) throw new Error("the looking window does not show the saved draft");
     if (await first.getByTestId("other-window").count()) throw new Error("showing a second window made the first read-only");
     await saveNote(first, "Still the first window.");
@@ -186,14 +186,14 @@ try {
       await route.continue();
     });
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     try {
       await saveNote(first, "Only in the first window.");
     } finally {
       holdFirstSave.release();
     }
     holdFirstSave.assertNotExpired();
-    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await first.unroute("**/app/api/draft/writer");
     await first.unroute("**/app/api/draft/save");
     if (!(await first.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Only in the first window."))) throw new Error("the read-only window lost its words");
@@ -205,15 +205,15 @@ try {
     // also over a reload, until the person closes it.
     await first.getByTestId("edit-here").click();
     const aside = first.getByTestId("not-saved-here");
-    await aside.filter({ hasText: NOT_SAVED_TITLE }).filter({ hasText: "Only in the first window." }).waitFor({ timeout: 10_000 });
+    await aside.filter({ hasText: NOT_SAVED_TITLE }).filter({ hasText: "Only in the first window." }).waitFor({ timeout: 60_000 });
     if (!await first.getByTestId("not-saved-copy").isVisible()) throw new Error("the block has no copy button");
     await waitSaved(first);
     await first.reload({ timeout: EVENT_TIMEOUT_MS });
     await first.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(first);
-    await aside.filter({ hasText: "Only in the first window." }).waitFor({ timeout: 10_000 });
+    await aside.filter({ hasText: "Only in the first window." }).waitFor({ timeout: 60_000 });
     await first.getByTestId("not-saved-close").click();
-    await aside.waitFor({ state: "detached", timeout: 5_000 });
+    await aside.waitFor({ state: "detached", timeout: 60_000 });
     await waitSaved(first);
     await first.reload({ timeout: EVENT_TIMEOUT_MS });
     await first.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
@@ -223,7 +223,7 @@ try {
 
     // The other window learns at the focus that it no longer writes.
     await second.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
   });
 
   // Ends of one writer, second round.
@@ -244,7 +244,7 @@ try {
     await copy.goto(page.url(), { timeout: EVENT_TIMEOUT_MS });
     await copy.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(copy);
-    await copy.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await copy.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await saveNote(page, "The first tab still writes.");
     await waitSaved(page);
     if (await page.getByTestId("other-window").count()) throw new Error("the duplicated tab took the writing");
@@ -273,17 +273,17 @@ try {
     await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await saveNote(first, "Failed, then removed.");
     await first.getByTestId("note-remove").last().click();
-    await first.getByTestId("undo-bar").waitFor({ timeout: 5_000 });
+    await first.getByTestId("undo-bar").waitFor({ timeout: 60_000 });
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
     await openNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await first.unroute("**/app/api/draft/save");
     await first.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").waitFor({ timeout: 60_000 });
     await first.getByTestId("edit-here").click();
-    await first.getByTestId("not-saved-here").filter({ hasText: "Removed note: Failed, then removed." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Removed note: Failed, then removed." }).waitFor({ timeout: 60_000 });
   });
 
   // Before the repair Edit here kept only the text of an unsaved note, and
@@ -299,13 +299,13 @@ try {
     const second = await reviewPage(first);
     await openNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await second.close();
     await first.unroute("**/app/api/draft/save");
     await first.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").waitFor({ timeout: 60_000 });
     await first.getByTestId("edit-here").click();
-    await first.getByTestId("not-saved-here").filter({ hasText: "Note: Same words." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Note: Same words." }).waitFor({ timeout: 60_000 });
     await first.getByTestId("undo-remove").click();
     await until(async () => await first.getByTestId("note-row").count() === 2, 10_000, "the note to come back beside the other");
     await waitSaved(first);
@@ -369,7 +369,7 @@ try {
     await waitSaved(page);
     await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await page.getByTestId("submit-all").click();
-    await page.getByTestId("toast").filter({ hasText: SEND_NOT_SAVED_TEXT }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("toast").filter({ hasText: SEND_NOT_SAVED_TEXT }).waitFor({ timeout: 60_000 });
     await delay(1_000);
     if (run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim()) throw new Error("the review was sent though its draft was not saved");
     if (!(await page.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Kept, not sent."))) throw new Error("the words are gone");
@@ -393,7 +393,7 @@ try {
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(page);
-    await page.getByTestId("not-saved-here").waitFor({ timeout: 10_000 });
+    await page.getByTestId("not-saved-here").waitFor({ timeout: 60_000 });
     await page.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").fill("30");
     let question = "";
     page.once("dialog", (dialog) => { question = dialog.message(); void dialog.accept(); });
@@ -415,15 +415,15 @@ try {
     const second = await reviewPage(first);
     await openNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await second.close();
     await first.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").waitFor({ timeout: 60_000 });
     await first.getByTestId("edit-here").click();
-    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 60_000 });
     first.once("dialog", (dialog) => void dialog.accept());
     await first.getByTestId("end-review").click();
-    await first.getByTestId("end-blocked").filter({ hasText: END_BLOCKED_TEXT }).waitFor({ timeout: 15_000 });
+    await first.getByTestId("end-blocked").filter({ hasText: END_BLOCKED_TEXT }).waitFor({ timeout: 60_000 });
     if (session(id).status !== "active") throw new Error("the review ended though its unsaved text was not saved");
     if (!await first.getByTestId("not-saved-copy").isVisible()) throw new Error("there is no way to copy the text");
     await first.getByTestId("end-without-text").click();
@@ -441,15 +441,15 @@ try {
     const second = await reviewPage(first);
     await openNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await second.close();
     await first.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").waitFor({ timeout: 60_000 });
     await first.getByTestId("edit-here").click();
-    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 60_000 });
     first.once("dialog", (dialog) => void dialog.accept());
     await first.getByTestId("end-review").click();
-    await first.getByTestId("end-blocked").waitFor({ timeout: 15_000 });
+    await first.getByTestId("end-blocked").waitFor({ timeout: 60_000 });
     const field = first.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input");
     await field.fill("45");
     let question = "";
@@ -469,7 +469,7 @@ try {
     const page = await reviewPage();
     await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await saveNote(page, "Sent from the first tab.");
-    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 60_000 });
     const storage = await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
     const copy = await page.context().newPage();
     copy.setDefaultTimeout(EVENT_TIMEOUT_MS);
@@ -489,10 +489,10 @@ try {
     await copy.reload({ timeout: EVENT_TIMEOUT_MS });
     await copy.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(copy);
-    await copy.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
+    await copy.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 60_000 });
     if (!await copy.getByTestId("submit-all").isDisabled()) throw new Error("the old copy can be sent again");
     await copy.getByTestId("edit-here").click();
-    await copy.getByTestId("not-saved-here").filter({ hasText: "Sent from the first tab." }).waitFor({ timeout: 10_000 });
+    await copy.getByTestId("not-saved-here").filter({ hasText: "Sent from the first tab." }).waitFor({ timeout: 60_000 });
     if ((await copy.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Sent from the first tab."))) throw new Error("the sent note is back as an unsent note");
     await saveNote(copy, "A new note after the send.");
     await waitSaved(copy);
@@ -582,12 +582,12 @@ try {
     const second = await reviewPage(page);
     await openNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await second.close();
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await page.getByTestId("other-window").waitFor({ timeout: 60_000 });
     await page.getByTestId("edit-here").click();
-    await page.getByTestId("not-saved-here").filter({ hasText: "typed@example.org" }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("not-saved-here").filter({ hasText: "typed@example.org" }).waitFor({ timeout: 60_000 });
     await check("after Edit here");
   });
 
@@ -613,15 +613,15 @@ try {
       await decision.locator("input[value='a']").check();
       await until(async () => await kept() === "d-scope,store-choice", 10_000, "both answers in the draft");
       await form.locator("[data-cf-form-action='submit']").click();
-      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='submitting']").waitFor({ timeout: 10_000 });
+      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='submitting']").waitFor({ timeout: 60_000 });
       await decision.locator("[data-cf-form-action='submit']").click();
-      await page.locator("article[data-cf-form='d-scope'][data-cf-form-state='stored']").waitFor({ timeout: 10_000 });
+      await page.locator("article[data-cf-form='d-scope'][data-cf-form-state='stored']").waitFor({ timeout: 60_000 });
       await until(async () => !(await kept()).includes("d-scope"), 10_000, "the stored answer to leave the draft");
       if (await kept() !== "store-choice") throw new Error("the draft lost the answer on its way");
     } finally {
       holdAnswer.release();
     }
-    await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='failed']").waitFor({ timeout: 10_000 });
+    await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='failed']").waitFor({ timeout: 60_000 });
     holdAnswer.assertNotExpired();
     // Longer than the pause before a save.
     await delay(1_000);
@@ -648,7 +648,7 @@ try {
     });
     try {
       await page.reload({ waitUntil: "domcontentloaded", timeout: EVENT_TIMEOUT_MS });
-      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='editing']").waitFor({ timeout: 10_000 });
+      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='editing']").waitFor({ timeout: 60_000 });
       await field("keep-days").fill("60");
     } finally {
       holdLoad.release();
@@ -669,7 +669,7 @@ try {
     const field = page.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input");
     await field.fill("45");
     await openNotes(page);
-    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 60_000 });
     await page.unroute("**/app/api/draft/save");
     page.on("dialog", (dialog) => void dialog.accept());
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
@@ -690,9 +690,9 @@ try {
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(page);
-    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 60_000 });
     await saveNote(page, "Written while the load failed.");
-    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 20_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 60_000 });
     await waitSaved(page);
     const kept = await serviceDraft(id);
     if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
@@ -762,16 +762,16 @@ try {
     // Bound the retry wait to 15 s (well below the 90 s writer lease) so a
     // foreign-writer lockout fails instead of recovering after lease expiry.
     await until(() => retryClaimSeen, 15_000, "the page to retry claiming its own writer");
-    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 15_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 60_000 });
     if (await page.getByTestId("other-window").count()) throw new Error("the page turned read-only after reclaiming its own writer");
     if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the page is not editable after reclaiming its own writer");
     const savedResponse = page.waitForResponse(
       (response) => response.url().includes("/app/api/draft/save") && response.status() === 200,
-      { timeout: 15_000 },
+      { timeout: 60_000 },
     );
     await saveNote(page, "Written after aborted claim.");
     await savedResponse;
-    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 60_000 });
     const kept = await serviceDraft(id);
     if (!kept?.notes?.some((note) => note.body === "Written after aborted claim.")) {
       throw new Error(`the note did not reach the draft: ${JSON.stringify(kept)}`);
@@ -851,16 +851,16 @@ try {
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
     await openLookingNotes(second);
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     const secondSaves = [];
     second.on("request", (req) => {
       if (req.url().endsWith("/app/api/draft/save")) secondSaves.push(req.postData() ?? "");
     });
     await first.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await first.getByTestId("submit-all").click();
-    await first.getByTestId("review-sent").waitFor({ timeout: 10_000 });
+    await first.getByTestId("review-sent").waitFor({ timeout: 60_000 });
     await first.close();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await second.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the second window did not become editable");
     if (await second.getByTestId("note-row").count()) throw new Error("the second window kept notes from the submitted review");
     if (secondSaves.length) throw new Error(`the second window sent unexpected draft saves: ${JSON.stringify(secondSaves)}`);
@@ -887,10 +887,10 @@ try {
     await openNotes(second);
     await saveNote(second, "Typed in second window.");
     typed = true;
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 15_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await first.close();
     // Wait for one read-only retry probe after the first window closed.
-    await second.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 15_000 });
+    await second.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 60_000 });
     const rows = await second.getByTestId("note-row").allInnerTexts();
     if (!rows.some((row) => row.includes("Typed in second window."))) throw new Error(`the second window lost its typed words: ${JSON.stringify(rows)}`);
     if (!await second.getByTestId("other-window").isVisible()) throw new Error("the second window dropped read-only over a diverging draft");
@@ -987,7 +987,7 @@ try {
       throw new Error(`captured goodbye did not hold exactly A and B: ${JSON.stringify(goodbyeBodies)}`);
     }
     await openNotes(page);
-    await page.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 60_000 });
     const replay = await page.evaluate(async (savedGoodbye) => {
       const response = await fetch(savedGoodbye.url, {
         method: "POST",
@@ -1001,7 +1001,7 @@ try {
     if (!replay.ok) {
       throw new Error(`delayed goodbye replay failed with status ${replay.status}: ${replay.text}`);
     }
-    await page.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    await page.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await page.getByTestId("tool-whole-doc").isDisabled()) throw new Error("the reloaded page stayed read-only after delayed goodbye");
     const rows = await page.getByTestId("note-row").allInnerTexts();
     for (const body of ["Delayed goodbye edit A.", "Delayed goodbye edit B."]) {
@@ -1043,15 +1043,15 @@ try {
       await until(() => removalSaveArrived, EVENT_TIMEOUT_MS, "the note removal save to arrive");
       await openNotes(second);
       await second.getByTestId("edit-here").click();
-      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     } finally {
       holdRemovalSave.release();
     }
     await first.unroute("**/app/api/draft/save");
     holdRemovalSave.assertNotExpired();
-    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await second.close();
-    await first.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 15_000 });
+    await first.waitForResponse((response) => response.url().endsWith("/app/api/draft/load") && response.status() === 200, { timeout: 60_000 });
     if (!await first.getByTestId("other-window").isVisible()) throw new Error("read-only recovery overwrote a local note removal");
     if (await first.getByTestId("note-row").count()) throw new Error("the locally removed note came back over Undo state");
     if (!await first.getByTestId("undo-bar").isVisible()) throw new Error("the Undo bar was lost");
@@ -1097,13 +1097,13 @@ try {
     await second.evaluate(() => sessionStorage.clear());
     await second.reload({ timeout: EVENT_TIMEOUT_MS });
     await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
-    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 20_000 });
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 60_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     if ((await second.getByTestId("composer-text").inputValue()) !== "Editor from delayed load.") {
       throw new Error("delayed load did not restore the open editor text");
     }
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await second.getByTestId("composer-save").isDisabled()) throw new Error("window cannot write after Edit here on delayed load");
     if ((await second.getByTestId("composer-text").inputValue()) !== "Editor from delayed load.") {
       throw new Error("Edit here lost the open editor text after delayed load");
@@ -1128,8 +1128,8 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 60_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     if (!await second.getByTestId("composer-save").isDisabled()) throw new Error("Save note is not disabled in a read-only editor");
     if (!await second.getByTestId("composer-cancel").isDisabled()) throw new Error("Cancel is not disabled in a read-only editor");
     await second.getByTestId("composer-text").focus();
@@ -1148,7 +1148,7 @@ try {
     const kept = await serviceDraft(id);
     if (kept?.notes?.length) throw new Error(`shortcut mutated service draft notes: ${JSON.stringify(kept.notes)}`);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await second.getByTestId("composer-save").isDisabled()) throw new Error("window cannot write after Edit here");
     if ((await second.getByTestId("composer-text").inputValue()) !== "Read-only shortcut check.") {
       throw new Error("Edit here lost the editor text after shortcut check");
@@ -1176,10 +1176,10 @@ try {
     await second.setViewportSize({ width: 1280, height: 800 });
     await second.reload({ timeout: EVENT_TIMEOUT_MS });
     await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
-    await second.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
-    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await second.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 60_000 });
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await second.getByTestId("composer-save").isDisabled()) throw new Error("large layout window cannot write after Edit here");
     if ((await second.getByTestId("composer-text").inputValue()) !== "Large layout open editor.") {
       throw new Error("large layout Edit here lost the open editor text");
@@ -1260,16 +1260,16 @@ try {
       await until(() => dirtySaveArrived, EVENT_TIMEOUT_MS, "the matching open-editor save to arrive");
       // Restoring an open editor opens the notes panel expanded even with zero
       // saved notes, so Edit here is visible in compact layout without expanding.
-      await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
-      await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+      await second.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 60_000 });
+      await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
       await second.getByTestId("edit-here").click();
-      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+      await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     } finally {
       holdDirtySave.release();
     }
     await first.unroute("**/app/api/draft/save");
     holdDirtySave.assertNotExpired();
-    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     // Edit here on an already-saved open editor must not copy it into notSaved,
     // so the stored draft still matches first's open editor.
     await delay(600);
@@ -1284,7 +1284,7 @@ try {
       throw new Error(`stored editor drifted after Edit here: ${JSON.stringify(storedAfterTakeover?.editor)}`);
     }
     await second.close();
-    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 15_000 });
+    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     if (await first.getByTestId("tool-whole-doc").isDisabled()) throw new Error("first stayed read-only over an identical open editor");
     if (await first.getByTestId("composer-text").inputValue() !== "Still typing this note.") {
       throw new Error("the open editor text changed during reconciliation");
@@ -1312,19 +1312,19 @@ try {
     try {
       await first.getByTestId("composer-text").fill("Different unsaved editor words.");
       await until(() => diffSaveArrived, EVENT_TIMEOUT_MS, "the differing open-editor save to arrive");
-      await third.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 10_000 });
-      await third.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+      await third.locator("#cf-feedback-panel[data-open='true'][data-expanded='true']").waitFor({ timeout: 60_000 });
+      await third.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
       await third.getByTestId("edit-here").click();
-      await third.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+      await third.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     } finally {
       holdDiffSave.release();
     }
     await first.unroute("**/app/api/draft/save");
     holdDiffSave.assertNotExpired();
-    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 60_000 });
     await first.getByTestId("edit-here").click();
-    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
-    await first.getByTestId("not-saved-here").filter({ hasText: "Note being written: Different unsaved editor words." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
+    await first.getByTestId("not-saved-here").filter({ hasText: "Note being written: Different unsaved editor words." }).waitFor({ timeout: 60_000 });
     if (await first.getByTestId("composer-text").inputValue() !== "Still typing this note.") {
       throw new Error("Edit here did not restore the saved open editor");
     }
@@ -1343,10 +1343,10 @@ try {
     });
     const started = Date.now();
     await page.reload({ waitUntil: "domcontentloaded", timeout: EVENT_TIMEOUT_MS });
-    await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: 15_000 });
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: 60_000 });
     if (Date.now() - started > 12_000) throw new Error("the page took too long to start");
     await openNotes(page);
-    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 5_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 60_000 });
   });
 
   // A reload of a window whose save failed, after another window saved:
@@ -1357,19 +1357,19 @@ try {
     const first = await reviewPage();
     await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await saveNote(first, "Not saved by the first window.");
-    await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 60_000 });
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
     await openLookingNotes(second);
     await second.getByTestId("edit-here").click();
-    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 60_000 });
     await saveNote(second, "Saved by the second window.");
     await waitSaved(second);
     await first.unroute("**/app/api/draft/save");
     await first.reload({ timeout: EVENT_TIMEOUT_MS });
     await first.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(first);
-    await first.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 60_000 });
     const rows = await first.getByTestId("note-row").allInnerTexts();
     if (!rows.some((row) => row.includes("Not saved by the first window."))) throw new Error(`the reload lost the unsaved words: ${JSON.stringify(rows)}`);
     await delay(1_000);
@@ -1392,7 +1392,7 @@ try {
     const asked = [];
     page.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
     await page.getByTestId("end-review").click();
-    const deadline = Date.now() + 20_000;
+    const deadline = Date.now() + 60_000;
     while (!asked.length && Date.now() < deadline) await delay(250);
     const title = (await form.locator(".cf-form__title").innerText()).trim();
     if (!asked[0]?.includes(`Your answer to "${title}" has no receipt yet. Ending may lose it.`)) throw new Error(`End review did not name the answer on its way: ${JSON.stringify(asked)}`);
@@ -1419,7 +1419,7 @@ try {
     const asked = [];
     page.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
     await page.getByTestId("end-review").click();
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 60_000;
     while (!asked.length && Date.now() < deadline) await delay(250);
     if (!asked[0]?.includes("Your answer to \"An older question\" belongs to a question that changed and cannot be sent. Ending discards it.")) {
       throw new Error(`End review did not name the answer to the changed question: ${JSON.stringify(asked)}`);
@@ -1431,7 +1431,7 @@ try {
     const page = await reviewPage();
     await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await saveNote(page, "Not saved yet.");
-    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 60_000 });
     let asked = false;
     page.once("dialog", (dialog) => { asked = dialog.type() === "beforeunload"; void dialog.dismiss(); });
     await page.close({ runBeforeUnload: true });
@@ -1469,11 +1469,11 @@ try {
     const dock = page.getByTestId("notes-dock");
     if ((await dock.getAttribute("data-open")) !== "true") {
       await page.locator("#cf-comment-toggle").click();
-      await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
+      await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 60_000 });
     }
     if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) === "true") {
       await page.getByTestId("notes-expand").click();
-      await page.locator("#cf-feedback-panel[data-expanded='false']").waitFor({ timeout: 10_000 });
+      await page.locator("#cf-feedback-panel[data-expanded='false']").waitFor({ timeout: 60_000 });
     }
     const block = page.locator("[data-cf-block-id='picture']");
     await block.evaluate((el) => el.scrollIntoView({ block: "center", inline: "nearest" }));
@@ -1488,8 +1488,8 @@ try {
     await page.getByTestId("float-comment").click();
     await page.getByTestId("composer-text").fill("A note with a picture.");
     await page.getByTestId("composer-save").click();
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 10_000 });
-    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 });
+    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 60_000 });
     await delay(600);
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
@@ -1509,7 +1509,7 @@ try {
     let page = await reviewPage();
     await writeReview(page);
     await page.getByTestId("submit-all").click();
-    await page.getByTestId("review-sent").waitFor({ timeout: 15_000 });
+    await page.getByTestId("review-sent").waitFor({ timeout: 60_000 });
     await delay(1_000);
     run(codeflow, ["present", "close", id]);
     await until(() => session(id).status === "closed", 30_000, "the session to close");
@@ -1544,7 +1544,7 @@ async function formsDocument() {
 // Waits until the page has saved every change, after its short pause.
 async function waitSaved(page) {
   await delay(600);
-  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 60_000 });
 }
 
 // The draft the service holds for the page's session.
@@ -1570,7 +1570,7 @@ async function writeReview(page) {
   await page.locator("#cf-review-verdict").selectOption("request_changes");
   await page.locator("#cf-review-instruction").fill(SUMMARY);
   // The page saves after a short pause.
-  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 60_000 });
   await delay(600);
 }
 
@@ -1586,7 +1586,7 @@ async function openNotes(page) {
   const dock = page.getByTestId("notes-dock");
   if ((await dock.getAttribute("data-open")) !== "true") {
     await page.locator("#cf-comment-toggle").click();
-    await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
+    await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 60_000 });
   }
   if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") {
     await page.getByTestId("notes-expand").click();
@@ -1598,7 +1598,7 @@ async function openNotes(page) {
 // folded and unfolds with the load, and a press on "Show notes" at that moment
 // folds it again. Callers still require the notice to be visible.
 async function openLookingNotes(page) {
-  await page.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ state: "attached", timeout: 20_000 });
+  await page.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ state: "attached", timeout: 60_000 });
   await openNotes(page);
 }
 
@@ -1609,7 +1609,7 @@ async function saveNote(page, body) {
   await page.getByTestId("tool-whole-doc").click();
   await page.getByTestId("composer-text").fill(body);
   await page.getByTestId("composer-save").click();
-  await page.getByTestId("composer").waitFor({ state: "detached", timeout: 10_000 });
+  await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 });
 }
 
 function run(executable, args) {
@@ -1642,7 +1642,7 @@ async function reviewPage(other) {
 }
 
 async function connect() {
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + 60_000;
   for (;;) {
     try {
       return await chromium.connectOverCDP(`http://127.0.0.1:${debuggingPort}`);

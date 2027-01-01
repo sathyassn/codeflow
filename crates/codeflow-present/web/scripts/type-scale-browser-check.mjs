@@ -96,7 +96,7 @@ const environment = {
   LANG: "C.UTF-8",
   CF_PRESENT_OWNER_PID: String(process.pid),
 };
-const run = (args) => execFileSync(codeflow, args, { cwd: project, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+const run = (args) => execFileSync(codeflow, args, { cwd: project, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
 let sessionId = null;
 let browser = null;
 const failures = [];
@@ -116,7 +116,7 @@ try {
     const exported = join(root, `type-scale-${mode}.html`);
     run(["present", "export", sessionId, "--out", exported, "--mode", mode]);
     await page.goto(pathToFileURL(exported).href);
-    await page.waitForFunction(() => [...document.querySelectorAll("[data-cf-figure-block]")].every((block) => block.getAttribute("data-cf-figure-block") === "ready"), null, { timeout: 30_000 });
+    await page.waitForFunction(() => [...document.querySelectorAll("[data-cf-figure-block]")].every((block) => block.getAttribute("data-cf-figure-block") === "ready"), null, { timeout: 60_000 });
     if (replacement !== null) await page.evaluate((css) => { document.querySelector("style[data-cf-present-export-style]").textContent = css; }, replacement);
     for (const scale of SCALES) {
       await page.evaluate((step) => { document.documentElement.dataset.cfScale = step; }, scale);

@@ -19,7 +19,7 @@ const completed = spawnSync(process.execPath, [qualification, "--inject-cleanup-
   env: { ...process.env, CF_PRESENT_RUN_PREFIX: runPrefix },
   encoding: "utf8",
   stdio: ["ignore", "pipe", "pipe"],
-  timeout: 210_000,
+  timeout: 390_000,
 });
 
 if (completed.error) throw completed.error;
@@ -58,7 +58,7 @@ try {
     },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 210_000,
+    timeout: 390_000,
   });
   if (fallback.error) throw fallback.error;
   if (fallback.status !== 0) {

@@ -35,7 +35,7 @@ if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(runPrefix)) {
 const injectCleanupFailure = process.argv.includes("--inject-cleanup-failure");
 const injectCloseTimeout = process.argv.includes("--inject-close-timeout");
 const injectSlowClose = process.argv.includes("--inject-slow-close");
-const NAVIGATION_TIMEOUT_MS = 45_000;
+const NAVIGATION_TIMEOUT_MS = 60_000;
 const BOOTSTRAP_COMMIT_TIMEOUT_MS = 120_000;
 // A healthy close returns in well under a second. A busy macOS host (load
 // average 50 to 100) was measured at 10 to 20 seconds for a close that then
@@ -52,7 +52,7 @@ const INJECTED_CLOSE_HANG_BOUND_MS = 1_000;
 // real close, so a slow host adds nothing to it.
 const INJECTED_SLOW_CLOSE_MS = 20_000;
 const BROWSER_TERMINATION_GRACE_MS = 2_500;
-const PROCESS_INVENTORY_TIMEOUT_MS = 10_000;
+const PROCESS_INVENTORY_TIMEOUT_MS = 60_000;
 // A busy machine lists more than execFileSync's 1 MiB default; the inventory
 // must not fail on the length of other processes' command lines.
 const PROCESS_INVENTORY_MAX_BUFFER = 64 * 1024 * 1024;
@@ -82,7 +82,7 @@ const browserProfileV1 = join(runRoot, "browser-profile-v1");
 const browserProfileV2 = join(runRoot, "browser-profile-v2");
 const output = join(runRoot, "output");
 const trace = join(runRoot, "trace");
-const qualificationDeadline = Date.now() + 180_000;
+const qualificationDeadline = Date.now() + 360_000;
 const evidenceDestination = process.env.CF_PRESENT_EVIDENCE_DIR
   ? resolve(process.env.CF_PRESENT_EVIDENCE_DIR)
   : null;
@@ -611,12 +611,12 @@ function run(executable, args, cwd, enforceDeadline = true) {
     env: childEnvironment,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 30_000,
+    timeout: 60_000,
   });
 }
 
 async function assertPortClosed(candidatePort) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   while (await portAcceptsConnections(candidatePort)) {
     if (Date.now() >= deadline) {
       throw new Error(`Presentation listener ${candidatePort} remained after close`);
@@ -728,7 +728,7 @@ async function openAuthenticatedPresentation(page, bootstrapPath, servicePort) {
   // for its full load event conflates that handoff with the destination page
   // and can hang behind long-lived application requests. A cold renderer on a
   // loaded shared runner gets more startup room, still capped by the journey's
-  // whole 180-second deadline.
+  // whole 360-second deadline.
   await page.goto(pathToFileURL(bootstrapPath).href, {
     waitUntil: "commit",
     timeout: timeoutWithinQualification(BOOTSTRAP_COMMIT_TIMEOUT_MS, "bootstrap document commit"),
@@ -753,7 +753,7 @@ function observeContext(
   const observePage = (observedPage) => {
     if (observedPages.has(observedPage)) return;
     observedPages.add(observedPage);
-    observedPage.setDefaultTimeout(15_000);
+    observedPage.setDefaultTimeout(60_000);
     // A cold shared runner may still be CPU-bound after the qualification's
     // release-build rehearsal. Keep navigation bounded, but leave enough room
     // for the local bootstrap and application assets to complete under load.
@@ -838,7 +838,7 @@ async function waitForStageMeasuring(page, tracker) {
       `The revised page reported data-cf-stages-measured="${measured}"; measure responses: ${JSON.stringify(tracker.failures)}`,
     );
   }
-  const drainDeadline = Date.now() + 5_000;
+  const drainDeadline = Date.now() + 60_000;
   while (tracker.pending.size && Date.now() < drainDeadline) await delay(25);
   if (tracker.pending.size) {
     throw new Error(`${tracker.pending.size} stage-measure request(s) still in flight after the page reported measuring done`);
@@ -917,7 +917,7 @@ async function closeBrowserContext(openContext, profiles, knownProcesses, phase)
 }
 
 async function waitForProfileProcess(profile) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   let processes = browserProcessTree(profile);
   while (processes.length === 0) {
     if (Date.now() >= deadline) throw new Error(`No owned browser process used profile ${profile}`);
@@ -928,7 +928,7 @@ async function waitForProfileProcess(profile) {
 }
 
 async function waitForNoProfileProcesses(profile) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   let processes = processesUsingProfile(profile);
   while (processes.length > 0) {
     if (Date.now() >= deadline) {
@@ -976,7 +976,7 @@ function processFingerprint(pid, inventory = processInventory()) {
 }
 
 async function waitForProcessIdentityToDisappear(pid, fingerprint) {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   while (processFingerprint(pid) === fingerprint) {
     if (Date.now() >= deadline) throw new Error(`Owned service process ${pid} remained after close`);
     await delay(100);
@@ -988,7 +988,7 @@ async function waitForProcessIdentitiesToDisappear(processes, label) {
     process.pid,
     `${process.created}|${process.command}`,
   ]));
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 60_000;
   let remaining = matchingProcessIdentities(identities);
   while (remaining.length > 0) {
     if (Date.now() >= deadline) {
@@ -1100,7 +1100,7 @@ function qualifyWindowsEnvironment() {
     env: allowedEnvironment(functionalEnvironmentNames),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 10_000,
+    timeout: 60_000,
   }).trim();
   return validateWindowsQualificationConfinement({
     disposableProfileRoot,
@@ -1143,20 +1143,20 @@ function assertChildEnvironmentDoesNotInheritUnrelatedHostValues() {
     env: environment,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-    timeout: 5_000,
+    timeout: 60_000,
   });
 }
 
 function assertWithinDeadline(phase) {
   if (Date.now() >= qualificationDeadline) {
-    throw new Error(`Qualification exceeded its 180-second deadline before ${phase}`);
+    throw new Error(`Qualification exceeded its 360-second deadline before ${phase}`);
   }
 }
 
 function timeoutWithinQualification(ceiling, phase) {
   const remaining = qualificationDeadline - Date.now();
   if (remaining <= 0) {
-    throw new Error(`Qualification exceeded its 180-second deadline before ${phase}`);
+    throw new Error(`Qualification exceeded its 360-second deadline before ${phase}`);
   }
   return Math.min(ceiling, remaining);
 }

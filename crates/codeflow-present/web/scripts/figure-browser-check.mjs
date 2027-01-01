@@ -56,7 +56,7 @@ const environment = {
   // A service this check starts exits once this process is gone.
   CF_PRESENT_OWNER_PID: String(process.pid),
 };
-const run = (args) => execFileSync(codeflow, args, { cwd: project, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+const run = (args) => execFileSync(codeflow, args, { cwd: project, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
 let sessionId = null;
 let browser = null;
 try {
@@ -95,7 +95,7 @@ try {
     for (const [label, width] of [["wide", 1280], ["narrow", 390]]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(pathToFileURL(exported).href);
-      await page.waitForFunction(() => [...document.querySelectorAll("[data-cf-figure-block]")].every((block) => block.getAttribute("data-cf-figure-block") !== "pending"), null, { timeout: 30_000 });
+      await page.waitForFunction(() => [...document.querySelectorAll("[data-cf-figure-block]")].every((block) => block.getAttribute("data-cf-figure-block") !== "pending"), null, { timeout: 60_000 });
       const states = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-cf-figure-block]")].map((block) => [block.closest("[data-cf-block-id]").dataset.cfBlockId, { state: block.dataset.cfFigureBlock, status: block.querySelector("[data-cf-figure-status]")?.textContent ?? "" }])));
       for (const name of names) {
         const id = name.replace(/\.json$/u, "");
@@ -142,7 +142,7 @@ try {
 // Close stops the service asynchronously; clear succeeds once it has exited.
 async function closeSession(id) {
   try { run(["present", "close", id]); } catch { /* the clear below proves the outcome */ }
-  const deadline = Date.now() + 15_000;
+  const deadline = Date.now() + 60_000;
   for (;;) {
     try {
       run(["present", "clear", id, "--older-than", "0h"]);

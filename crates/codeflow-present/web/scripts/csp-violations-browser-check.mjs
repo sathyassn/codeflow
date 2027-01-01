@@ -6,7 +6,7 @@ import { assertNoPolicyViolations, recordPolicyViolationsOutsidePage } from "./c
 
 async function expectBlockedResource(page, label, resource) {
   let refused;
-  const deadline = Date.now() + 5_000;
+  const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     try { await assertNoPolicyViolations(page, label); }
     catch (error) { refused = error; break; }

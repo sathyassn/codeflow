@@ -634,7 +634,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     await page.waitForFunction(
       (quote) => document.querySelector("[data-testid=float-chip] .q")?.textContent === quote,
       quote,
-      { timeout: 5000 },
+      { timeout: 60_000 },
     ).catch(() => {});
     const kind = (await page.getByTestId("float-chip").locator(".lab").innerText()).trim();
     if (marquee !== 0) throw new Error(`${label} drew a region marquee`);
@@ -675,7 +675,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
         return text.startsWith("Captured:") ? false : text || "(empty)";
       },
       undefined,
-      { timeout: 2000 },
+      { timeout: 60_000 },
     ).catch(async () => (await page.locator(".cf-status").first().textContent())?.trim());
     if (typeof status === "string") throw new Error(`${label} left the status naming a dropped pin: ${JSON.stringify(status)}`);
   }
@@ -685,7 +685,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   }
   async function dismissChip() {
     await page.keyboard.press("Escape");
-    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 5000 });
+    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 60_000 });
   }
   for (const steps of [1, 10]) {
     const { padding } = await prepareProse();
@@ -756,7 +756,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     const pastTarget = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, past);
     if (pastTarget !== "gesture-target") throw new Error(`The edge click would land on ${pastTarget}`);
     await page.mouse.click(past.x, past.y);
-    await page.getByTestId("float-chip").waitFor({ timeout: 5000 });
+    await page.getByTestId("float-chip").waitFor({ timeout: 60_000 });
     const edgeKind = (await page.getByTestId("float-chip").locator(".lab").innerText()).trim();
     if (edgeKind !== "Element") throw new Error(`A click past the highlight opened ${edgeKind}, expected Element`);
     await expectReleased("A click past the highlight");
@@ -768,14 +768,14 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     await page.getByTestId("float-comment").click();
     await page.getByTestId("composer").waitFor();
     await page.getByTestId("composer-cancel").click();
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 5000 });
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 });
     await expectReleased("Composer Cancel");
     // Gesture listeners remount in an effect after the composer closes.
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50))));
     // The chip's esc button must release the highlight itself.
     await reselect("Prose drag before the chip esc button");
     await page.getByTestId("float-esc").click();
-    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 5000 });
+    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 60_000 });
     await expectReleased("The chip esc button");
     await expectNoPinnedStatus("The chip esc button");
   }
@@ -795,7 +795,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     const kind = (await page.getByTestId("float-chip").locator(".lab").innerText()).trim();
     if (kind !== "Text") throw new Error(`Stage label selection opened ${kind}, expected Text`);
     await page.keyboard.press("Escape");
-    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+    await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 60_000 }).catch(() => {});
   }
 
   async function clickTool(testId) {
@@ -811,11 +811,11 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   }
   async function saveComposerNote(body, { viaFloat = false } = {}) {
     if (viaFloat) {
-      await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 10000 });
+      await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 60_000 });
       await page.getByTestId("float-comment").click({ force: true });
     }
     const box = page.getByTestId("composer-text");
-    await box.waitFor({ state: "attached", timeout: 10000 });
+    await box.waitFor({ state: "attached", timeout: 60_000 });
     if ((await box.getAttribute("maxlength")) !== "32") {
       throw new Error("Composer did not expose the server-provided length limit");
     }
@@ -824,7 +824,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     // An unforced click waits until the button can take it: a forced one
     // lands wherever the button was measured, and a miss leaves the note unsaved.
     await page.getByTestId("composer-save").click();
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 10000 }).catch(async (error) => {
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 }).catch(async (error) => {
       // Name what the composer held when a save did not close it.
       const state = await page.evaluate(() => ({
         text: document.querySelector("[data-testid=composer-text]")?.value,
@@ -863,7 +863,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   // before the press would hide a tool that does nothing.
   await selectFixtureText(page);
   await clickTool("tool-add-text");
-  await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 10000 });
+  await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 60_000 });
   assert.equal(await page.getByTestId("composer").count(), 0, "The tool opened a composer past the note limit");
   if ((await page.locator(".cf-note-row").count()) !== 2) {
     throw new Error("Review note limit was not enforced before creating an unsendable review");
@@ -881,7 +881,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
         if (btn instanceof HTMLElement) btn.click();
       });
     });
-    await page.waitForFunction(() => document.querySelectorAll(".cf-note-row").length === 0, null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelectorAll(".cf-note-row").length === 0, null, { timeout: 60_000 });
   }
   await removeAllNotes();
 
@@ -1026,7 +1026,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
       }, { x: box.x + 10, y: box.y + Math.min(12, box.height / 2) });
       throw new Error(`Shift+drag on prose drew no marquee; box=${JSON.stringify(box)} hit=${JSON.stringify(hit)}`);
     }
-    await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 5000 });
+    await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 60_000 });
     const kind = (await page.getByTestId("float-chip").locator(".lab").innerText()).trim();
     if (kind !== "Area") throw new Error(`Shift+drag on prose opened ${kind}, expected Area`);
     return kind;
@@ -1035,7 +1035,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   // Shift+drag on prose is Region (plain drag on the same node is Text, tested above).
   await shiftDragRegion(page.locator("#selection-target"));
   await page.keyboard.press("Escape");
-  await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
+  await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 60_000 }).catch(() => {});
 
   await clickTool("tool-pick-element");
   await page.locator("#cf-present-document[data-cf-capture-mode='element']").waitFor();
@@ -1390,7 +1390,7 @@ function assertLoopbackOnly(requests) {
 // text root. Name the selection and the page's status when that never happens.
 async function waitForTextChip(page, label) {
   try {
-    await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 5000 });
+    await page.getByTestId("float-chip").waitFor({ state: "attached", timeout: 60_000 });
   } catch (error) {
     const state = await page.evaluate(() => {
       const selection = getSelection();

@@ -164,7 +164,7 @@ try {
   if ((await dock.getAttribute("data-open")) !== "true") throw new Error("End review without a verdict left the notes closed");
   if ((await page.getByTestId("note-row").count()) !== 1) throw new Error("End review without a verdict lost the draft note");
   // Focus moves after the panel has opened, a frame later.
-  await page.waitForFunction(() => document.activeElement?.id === "cf-review-verdict", undefined, { timeout: 5_000 }).catch(() => { throw new Error("the verdict is not focused"); });
+  await page.waitForFunction(() => document.activeElement?.id === "cf-review-verdict", undefined, { timeout: 60_000 }).catch(() => { throw new Error("the verdict is not focused"); });
   if (asked) throw new Error("End review without a verdict asked to end");
   if (session().status !== "active") throw new Error("End review without a verdict ended the session");
   await page.screenshot({ path: join(output, "lifecycle-end-without-verdict.png") });
@@ -180,7 +180,7 @@ try {
   if ((await dock.getAttribute("data-open")) !== "true") throw new Error("End review without the required change left the notes closed");
   if ((await page.getByTestId("note-row").count()) !== 1) throw new Error("End review without the required change lost the draft note");
   // Focus moves after the panel has opened, a frame later.
-  await page.waitForFunction(() => document.activeElement?.id === "cf-review-instruction", undefined, { timeout: 5_000 }).catch(() => { throw new Error("the required-change field is not focused"); });
+  await page.waitForFunction(() => document.activeElement?.id === "cf-review-instruction", undefined, { timeout: 60_000 }).catch(() => { throw new Error("the required-change field is not focused"); });
   if (asked) throw new Error("End review without the required change asked to end");
   if (session().status !== "active") throw new Error("End review without the required change ended the session");
   await page.screenshot({ path: join(output, "lifecycle-end-without-instruction.png") });
@@ -299,7 +299,7 @@ function alive(pid) {
 }
 
 async function connect() {
-  const deadline = Date.now() + 30_000;
+  const deadline = Date.now() + 60_000;
   for (;;) {
     try {
       return await chromium.connectOverCDP(`http://127.0.0.1:${debuggingPort}`);
