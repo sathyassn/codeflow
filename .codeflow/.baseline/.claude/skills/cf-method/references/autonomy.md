@@ -48,8 +48,8 @@ output.
 Figure: the four rungs. Most steps sit on rung 1. "Notify" is one line in the
 running report, never a pause. Rungs 3 and 4 hold only the one action.
 
-A hard gate follows `AGENTS.md`, "Match the gate to the blast radius": exact
-scope, a preview where supported, a verified checkpoint with a restore path,
+A hard gate follows `.codeflow/rules/workflow-discipline.md`, "Match the gate": exact
+scope, a preview where supported, a current verified checkpoint or backup with a restore path,
 and explicit authenticated human approval. CodeFlow's non-relaxable class
 stays human-performed after approval, and so do the action families the
 permission presets refuse: privilege escalation, publishing packages and
@@ -83,7 +83,7 @@ Hard gates, rung 4:
 - production;
 - a delete that version control, a backup or a scratch area cannot restore;
 - a system-level, cross-boundary, destructive-disk or security-weakening
-  action, the class `AGENTS.md` "Match the gate to the blast radius" names;
+  action, the class `.codeflow/rules/workflow-discipline.md`, "Match the gate", names;
 - any other step with no way back.
 
 Ask every live question in one round. An authenticated operator direction

@@ -1,358 +1,253 @@
 ---
 name: cf-method
-description: The CodeFlow working method, covering how to plan an epic, when an ADR is warranted, capability registry discipline, spec lifecycle, graduation rules, and anti-patterns. Use when planning work, making a Tier-3 decision (new dependency, schema change, boundary change), shipping an epic, or deciding how much process a change needs.
+description: How CodeFlow work is shaped - how much process a change needs, what an epic must answer, how several tasks land together, when an ADR is due, and how specs and the capability list are kept. Use when planning, landing or closing a body of work, for a new dependency, schema or boundary change, or when unsure how much process fits.
 ---
 
-# cf-method: the discipline guide
+# cf-method: how work is shaped
 
-The model in one line: **clarity in → light rails through → verification out.**
-The scarce resources are clear inputs and verified outputs, not supervised
-middles. Instructions tell, workflows do, gates verify, and a gate exists only
-where a mistake is irreversible or invisible.
+**Clear input, light rails, checked result.** What is scarce is knowing what is
+wanted and proving that it works, not supervision in between. A gate exists
+only where a mistake cannot be undone or would not be seen.
 
-For routed work (by touched paths), read
-[references/workflow-lifecycle.md](references/workflow-lifecycle.md) after the
-orchestrator selects the outcome mode. It is the required transition map for
-composing research, planning, design, implementation, review, documentation,
-repair, and ship stages without turning them into one fixed ceremony. The
-whole delivery flow, from a request to main, is stated once with its figures
-in [references/delivery-process.md](references/delivery-process.md): read it
-when shaping a body of work, landing a batch, or handling a change midway.
+| You want to | Page |
+|---|---|
+| know which stages a routed change needs | [workflow lifecycle](references/workflow-lifecycle.md) |
+| shape a body of work, land a batch, handle a change midway | [delivery process](references/delivery-process.md), the whole flow from request to `main` |
+| know what belongs to the operator | [autonomy](references/autonomy.md) |
+| set up a project, or decide which tool or record owns the work | `references/project-organization.md`, for new-project boundary choices, brownfield adoption, monorepos and which source is binding |
+| change a skill | When authoring or editing a skill, read `references/skill-authoring.md` |
+| give an estimate, or make a guide for a repository | `/cf-estimate`; `/cf-docs-portal` |
 
 ## Choosing process weight
 
-Match machinery to the work; escalate only when the lighter rung fails. The
-orchestrator selects stages and weight separately. The host-neutral duo remains
-the default for routed work: independent Claude and Codex discovery, one
-Claude-drafted plan challenged by Codex, Claude design and integrated
-judgment, capability-based production, and author-relative cross-lineage
-review. Solo is only a recorded degradation after an interactive seat is
-unavailable. Research- or planning-only work stops after its settled
-artifact. Make the weight call inside the orchestrator and materialize
-durable planning with `cf-plan`, not mid-build.
+Take the lightest form that fits, and a heavier one only when it does not
+carry the work.
 
-Mature accepted work does not restart open-ended discovery or re-interview
-settled intent. Perform a compact currency, acceptance, dependency, and anchor
-check, reuse the approved records and evidence, and continue at the applicable
-stage. Return to planning only for a material change to outcome, scope,
-authority, acceptance/interface, dependency or decision graph, security
-boundary, or irreversible tradeoff; ordinary reversible detail inside an
-approved node remains execution evidence.
+| Work | Form |
+|---|---|
+| Talk, a trivial change on a path that is not routed | Answer or edit, done |
+| Routed work | `/cf-model-orchestrator` with the stages the outcome needs. Make the weight call inside the orchestrator and materialize durable planning with `cf-plan`, not mid-build. Research or planning alone ends with its result. Solo is only a recorded degradation after an interactive seat is unavailable; `/cf-develop` used alone is the recorded solo fallback |
+| One outcome | A standalone task: record and code in one reviewed pull request |
+| Several tasks for one outcome | An epic on an integration line, see "Managing a body of work" |
+| Many unattended runs (Claude Code only) | `.claude/workflows/pipeline.workflow.js`; stages and models live in `args.stages` and `args.models`, never hardcoded. Its assurance is explicitly single-vendor and never claims the interactive duo's dual approval. On another harness this rung is unavailable; use that harness's native task composition |
 
-- **No workflow** for conversational or trivial changes: answer, edit, done.
-- **Interactive `/cf-model-orchestrator` loop** for routed work: parallel
-  discovery, one plan approval, then only the stages the outcome needs.
-  `/cf-develop` supports it; used alone, it is the recorded solo fallback.
-- **Pipeline preset** (`.claude/workflows/pipeline.workflow.js`, Claude Code) for
-  unattended, batch, or parallel fan-out runs; its assurance is explicitly
-  single-vendor and never claims the interactive duo's dual approval. Stage
-  and model composition lives in invocation args (`args.stages`,
-  `args.models`), never hardcoded. On another harness this rung is
-  unavailable; use that harness's native task composition.
-- **Standalone task** for one outcome: its record and code land together in
-  one reviewed PR, which is its own candidate.
-- **Integration-branch flow** for a multi-task body of work: an epic of serial
-  and/or parallel tasks lands in gated batch candidates on a shared
-  `integration/<epic>` branch, not on `main`, and the human reviews one final
-  PR. See "Managing a body of work" below.
+**Settled work is not opened again.** Check quickly that the records are still
+current, then go on at the next stage. Go back to planning only when outcome,
+scope, authority, a criterion or interface, the dependency or decision graph,
+a security limit or something that cannot be undone changes. A changed
+authority boundary goes to its decision owner even when the task graph stays.
 
 ## Planning an epic
 
-An epic exists to make one question answerable before any code is written:
-*what does done look like, verifiably?* Warrant an epic only when the work
-fails the standalone test in the work lifecycle reference; otherwise it is a
-single task with acceptance criteria and no epic, and an epic never gates a
-single task. The clarity checklist below applies either way.
+An epic exists to answer one question before code is written: what does done
+look like, and how does one see it? Warrant an epic only when the work fails
+the standalone test in the work lifecycle reference; otherwise it is a single
+task with acceptance criteria and no epic, and an epic never gates a single
+task. Do not draft the plan or its records, for an epic or a single task,
+until all six answers are clear:
 
-Input clarity checklist, the one statement of it (`cf-plan` and the
-orchestrator point here). Do not draft until you can state all six:
+1. **Problem and audience.** What hurts, for whom.
+2. **Outcome.** What users notice afterwards, as one line under `## Outcome` of
+   the epic and of each task: "after this merges, <who> can <do what>".
+   `codeflow validate --docs` refuses an open record without it that was
+   created after the project adopted the section.
+3. **Limits.** What is in, and what is out. Look at the non-goals in
+   `docs/product.md`; a conflict goes to the operator. Name limits of
+   authority, security and recovery.
+4. **Criteria.** Sentences that can be tested, best as "When <trigger>, the
+   system shall <response>" or Given/When/Then, each with its evidence. Good:
+   "When a capability entry names an epic that does not exist, `codeflow
+   validate --docs` shall exit non-zero in CI." Bad: "validation works", or a
+   list that repeats the implementation.
+5. **Touched surface.** Which areas and which entries of
+   `docs/capabilities.md`.
+6. **Deliverables and homes.** What each task produces and its path, under
+   `## Deliverables`; for the epic, what it delivers as a whole. Check the
+   paths against the document that says where things live, where there is one.
+   A home not yet known is marked provisional, with what decides it.
 
-1. **Problem and audience.** What hurts, for whom, in one or two sentences.
-2. **Outcome and public behavior.** The intended result and what users or
-   adopters will observe. Its home is the record's `## Outcome` section:
-   the epic's value line and each task's outcome, one line each, in the
-   form "after this merges, <who> can <do what>". `codeflow validate
-   --docs` refuses an open record created after the project adopted the
-   section without it.
-3. **Scope boundary.** What is in, and, more important, what is explicitly
-   out. Check `docs/product.md` non-goals; an epic that violates a non-goal is
-   a conversation with the human, not a workaround. Name material authority,
-   security and recovery constraints.
-4. **Acceptance criteria.** Testable statements, preferably in **EARS** ("When
-   <trigger>, the system shall <response>") or **Given/When/Then** form. Each
-   names the evidence that proves it: a test, a bounded observation, or an
-   independent review. Good: "When a capability entry references a
-   nonexistent epic ID, `codeflow validate --docs` shall exit non-zero in
-   CI." Bad: "validation works correctly", or a 14-item list restating the
-   implementation plan (that is design, not acceptance).
-5. **Touched surface.** Which areas and which existing capabilities
-   (`docs/capabilities.md`) this creates or changes.
-6. **Deliverables and homes.** What each task produces (files or a folder,
-   a decision record, a research note, evidence, a record update, a human
-   board) and its home as a path in the project's structure, in the task's
-   `## Deliverables`; the epic's own `## Deliverables` names what the body
-   delivers as a whole. Before materializing records, check every home
-   against the project's structure authority, the document that says where
-   things live (an agreed target tree, an architecture doc, the "Where
-   things live" line of `AGENTS.md`), where one exists. A home not known
-   yet is marked provisional with what decides it.
+Find facts yourself. When a missing answer changes something that
+[autonomy](references/autonomy.md) reserves to the operator, ask the smallest
+question that settles it, with evidence, options, consequences and your
+recommendation.
 
-If a missing answer changes the outcome, public behavior, authority, material
-security boundary, irreversible action, or another choice
-[autonomy](references/autonomy.md) reserves to the operator, ask the smallest consequential question (smallest in scope, not count) with
-evidence, options, consequences, and a recommendation. Discover repository
-facts yourself and make reversible, outcome-preserving implementation choices
-from evidence; do not offload research to the operator.
+Two outcomes are two epics. On a shared line, the epic that does not own it
+names it in `parent_line: integration/<epic-id>-<slug>`. How to size epics and
+tasks: `/cf-plan`. An epic gets its finished part to `main` as soon as it is
+ready, through checkpoint pull requests where needed.
 
-An epic is one outcome. When its criteria describe two outcomes, it is two
-epics on one integration line; the epic that does not own the line declares
-it with `parent_line: integration/<epic-id>-<slug>`. Size tasks by the
-sizing test, which is guidance and matches the orchestrator's task-graph
-contract (one observable outcome per task, split only for a written reason): a task is one noticeable outcome with its own proof; siblings that
-share a cause, a code path or a proof merge, keeping every criterion; a
-helper-only task folds into the task it helps; a misfiled task moves to the
-epic that owns its outcome. No number caps a task's size or a plan's task
-count, so each merge, fold or split is a stated judgement. An epic is one
-coherent outcome built from meaningful Medium-to-Hard tasks, small enough that
-its finished part reaches main as soon as it is ready, through checkpoint PRs;
-`cf-plan` gives the size rules for epics and tasks. Grade tasks by
-judgement: most are Medium or Hard, an Easy task usually belongs with a
-sibling that shares its cause, code path or proof, and a Very Hard task is
-split before claim. Every task carries its own outcome and proof.
-
-Work has an order and needs. Ready work starts at once. An estimate is
-agent hours left. A day stands only where the user sets it, or an outside
-party does; name who set it.
-
-For an explicit estimate, capacity or deadline request, use
-`cf-estimate`. For a durable repository guide, `cf-docs-portal` owns the
-opt-in lifecycle; Markdown stays authoritative.
+Work has an order and needs. Ready work starts at once. An estimate is agent
+hours left. A day stands only where the user sets it, or an outside party
+does; name who set it.
 
 ## Project organization and work authority
 
-Full-tier records keep independent EPC/SPC/TSK IDs and frontmatter links in
-flat `project-management/` homes; historical nested records remain readable.
-An epic or justified standalone task owns a coherent repository outcome, not
-a team or folder. External portfolio/product work may have its own authority,
-but active CodeFlow tracking still requires distinct Git execution anchors;
-links never waive `work start`, pre-commit, or CI. Local databases are caches,
-not team truth.
+At the full tier, epics, specs and tasks have independent IDs (EPC, SPC, TSK)
+and link to each other in their frontmatter, flat under `project-management/`;
+older nested records stay readable. An epic or task stands for an outcome, not
+for a team or a folder. The records in Git are the truth for everybody; a
+local database is only a copy. Where another tool owns the product work,
+CodeFlow still needs its own tasks for the changes in Git: `work start`, the
+commit hook and CI look for them.
 
-Load `references/project-organization.md` for new-project boundary choices,
-brownfield adoption, monorepos, artifact/authority selection, or implementation
-discoveries. It supplies the decision model and fixed-path limits; an obvious
-bounded task needs no extra reading. When a work item is planned, started,
-blocked, completed or cancelled, follow
-[the work lifecycle](references/project-organization.md#the-work-lifecycle). When authoring or editing a skill, load
-`references/skill-authoring.md` for description-trigger rules.
+When a work item is planned, started, blocked, completed or cancelled, follow
+[the work lifecycle](references/project-organization.md#the-work-lifecycle).
 
 ## Managing a body of work
 
-If the request arrives as a task set or batch, first partition it by coherent
-durable outcome and direct dependencies. A batch may yield several epics,
-standalone tasks, or both; it is not itself a reason to share a branch. Apply
-the flow below independently to each coherent multi-task epic; the delivery
-process reference draws it.
+Sort a set of tasks by outcome and real dependency first. A batch can become
+several epics, single tasks, or both. A multi-task epic collects its tasks on
+an integration line and reaches `main` through one pull request that a person
+reviews. A line never collects tasks that have nothing to do with each other.
+Once the outcome, acceptance boundaries and dependency graph are clear, you
+choose this shape without asking; another one needs its reason recorded in the
+approved plan before tasks are allocated, and the line is created before
+allocation. If the operator asks for another shape, that counts, but it
+cannot waive the clarity, safety, review or protected-branch conditions. A task
+that goes to `main` first: `.codeflow/rules/worktrees.md` "Where a branch
+starts".
 
-A multi-task epic lands on a shared, non-protected **integration branch**, not
-on `main`, and the human reviews **one** final PR. Every other gate (commit
-standards, secret scan, destructive-op rules, the test gate) still applies on
-every branch; only the merge into `main` is deferred. This is the default
-landing shape for a multi-task epic; an exception needs a recorded rationale
-in the approved plan before tasks are allocated. A single task of the epic goes
-straight to `main` only in the two cases `.codeflow/rules/worktrees.md` "Where a
-branch starts" names. The branch holds one coherent
-epic outcome, never unrelated standalone tasks. The orchestrating agent
-chooses this routine mechanism without an operator question once the outcome,
-acceptance boundaries, and dependency graph are clear. An explicit operator
-request about the landing shape is valid input and is honoured, but it cannot
-waive the clarity, safety, review or protected-branch conditions.
+1. **Break down once.** Cut and push `integration/<epic-id>-<slug>` from the
+   protected target (`codeflow epic new --integration`). One planning pull
+   request brings the epic, every task with its criteria, its
+   `integration_target` and `depends_on`; it is validated, reviewed once and
+   merged there. Later changes ride in the batched epic amendment.
+2. **One pull request per task,** on `task/<task-id>-<slug>` from its own
+   worktree and the latest head of its target, running `codeflow work start
+   <task-id>` before product edits, with code, tests, docs, any change to its
+   own criteria, its status and its acceptance block. It merges the target in
+   before review and completes producer verification and cross-lineage review
+   before it joins a batch.
+3. **Land in batches.** When a line lands, the primary puts everything
+   reviewed and ready on one candidate, in order of dependency; what comes
+   later joins the next one, never held behind another pull request's landing
+   or hosted run. One candidate per
+   line at a time; different lines land side by side. The primary looks at each
+   merge: a review carries through a merge only when the merge's tree equals
+   the re-merge of its parents, as `codeflow ci` binds it; a hand-resolved
+   product hunk returns that task to a whole-unit review at its new head, and
+   a path that two tasks changed is looked at on the candidate, and that look
+   is not a unit review. The candidate, the combined version itself,
+   is checked before the line moves. Each member's own tests and review do not
+   replace that check. Before a landing on an integration line, targeted tests
+   and `codeflow test --mode quick` with those candidate checks are enough;
+   before a merge to `main`, the full test runs on exactly the version merged
+   (locally or by manual CI start, since shipped `codeflow-ci.yml` runs
+   `essential` on pull requests), and the long suites run at night.
+   It lands in one of two ways:
+   - **Local:** `codeflow integrate <candidate> --into integration/<...>`. It
+     runs the non-selective full gate on the candidate, keeps the tested tip,
+     and rebases by default. With `--merge`, from a linked worktree, it gates a
+     no-fast-forward merge commit that keeps the reviewed head and advances
+     only the local line. Neither variant pushes. Local mode runs every target
+     and refuses failed, skipped or incomplete tests.
+   - **Pull request** into the line, merged by the primary once the pull
+     request's required hosted checks pass on the candidate's exact head.
 
-1. **Break down once.** Before task allocation, cut and push
-   `integration/<epic-id>-<slug>` off the current protected target
-   (`epic new --integration`). One planning PR creates the epic, every task
-   with its criteria and `integration_target`, and the approved graph as
-   `depends_on`; it is validated, reviewed once and merged there. Later
-   changes ride in the batched epic amendment.
-2. **One PR per task.** Each task works on `task/<task-id>-<slug>` from the
-   latest head of the task's declared target, in its own worktree, and runs
-   `codeflow work start <task-id>` before product edits. Its one PR carries
-   the code, tests, docs, any change to its own criteria, its status and its
-   acceptance block. Before review, merge the latest head of the task's
-   declared target into its branch and resolve conflicts on the task branch
-   (`.codeflow/rules/worktrees.md` "Where a branch starts"). Each task still
-   completes its producer verification and cross-lineage review before it
-   joins a batch.
-3. **Land in batches.** When a line lands, the primary puts every PR
-   reviewed and ready at that moment on one candidate in dependency order; a
-   PR that becomes ready later joins the next candidate, never held behind
-   another PR's landing or hosted run. Each line has one candidate at a time,
-   and lines land in parallel. It inspects each landing merge (a clean
-   merge, its tree equal to the re-merge of its parents, does not reopen
-   unit review and carries it as `codeflow ci` binds it; a hand-resolved
-   product hunk is that task's own work and returns it to a whole-unit
-   review at its new head; a path two tasks both changed is looked at on the
-   candidate, and that look is not a unit review), and checks the candidate, the combined version itself:
-   in **Local** mode `codeflow integrate` runs every target on it, and in
-   **PR** mode the pull request into the line runs the project's hosted
-   checks on it. Each member's own tests and review do not replace that check.
-   Before a landing on an integration line, targeted tests and
-   `codeflow test --mode quick` with those candidate checks are enough; before
-   a merge to `main`, the full test runs on exactly the version merged (locally
-   or by manual CI start, since shipped `codeflow-ci.yml` runs `essential` on
-   pull requests), and the long suites run at night.
-   It lands through one of two
-   sanctioned modes: **Local**, `codeflow integrate <candidate> --into
-   integration/<…>` on a candidate cut from the current line tip (one per line at a time; the command still runs the non-selective full
-   gate and keeps the tested tip); or **PR** into the
-   integration branch, merged by the primary once the PR's
-   required checks pass on the candidate's exact head. Local mode rebases by default; `--merge`
-   runs from a linked worktree and gates a no-fast-forward merge commit that
-   keeps the reviewed head and advances only the local line. Local mode executes
-   every target and refuses failures, skips and incomplete gates. A repository
-   with no targets retains the loud warning that the merge is not test-verified
-   and may land. Neither variant pushes.
-4. **A red batch is diagnosed first**, by the discipline rules' "When a check
-   fails or an issue turns up". Drop a member only when evidence attributes
-   the failure to it; it and its dependents leave the batch, the
-   fix goes in that task's PR, and the rest is regated.
-5. **Drift control** (long-running epics): periodically **merge** `origin/main`
-   *into* the integration branch. Merge only: never rebase a shared branch;
-   rebase only task branches. A merge with conflicts goes through a task of
-   the epic, as the worktree rules' "Where a branch starts" says.
-6. **Finish once.** After the last batch lands, prove the epic once on the
-   integration branch (the full gate over everything, `validate --docs`, the
-   capability, doc and epic-record updates), close the epic, and raise
-   **one** PR `integration -> main`. Where the project adopted the
-   `cf-estimate` time-box profile, the epic close on the line also runs
-   `codeflow estimate outcomes --epic <id>` at the line tip, commits the
-   result as the epic's outcome record
-   (`<estimate root>/outcomes/<epic id>.md`) and closes the epic's Estimate
-   section with the comparison, so the record reaches `main` in that PR
-   before the line ref is deleted. The human reviews and merges; cleanup
-   follows the worktree rules' "Cleanup" section, merge proof first. That
-   PR's `codeflow ci` judges each task of the line, and of a verified epic
-   line that joined it, at the task's landing on its line, so a task
-   reopened and re-completed in its own PR passes as it did there. An
-   early checkpoint PR from the line gets the same judgment.
+   A repository without test targets gets a loud warning that nothing was
+   tested and may land.
+4. **A red batch:** diagnose it first, by the discipline rules' "When a check
+   fails or an issue turns up". A task leaves only when evidence points at it,
+   together with those that depend on it; it is repaired in its own pull
+   request, and the rest is tested again.
+5. **Long lines:** merge `origin/main` into the line now and then. Never rebase
+   a shared branch. A conflict goes through a task of the epic.
+6. **Finish once.** After the last batch, prove the epic on the line: its
+   criteria and the user's journeys, the full gate, `codeflow validate
+   --docs`, capability, docs and epic record. With the `cf-estimate` profile,
+   `codeflow estimate outcomes --epic <id>` writes and commits `<estimate
+   root>/outcomes/<epic id>.md` and closes the Estimate section with the
+   comparison so the record reaches `main` in that PR before the line ref is
+   deleted. Then `codeflow epic status <id> complete` and one pull request from
+   the line to `main`, which the operator merges. `codeflow ci` judges each
+   task of the line, and of a verified epic line that joined it, at the task's
+   landing on its line, so a task reopened and re-completed in its own PR
+   passes as it did there. An early checkpoint PR from the line gets the same
+   judgment. Clean up when the merge is proven (`.codeflow/rules/worktrees.md`
+   "Cleanup"). An open upkeep epic stays open and sends each ready batch to
+   `main` in its own pull request.
 
-Boundaries are unchanged: `main` and every protected branch stay
-human-merge-only. The integration branch is not a backdoor: its content
-reaches `main` only through that final reviewed PR.
+The line is no side door: every other check applies there too, and what is on
+it reaches `main` only through that reviewed pull request.
 
 ## Why the git boundary is remote
 
-The git standards are enforced in layers, and the layers are not equal. Local
-git hooks and the `git-guard` PreToolUse hook are **fast feedback**; an agent
-on the local host can edit or skip them. Required CI and remote rules form a
-server-side boundary only when configured and enforced for the actor's
-permissions: `codeflow remote protect` configures supported rules, and you
-inspect required checks, bypass rights and actual results before claiming an
-**authoritative perimeter**. Override envs (`CODEFLOW_HUMAN_OVERRIDE`, gate
-tokens) are not authentication or proof of safety; agents never set them to
-slip past a local gate, which is laundering even when remote protection is
-unavailable. Report a missing boundary and keep the project's safety and
-review duties. The rule file `.codeflow/rules/git-rules.md`, "Enforcement",
-is the home of what each plane checks.
+Local hooks are quick feedback; an agent on this machine could change or skip
+them. Only required CI and rules on the server hold, and only when they are set
+up and bind the account in question (`codeflow remote protect` sets the
+supported ones). Look at the required checks, bypass rights and actual results
+before you call a repository protected; report a missing boundary and keep the
+project's safety and review duties. The override variables prove nothing about
+who set them; agents never set them. Setting one in a session is laundering:
+the in-session guard blocks it wherever a PreToolUse guard binds (Claude Code
+always; interactive Codex after the one-time `/hooks` trust), while the
+git-hook layer honours it by design as the approved path for a human; the
+remote perimeter is the hard line. `.codeflow/rules/git-rules.md`
+"Enforcement" says what each layer checks.
 
 ## When an ADR is warranted: Tier-3 triggers
 
-Accepted ADRs are append-only and finalized at the moment of decision, when
-context is loaded: the cheapest "why" capture, and the best-value reading for
-a fresh session. But ADR over-production is its own swamp. Write one only at
-a **Tier-3 decision point**:
+Write one when the decision is made, for:
 
-- **New dependency**: a crate, package, service, or external tool joins the
-  project.
-- **Schema change**: a persisted format, config shape, or API contract
-  changes meaning.
-- **Boundary change**: responsibility moves between modules, layers, or
-  systems; something is split, merged, or re-owned.
+- **a new dependency:** package, service or outside tool;
+- **a changed schema:** a stored format, configuration or API contract means
+  something else;
+- **a moved boundary:** responsibility goes to another module, layer or system,
+  or is split, merged or re-owned.
 
-Choosing a variable name, an internal refactor, an obvious bug fix: no ADR.
-When in doubt, ask: "would a fresh session six months from now need to know
-*why* this is so?" If yes, write it.
+Not for a name, an internal refactoring or a plain fix. In doubt: would
+somebody in six months need to know why? Many small ADRs bury the few that
+matter.
 
-Use `docs/decisions/template.md`: context (the constraint, 2–5 sentences),
-decision (stated as fact), consequences (honest about costs), and
-`architecture_impact`. The impact field is load-bearing: when it is not
-`none`, update `docs/architecture.md` **in the same PR**. ADRs are never edited
-after acceptance; a reversal is a new ADR plus `superseded_by` on the old one.
-An unpublished draft may be revised while its decision is unresolved; it gains
-append-only authority only when accepted. Do not mislabel exploratory notes as
-an accepted decision.
+Use `docs/decisions/template.md`. If `architecture_impact` is not `none`, the
+same pull request updates `docs/architecture.md`. An accepted ADR is never
+edited; a new one replaces it, and the old one gets `superseded_by`. A draft may
+change until it is accepted. Do not mislabel exploratory notes as an accepted
+decision.
 
 ## Capability registry discipline
 
-`docs/capabilities.md` is the agent's index of what the system actually does:
-the first thing to consult before building ("does this exist? what does it
-touch?"). Entry fields: `id` (CAP-###), `name`, `area`, `status`
-(planned → building → shipped → deprecated), `verified_by` (test tags),
-`epics[]`, `adrs[]`, plus exactly one paragraph of prose.
+`docs/capabilities.md` lists what the system does. People look there before
+they build something that exists. One entry per ability a user would name: `id`
+(CAP-###), `name`, `area`, `status` (planned, building, shipped, deprecated),
+`verified_by` (test tags), `epics[]`, `adrs[]` and one paragraph.
 
-- One entry per user-meaningful capability: what the system *does*, not how.
-  "Secret scanning at commit time" is a capability; "the regex module" is not.
-- The entry is updated in the same PR that ships the work; the discipline is
-  the ship flow itself, not a blocking gate; `validate --docs` does not gate an
-  epic from closing.
-- `verified_by` names the real test tags that prove the capability. `validate
-  --docs` requires a shipped entry to carry a non-empty `verified_by`, but it
-  does not resolve the tags, so a stale tag is a lie only the reviewer will catch.
-- Deprecate, never delete; the ID spine must stay resolvable.
-- At roughly 15 entries, graduate the single file to `docs/capabilities/`
-  (one CAP-*.md each); the registry file becomes an index.
+- The pull request that ships the work updates the entry; the discipline is the
+  ship flow itself, not a blocking gate, and `codeflow validate --docs` does
+  not gate an epic from closing.
+- A shipped entry needs `verified_by`. `codeflow validate --docs` checks that
+  it is filled, not that the tests exist; the reviewer does that.
+- Mark as deprecated, never delete: other records point at the ID.
 
 ## Spec lifecycle
 
-Specs are **inputs to work, not living documents.** Drafted during `/cf-plan`
-only when interfaces, formats, or behavior need pinning down before building
-(allocate and link with `codeflow spec new --for EPC-NNN|TSK-NNN`; many work
-items need no spec). `status: approved` only after open questions are empty;
-draft specs block `codeflow work start`. Consumed during `/cf-develop`.
-**Frozen at ship:** `implemented` is derived once every consumer is complete,
-never written; after that, truth lives in architecture, capabilities, and
-tests, and a frozen spec is never "updated" to match later reality.
+A spec is input for work, not a living document. `codeflow spec new --for
+EPC-NNN|TSK-NNN` creates and links it. It becomes `approved` when no question
+is open; a draft blocks `codeflow work start`. `implemented` follows from its
+finished tasks and is never written by hand. After that the truth is in
+architecture, capabilities and tests, and the spec stays as it was.
 
 ## Graduation rules
 
-Weight is graduated: one file until it hurts, and every shape is validated so
-growth is mechanical, never re-architecture.
+Grow when it hurts, not before. Each step only adds.
 
-| Signal | Graduation |
+| Sign | Step |
 |---|---|
-| Work outlives sessions; planning spans many sessions | tier standard → full (`codeflow init --full`, additive) |
-| ~15 capability entries | `capabilities.md` → `docs/capabilities/CAP-*.md` + index |
-| architecture.md section outgrows a screen | → `docs/architecture/<area>.md`, one-line pointer left behind |
-| A doc-set or small tool grows into a code project needing the method | `--minimal` → `--standard` re-init (idempotent, additive) |
+| Work and planning outlive a session | `codeflow init --full` |
+| About 15 capabilities | `docs/capabilities/CAP-*.md`, with the old file as index |
+| A section of `docs/architecture.md` outgrows a screen | `docs/architecture/<area>.md`, with one line left behind |
+| A documentation set or small tool becomes a code project | `codeflow init --standard` over `--minimal` |
 
-Downgrade is never destructive: stop managing, do not delete.
+Going back means that CodeFlow stops managing files, not that it deletes them.
 
 ## Anti-patterns
 
-- **Over-specification.** A spec for a function rename; acceptance criteria
-  that restate the diff line by line. Plan weight must match work weight.
-- **Ceremony.** Status meetings with yourself: progress notes nobody reads,
-  hand-rolled changelogs, task-tracker mirroring. The ledger and session
-  summaries capture trace automatically.
-- **Stale dashboards.** Never hand-maintain a status view, a "current state"
-  doc, or a progress table. If it can be computed, `codeflow status` computes
-  it; stored views rot by design.
-- **ADR inflation.** One ADR per task devalues the record. Tier-3 triggers
-  only.
-- **Doc drift after implementation.** Authoritative docs made stale by code
-  updated "later, in a docs pass" rot; synchronize them in that work's ship
-  flow and same PR. Standalone documentation, planning records, draft ADRs, and
-  contemporaneous evidence remain owned by their applicable stages and do not
-  require a fictional code change.
-- **Speculative artifacts.** New agents, skills, commands, or templates are
-  added when usage proves the need, never because they might help.
-- **Assumption-driven building.** Guessing an operator-owned outcome or safety
-  decision, or asking the operator to rediscover a fact the agent could verify.
-- **Agent-merging a protected branch.** An agent never merges into protected:
-  a human merges the PR, or `codeflow integrate` lands it. Override envs
-  (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens) are human-only; setting them
-  in-session is laundering, blocked wherever a PreToolUse guard binds (Claude
-  Code always; interactive codex after the one-time `/hooks` trust), while the
-  git-hook plane honors the env by design as the sanctioned human path; the
-  remote perimeter is the hard line. Never `gh pr merge --delete-branch`;
-  cleanup deletes the pushed branch after merge proof.
+- A plan heavier than the work, or progress notes nobody reads.
+- Duplicate changelogs, or a task tracker mirrored by hand.
+- A status page kept by hand. `codeflow status` computes it.
+- Docs "in a later pass". They change with the code that made them untrue.
+  Standalone documentation, planning records, draft ADRs and contemporaneous
+  evidence stay in their own applicable stages and do not require a fictional
+  code change.
+- A new agent, skill or template because it might help one day.
+- Guessing what only the operator can decide, or asking what you could look up.

@@ -99,15 +99,15 @@ description: Land finished work (docs and capability updates, then a PR through 
    target, including a protected `integration/` glob, is reported ready (on local evidence only as `pr-evidence.md`
    allows) and **merged by a human**, through the PR or
    `codeflow integrate`. An agent never merges into a protected target: no
-   `gh pr merge` or by-hand merge there, never `gh pr merge --delete-branch`
-   (step 10 deletes the pushed branch after proof), and override envs
+   `gh pr merge` or by-hand merge there, never `gh pr merge --delete-branch`,
+   and override envs
    (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens) are human-only.
 9. Confirm the landed state with `codeflow status`; report the final epic and
    capability state. After an epic-line landing, only when the project
    configures a release branch matching its release pattern, R-120, and a
    workflow integrating into it, follow
    [release integration](references/release-integration.md).
-   Otherwise skip that step. Where the project adopted the `cf-estimate`
+   Where the project adopted the `cf-estimate`
    time-box profile, the epic's outcome record was written on the line
    before its PR to `main` (`cf-method` "Managing a body of work", step 6);
    confirm it landed before step 10 deletes the line.
