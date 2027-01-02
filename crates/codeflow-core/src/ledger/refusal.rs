@@ -685,11 +685,9 @@ mod tests {
             .success());
         let (send, receive) = std::sync::mpsc::channel();
         let reading = ledger.clone();
-        // Nobody opens the write end of this FIFO, so a reader that opens it
-        // blocks forever; sixty seconds proves refusal without waiting.
         std::thread::spawn(move || send.send(read(&reading).is_err()).unwrap());
         assert_eq!(
-            receive.recv_timeout(std::time::Duration::from_secs(60)),
+            receive.recv_timeout(std::time::Duration::from_secs(10)),
             Ok(true),
             "the pipe must be refused without waiting"
         );

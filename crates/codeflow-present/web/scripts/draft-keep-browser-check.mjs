@@ -759,7 +759,7 @@ try {
     await page.reload({ timeout: EVENT_TIMEOUT_MS });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(page);
-    // Bound the retry wait to 15 s (well below the 90 s writer lease) so a
+    // Bound the retry wait to 60 s (below the 90 s writer lease) so a
     // foreign-writer lockout fails instead of recovering after lease expiry.
     await until(() => retryClaimSeen, 60_000, "the page to retry claiming its own writer");
     await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 60_000 });
