@@ -15,6 +15,43 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
   after a reload only once the page has the answer to the submission and the
   browser can store the draft.
 
+## [4.4.1] - 2027-01-02
+
+The cf-ui web parts now require Node 26.15.1 instead of Node 26.4.0, twelve
+managed agent texts are shorter without losing duties alongside repairs to
+`cf-develop`, `cf-review` and `cf-ship`, and short workflow, gate, test and
+helper time limits are raised so loaded machines do not time out healthy work.
+Run `codeflow update` to pick up the updated managed texts and cf-ui package
+files.
+
+### Security
+
+<!-- codeflow:release-impact patch -->
+- **The cf-ui web parts name Node 26.15.1 instead of 26.4.0, which has known
+  flaws.** Existing adopters who took the `web` part receive the updated
+  package files and manifest checksum on `codeflow update`.
+
+### Changed
+
+<!-- codeflow:release-impact patch -->
+- **Twelve managed agent texts are shorter while keeping every duty, and
+  `cf-develop`, `cf-review` and `cf-ship` repair probe reruns, review rounds
+  and line-landing checks.** The managed templates, rules, skills, baselines
+  and manifest are refreshed together for 4.4.1.
+
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **Short workflow, gate, test and helper time limits are raised so loaded
+  machines do not time out healthy work.** GitHub workflow jobs use at least
+  twice their longest measured run and three times the median, local test and
+  helper waits sit at 60 seconds or higher while keeping written performance
+  requirements and timeout-under-test checks intact, and `ui/skill/scripts/test_check.py`
+  renames its temporary-file test variable so it does not trigger secret-file
+  checks.
+
+[4.4.1]: https://github.com/sathyassn/codeflow/compare/v4.4.0...v4.4.1
+
 ## [4.4.0] - 2026-12-31
 
 CodeFlow closes a task once its reviewed work is on the default branch and

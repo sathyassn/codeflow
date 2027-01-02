@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.4.0 -->
+<!-- codeflow:managed:begin scaffold=4.4.1 -->
 @AGENTS.md
 
 ## Claude-specific notes

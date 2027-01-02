@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.4.0 -->
+<!-- codeflow:managed:begin scaffold=4.4.1 -->
 Rule files named here are in `.codeflow/rules/`. Open a page when its work comes up; a `MUST OPEN` pointer is read before acting.
 Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors and [enforced] rules always hold.
 
