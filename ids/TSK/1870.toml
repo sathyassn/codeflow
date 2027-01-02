@@ -1,0 +1,11 @@
+id = "TSK-1870"
+uid = "2e71ed5d-f7d3-4f8a-8f6f-fec03fe63b9f"
+kind = "TSK"
+title = "Require every finished run on commit green before night skip"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2027-01-02T17:05:55Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
