@@ -51,10 +51,10 @@ const environment = {
   // A service this check starts exits once this process is gone.
   CF_PRESENT_OWNER_PID: String(process.pid),
 };
-const options = { cwd: project, env: environment, encoding: "utf8", timeout: 60_000 };
+const options = { cwd: project, env: environment, encoding: "utf8", timeout: 120_000 };
 // One CLI command; its exit status, standard output and standard error.
-const cli = (args) => {
-  const result = spawnSync(codeflow, args, options);
+const cli = (args, timeout = options.timeout) => {
+  const result = spawnSync(codeflow, args, { ...options, timeout });
   if (result.error) throw result.error;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
@@ -136,7 +136,10 @@ try {
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     return waitState(article, state);
   };
-  const waitV2 = (seconds) => cli(["present", "feedback", sessionId, "--wait", "--timeout", String(seconds), "--format", "v2"]);
+  const waitV2 = (seconds) => cli(
+    ["present", "feedback", sessionId, "--wait", "--timeout", String(seconds), "--format", "v2"],
+    Math.max(options.timeout, (seconds + 60) * 1_000),
+  );
   // A second tab, loaded before any answer: its forms are open.
   const other = await context.newPage();
   other.on("pageerror", (error) => errors.push(error.message));

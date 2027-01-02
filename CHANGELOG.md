@@ -22,7 +22,9 @@ managed agent texts are shorter without losing duties alongside repairs to
 `cf-develop`, `cf-review` and `cf-ship`, and short workflow, gate, test and
 helper time limits are raised so loaded machines do not time out healthy work.
 Run `codeflow update` to pick up the updated managed texts and cf-ui package
-files.
+files. The known limitations listed under 4.4.0 ("Known limits until 4.4.1"
+and "Known in 4.4.0, planned for 4.4.1") still apply in 4.4.1 because those
+fixes are not in this release.
 
 ### Security
 
