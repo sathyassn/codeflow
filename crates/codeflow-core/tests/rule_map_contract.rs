@@ -568,7 +568,9 @@ fn every_tier_map_carries_the_outcome_first_rules() {
     let kernel = Kernel::shipped();
     let pinned = [
         "Know who uses the result and how one sees that it works. A test, a review or a record is evidence for that, never the goal.",
+        "Separate finished work from dependencies.",
         "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean.",
+        "Anchor summaries with what it is, why it matters and where it stands.",
         "What only the operator can do stands once under NEED YOUR ATTENTION; with nothing owed there is no such heading.",
         "Avoid em and en dashes in prose.",
     ];
@@ -1191,6 +1193,7 @@ fn every_tier_map_states_the_plain_writing_rule() {
     const RULE: &str =
         "Lead with the result in short sentences; names, numbers and steps come after. \
         Say what is left and who acts, and check what a reader could take your words to mean. \
+        Anchor summaries with what it is, why it matters and where it stands. \
         Avoid em and en dashes in prose. See `.codeflow/rules/writing.md`.";
     let kernel = Kernel::shipped();
     for tier in Kernel::tiers() {

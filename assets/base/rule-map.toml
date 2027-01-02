@@ -80,7 +80,7 @@ text = """
 [[rule]]
 id = "outcome"
 title = "Result first."
-text = "Know who uses the result and how one sees that it works. A test, a review or a record is evidence for that, never the goal. A change goes on until it is ready to merge."
+text = "Know who uses the result and how one sees that it works. A test, a review or a record is evidence for that, never the goal. Separate finished work from dependencies. A change goes on until it is ready to merge."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -155,7 +155,7 @@ see = [".codeflow/rules/workflow-discipline.md"]
 [[rule]]
 id = "writing"
 title = "Plain words."
-text = "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean. Avoid em and en dashes in prose."
+text = "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts, and check what a reader could take your words to mean. Anchor summaries with what it is, why it matters and where it stands. Avoid em and en dashes in prose."
 see = [".codeflow/rules/writing.md"]
 
 [[rule]]

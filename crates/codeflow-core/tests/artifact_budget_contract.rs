@@ -3213,7 +3213,7 @@ fn installed_contract_carries_the_outcome_first_kernel() {
         ),
         (
             "done here versus dependent",
-            "Know who uses the result and how one sees that it works.",
+            "Separate finished work from dependencies.",
         ),
         (
             "report order",
@@ -3221,7 +3221,7 @@ fn installed_contract_carries_the_outcome_first_kernel() {
         ),
         (
             "anchoring summary",
-            "check what a reader could take your words to mean.",
+            "Anchor summaries with what it is, why it matters and where it stands.",
         ),
         (
             "one attention marker",

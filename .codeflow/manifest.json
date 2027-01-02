@@ -3053,7 +3053,7 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "845f6fd18d56ec23459856df55ad259287e95fa71cd532a85f6da1654cf1b082",
+      "sha256": "99e0f5acb9e453fcab4fa540438738a97e76873f3bc245c0f095539986e03463",
       "exec": false
     },
     "CLAUDE.md": {
