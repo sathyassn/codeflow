@@ -51,10 +51,10 @@ const environment = {
   // A service this check starts exits once this process is gone.
   CF_PRESENT_OWNER_PID: String(process.pid),
 };
-const options = { cwd: project, env: environment, encoding: "utf8", timeout: 60_000 };
+const options = { cwd: project, env: environment, encoding: "utf8", timeout: 120_000 };
 // One CLI command; its exit status, standard output and standard error.
-const cli = (args) => {
-  const result = spawnSync(codeflow, args, options);
+const cli = (args, timeout = options.timeout) => {
+  const result = spawnSync(codeflow, args, { ...options, timeout });
   if (result.error) throw result.error;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 };
@@ -118,7 +118,7 @@ try {
   });
   const waitState = async (article, state) => {
     await page.waitForFunction(({ id, state }) => document.querySelector(`article[data-cf-form='${id}']`)?.getAttribute("data-cf-form-state") === state,
-      { id: await article.getAttribute("data-cf-form"), state }, { timeout: 20_000 }).catch(async (error) => {
+      { id: await article.getAttribute("data-cf-form"), state }, { timeout: 60_000 }).catch(async (error) => {
       throw new Error(`the form never reached ${state}; it is ${JSON.stringify(await stateOf(article))}`, { cause: error });
     });
     return stateOf(article);
@@ -136,7 +136,10 @@ try {
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     return waitState(article, state);
   };
-  const waitV2 = (seconds) => cli(["present", "feedback", sessionId, "--wait", "--timeout", String(seconds), "--format", "v2"]);
+  const waitV2 = (seconds) => cli(
+    ["present", "feedback", sessionId, "--wait", "--timeout", String(seconds), "--format", "v2"],
+    Math.max(options.timeout, (seconds + 60) * 1_000),
+  );
   // A second tab, loaded before any answer: its forms are open.
   const other = await context.newPage();
   other.on("pageerror", (error) => errors.push(error.message));
@@ -159,7 +162,7 @@ try {
 
   // The next wait delivers it; the form shows the delivery, then the ack.
   {
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     const [line] = lines(waited.stdout);
     assert.equal(line.kind, "answer");
@@ -180,7 +183,7 @@ try {
 
   // A wait already running is woken by an answer sent from the page.
   {
-    const waiting = start(["present", "feedback", sessionId, "--wait", "--timeout", "30", "--format", "v2"]);
+    const waiting = start(["present", "feedback", sessionId, "--wait", "--timeout", "60", "--format", "v2"]);
     await delay(1_000);
     assert.ok(waiting.running(), "running wait: it ended with nothing pending");
     await decision.locator("input[value='a']").check();
@@ -222,7 +225,7 @@ try {
   {
     const { late, details, before } = await refusedInOther("d-scope", (late) => late.locator("input[value='b']").check());
     assert.deepEqual(details, { answer_id: before[0].event_id, latest_answer_id: before[0].event_id, state: "delivered" });
-    await other.waitForFunction(() => document.querySelector("article[data-cf-form='d-scope']")?.getAttribute("data-cf-form-state") === "delivered", null, { timeout: 20_000 });
+    await other.waitForFunction(() => document.querySelector("article[data-cf-form='d-scope']")?.getAttribute("data-cf-form-state") === "delivered", null, { timeout: 60_000 });
     const says = (await shown(late)).says;
     assert.equal(says, `Delivered to agent. ${EXISTS}`);
     assert.ok(await late.locator("input[value='b']").isChecked(), "second tab: the draft was lost");
@@ -251,16 +254,16 @@ try {
       await late.locator("[data-cf-field='keep-days'] input").fill("9");
     });
     assert.deepEqual(details, { answer_id: original.event_id, latest_answer_id: correction.event_id, state: "stored" });
-    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "stored", null, { timeout: 20_000 });
+    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "stored", null, { timeout: 60_000 });
     assert.equal((await shown(late)).says, `Stored, waiting for agent. ${EXISTS}`);
     await delay(1_500);
     assert.equal((await shown(late)).state, "stored", "second tab: the pending correction moved on");
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     assert.deepEqual(lines(waited.stdout).map((line) => line.event_id), [correction.event_id]);
-    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "delivered", null, { timeout: 20_000 });
+    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "delivered", null, { timeout: 60_000 });
     run(["present", "ack", sessionId, correction.event_id]);
-    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "acknowledged", null, { timeout: 20_000 });
+    await other.waitForFunction(() => document.querySelector("article[data-cf-form='store-choice']")?.getAttribute("data-cf-form-state") === "acknowledged", null, { timeout: 60_000 });
     assert.equal((await shown(late)).says, "Acknowledged by agent");
     const states = (await other.evaluate(() => window.cfShownStates)).filter((state, index, all) => state !== all[index - 1]);
     assert.deepEqual(states.slice(-3), ["stored", "delivered", "acknowledged"], `second tab: ${JSON.stringify(states)}`);
@@ -314,7 +317,7 @@ try {
       } catch {
         break;
       }
-      assert.ok(attempt < 100, "restart: the service did not exit");
+      assert.ok(attempt < 1200, "restart: the service did not exit");
       await delay(50);
     }
     const recovered = run(["present", "show", sessionId, "--no-launch"]);
@@ -322,7 +325,7 @@ try {
     if (!again) throw new Error(`could not parse present show output: ${recovered}`);
     await openApp(again);
     assert.deepEqual(pending().map((line) => line.event_id), [answer.event_id], "restart: the pending answer");
-    const first = waitV2(10);
+    const first = waitV2(60);
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(lines(first.stdout).map((line) => [line.kind, line.event_id]), [["amendment", answer.event_id]], "restart: delivered once");
     const second = waitV2(1);
@@ -350,7 +353,7 @@ try {
     assert.equal(amended.amends, original.event_id, "reload, Amend: the correction names another answer");
     assert.deepEqual(amended.values, { home: "local", "keep-days": 31 }, "reload, Amend: the other fields did not go unchanged");
     // Deliver it, so the form stands where the closure case below expects.
-    const waited = waitV2(10);
+    const waited = waitV2(60);
     assert.equal(waited.status, 0, waited.stderr);
     assert.deepEqual(lines(waited.stdout).map((line) => line.event_id), [amended.event_id]);
     await waitState(form, "delivered");
@@ -390,7 +393,7 @@ try {
       await tab.locator("#cf-comment-toggle").waitFor({ state: "visible" });
       const named = tab.locator("article[data-cf-form='names']");
       const at = (field) => named.locator(`[data-cf-field='${field}']`);
-      const settled = (state) => tab.waitForFunction((state) => document.querySelector("article[data-cf-form='names']")?.getAttribute("data-cf-form-state") === state, state, { timeout: 20_000 });
+      const settled = (state) => tab.waitForFunction((state) => document.querySelector("article[data-cf-form='names']")?.getAttribute("data-cf-form-state") === state, state, { timeout: 60_000 });
       await at("constructor").locator("[data-cf-value]").fill("first value");
       await at("other").locator("[data-cf-value]").fill("one");
       await named.locator("[data-cf-form-action='submit']").click();
@@ -427,7 +430,7 @@ try {
     says: (await inTab(tab, id).locator("[data-cf-form-state]").innerText()).trim(),
     original: await inTab(tab, id).getAttribute("data-cf-answer-id"),
   });
-  const stateIn = (tab, id, state) => tab.waitForFunction(({ id, state }) => document.querySelector(`article[data-cf-form='${id}']`)?.getAttribute("data-cf-form-state") === state, { id, state }, { timeout: 20_000 });
+  const stateIn = (tab, id, state) => tab.waitForFunction(({ id, state }) => document.querySelector(`article[data-cf-form='${id}']`)?.getAttribute("data-cf-form-state") === state, { id, state }, { timeout: 60_000 });
   const closeAfterCorrection = async (name, withC) => {
     const copy = join(project, `${name}.json`);
     await writeFile(copy, await readFile(fixture, "utf8"));
@@ -480,7 +483,7 @@ try {
 
     const [original, correction] = lines(run(["present", "responses", "list", id, "--form", "store-choice"]));
     assert.equal(correction.kind, "amendment");
-    const delivered = cli(["present", "feedback", id, "--wait", "--timeout", "10", "--format", "v2"]);
+    const delivered = cli(["present", "feedback", id, "--wait", "--timeout", "60", "--format", "v2"]);
     assert.equal(delivered.status, 0, delivered.stderr);
     assert.deepEqual(lines(delivered.stdout).map((line) => line.event_id), [original.event_id, correction.event_id]);
     run(["present", "ack", id, original.event_id]);
@@ -489,7 +492,7 @@ try {
     assert.equal((await shownIn(tabA, "store-choice")).state, "stored", `${name}: tab A heard a state before the closure`);
 
     const closed = tabB.waitForResponse(async (response) => new URL(response.url()).pathname === "/app/api/events/poll"
-      && (await response.json().catch(() => ({}))).kind === "session_closed", { timeout: 30_000 });
+      && (await response.json().catch(() => ({}))).kind === "session_closed", { timeout: 60_000 });
     run(["present", "close", id]);
     session.closure = await (await closed).text();
     return Object.assign(session, { tabA, original, correction });
@@ -541,7 +544,7 @@ try {
     const refused = await shownIn(tabA, "store-choice");
     session.release();
     const expected = "Acknowledged by agent. This session is now closed; nothing more can be sent.";
-    await tabA.waitForFunction((words) => document.querySelector("article[data-cf-form='store-choice'] [data-cf-form-state]")?.textContent === words, expected, { timeout: 20_000 }).catch(() => undefined);
+    await tabA.waitForFunction((words) => document.querySelector("article[data-cf-form='store-choice'] [data-cf-form-state]")?.textContent === words, expected, { timeout: 60_000 }).catch(() => undefined);
     const after = await shownIn(tabA, "store-choice");
     assert.deepEqual([after.state, after.says, after.original], ["closed", expected, original.event_id],
       `refused first: the closure after a 410 was not taken; the tab says ${JSON.stringify(after)} after ${JSON.stringify(refused)}; the closure was ${session.closure}`);

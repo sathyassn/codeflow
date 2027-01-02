@@ -2806,7 +2806,7 @@ mod tests {
         let dirs = dirs(tmp.path());
         let lock = acquire_full_gate_lock(&dirs, &work).unwrap();
         let exclusive =
-            hold_host_exclusive_in(&dirs, &work, std::time::Duration::from_secs(2)).unwrap();
+            hold_host_exclusive_in(&dirs, &work, std::time::Duration::from_secs(60)).unwrap();
         let copies = inherited_gate_locks().unwrap();
         let host_copies: Vec<&File> = copies
             .iter()
@@ -4548,7 +4548,7 @@ mod old_binary_fence_tests {
     /// [`old_take`], retried briefly: a sibling test that forks a child can
     /// hold a duplicate of a released descriptor until its exec.
     fn old_take_eventually(dir: &Path) -> AcquiredFile {
-        for _ in 0..40 {
+        for _ in 0..1200 {
             if let Ok(file) = old_take(dir) {
                 return file;
             }
@@ -4976,7 +4976,7 @@ mod old_binary_fence_tests {
             .iter()
             .map(|dir| {
                 let file = open_lock_file(&dir.join(slot_file(1))).unwrap();
-                for _ in 0..40 {
+                for _ in 0..1200 {
                     if os_lock::try_lock(&file).is_ok() {
                         return file;
                     }

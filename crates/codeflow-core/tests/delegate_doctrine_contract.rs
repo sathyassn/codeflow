@@ -126,9 +126,7 @@ fn lifecycle_sequence_is_ordered_across_delegate_assets() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "Use `cf-delegate` for the seats and fallbacks of cross-family transport",
-            "exact-byte delivery",
-            "bounded cleanup",
+            "`cf-delegate` start, delivery and evidence. Read `cf-delegate` before you launch a seat of another family.",
         ],
     );
     // The lifecycle replaced the legacy signal protocol: no shipped skill may
@@ -203,7 +201,7 @@ fn lifecycle_pins_canonical_prompt_and_bounded_submission_retry() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "Use `cf-delegate` for the seats and fallbacks of cross-family transport",
+            "`cf-delegate` start, delivery and evidence",
             "foreground-return contract",
         ],
     );
@@ -211,12 +209,29 @@ fn lifecycle_pins_canonical_prompt_and_bounded_submission_retry() {
 
 #[test]
 fn every_cross_harness_dispatch_declares_a_bounded_role() {
-    for asset in [DELEGATE_PLUGIN_LANE, ORCHESTRATOR, CONSULT, ROUTING] {
+    for asset in [DELEGATE_PLUGIN_LANE, CONSULT] {
         assert_contains(asset, &["ROLE: peer", "top-level", "host lineage"]);
     }
-    for asset in [DELEGATE_PLUGIN_LANE, ORCHESTRATOR, ROUTING] {
-        assert_contains(asset, &["generic", "subagent"]);
-    }
+    assert_contains(
+        ROUTING,
+        &[
+            "ROLE: peer",
+            "neither starts this skill nor hands work back",
+        ],
+    );
+    assert_contains(DELEGATE_PLUGIN_LANE, &["generic", "subagent"]);
+    assert_contains(ROUTING, &["native subagent of its own primary"]);
+    assert_contains(
+        ORCHESTRATOR,
+        &[
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
+            "ROLE: worker",
+            "native subagent of its own primary",
+            "neither starts this skill nor hands work back",
+            "Record missing primary judgment and its resulting reduction in assurance even when another family reviewed the work.",
+            "It owns the brief, the plan, the task ledger, the decision record, the assignments,",
+        ],
+    );
 }
 
 #[test]
@@ -258,7 +273,10 @@ fn generic_claude_relay_never_counts_as_codex() {
     // below), and the orchestrator keeps its generic-subagent rule.
     assert_contains(
         ORCHESTRATOR,
-        &["generic same-lineage subagent never satisfies"],
+        &[
+            "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
+            "A worker replaces no primary and no reviewer.",
+        ],
     );
     assert_contains(
         ROUTING,
@@ -495,10 +513,10 @@ fn no_headless_peer_execution_anywhere_in_doctrine() {
     assert_contains(
         ORCHESTRATOR,
         &[
-            "Never use `codex exec`",
+            "Never `codex exec`",
             "`claude -p` / `--print`",
             "`grok -p` / `--single`",
-            "or another headless peer invocation.",
+            "or another headless run of a peer.",
         ],
     );
     assert_contains(CONSULT, &["never headless (`codex exec`, `claude -p`)"]);
@@ -571,7 +589,7 @@ fn five_obligation_evidence_contract_is_shared_across_both_adapters() {
     );
     assert_contains(
         ORCHESTRATOR,
-        &["five-obligation evidence contract: launch, provenance, return, failure, recheck"],
+        &["with the launch, provenance, return, failure and recheck that `cf-delegate` asks for."],
     );
     assert_contains(
         CONSULT,
@@ -583,13 +601,10 @@ fn five_obligation_evidence_contract_is_shared_across_both_adapters() {
         DELEGATE_LIFECYCLE_LANE,
         &["the durable lifecycle over the interactive claude CLI"],
     );
-    assert_contains(
-        ORCHESTRATOR,
-        &["evidence contract: launch, provenance, return, failure, recheck"],
-    );
     // Every tier installs the one tier-neutral provenance sentence.
-    let provenance = "Work attributed to another model or harness counts only with native, \
-                      recheckable provenance";
+    let provenance = "Work of another model or harness counts only with native, recheckable \
+                      provenance (verified launch, native identity, verified return and legible \
+                      failure), never from a relay or an ungraded, unrechecked inferred completion.";
     assert_contains(WORKFLOW_DISCIPLINE, &[provenance]);
 }
 
@@ -618,12 +633,11 @@ fn worker_dispatch_propagates_unavailability_and_requires_foreground_return() {
             // preflight, whose adapter sentence names every Claude launch.
             "On a Codex, Grok or other non-Claude host, before every Claude worker or same-session reviewer launch through the delegated lifecycle, load the",
             "claude-turn-completion.md",
-            "a Claude host does not load it.",
-            "collect the worker result before the primary returns",
-            "It does not govern an in-session Agent launch",
+            "A Claude host does not need it.",
+            "Collect the worker's result before the primary returns; what comes later is lost.",
             "the verified return is the task notification from this session's own launch",
-            "Do not report the unit complete before it arrives",
-            "preserve the existing Stop-hook and lifecycle safety policy unchanged",
+            "Report nothing complete before it;",
+            "**Stop hook and lifecycle safety stay as they are,**",
         ],
     );
     assert_contains(
@@ -738,8 +752,17 @@ fn native_fallback_keeps_authority_and_claim_boundaries() {
             "summaries that omit required actions are insufficient evidence",
         ],
     );
-    for asset in [DELEGATE_SKILL, ORCHESTRATOR, CUSTOMIZE, CONSULT] {
+    for asset in [DELEGATE_SKILL, CUSTOMIZE, CONSULT] {
         assert_contains(asset, &["native fallback", "cf-delegate"]);
+    }
+    assert_contains(
+        ORCHESTRATOR,
+        &[
+            "exhaust the qualified routes, then the recorded fallback of the same family, before the solo fallback",
+            "cf-delegate",
+        ],
+    );
+    for asset in [DELEGATE_SKILL, ORCHESTRATOR, CUSTOMIZE, CONSULT] {
         for stale in [
             "plugin, only",
             "no Herdr CLI third lane",
@@ -819,26 +842,27 @@ fn delegate_source_live_and_baseline_copies_are_byte_identical() {
 
 #[test]
 fn process_round_guidance_names_the_evidence_before_action() {
-    for path in [ORCHESTRATOR, "assets/base/agents/skills/cf-ship/SKILL.md"] {
-        assert_contains(
-            path,
-            &[
-                "Before choosing a landing route, read `PLAN.md`",
-                "in the project README",
-            ],
-        );
-    }
+    assert_contains(
+        ORCHESTRATOR,
+        &["Read `PLAN.md` and the landing policy in the README where they exist; an approved plan sets the target."],
+    );
+    assert_contains(
+        "assets/base/agents/skills/cf-ship/SKILL.md",
+        &[
+            "Before choosing a landing route, read `PLAN.md`",
+            "in the project README",
+        ],
+    );
     assert_contains(
         "assets/base/rules/worktrees.md",
         &[
-            "Before any removal, read `CODEFLOW_STATUS.txt`",
-            "against current Git state",
+            "When a `CODEFLOW_STATUS.txt` is supplied, read it before removing anything and check it against Git, because it may be old.",
             // TSK-194 first batch, case 15: a sandboxed removal stopped partway.
-            "Where the effective sandbox denies those writes, make the proof first",
-            "through the harness's sanctioned unsandboxed path",
-            "Do not make a first attempt inside the sandbox",
-            "keep the worktree and hand the proven removal to the operator",
-            "never change sandbox or permission settings",
+            "Only where the effective sandbox denies the writes the removal needs: make the proof first (merge, clean worktree, inactive owner), then run the removal once through the harness's approved way outside the sandbox",
+            "Otherwise remove inside the sandbox.",
+            "with no first try inside.",
+            "keep the worktree and give the operator the proof and the exact command",
+            "never change sandbox or permission settings for it.",
         ],
     );
     assert_contains(

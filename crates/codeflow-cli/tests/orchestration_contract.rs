@@ -663,39 +663,30 @@ fn orchestrator_is_host_neutral_with_capability_routed_execution() {
     let capability_routing = normalize_whitespace(&read_routing_contract());
 
     for required in [
-        "Detect capabilities, not model identity.",
         "Claude Code",
         "Codex App or interactive Codex CLI",
-        "Grok Build (interactive `grok` CLI)",
-        "Other harness, including Hermes",
-        "never a silent third vote",
-        "Name extra families on trigger if available",
-        "strongest capable permitted reasoning route",
+        "Grok Build (interactive)",
+        "Another tool, such as Hermes",
+        "it is no third vote that nobody assigned",
+        "A missing reviewer is named as missing, and silence is never counted as a vote",
+        "with xhigh at once where the trigger fits",
         // TSK-150 (H24): the Grok host detail is a named read before launch.
         "Before a Grok preflight or launch, also read [the Grok host detail](resources/grok-host.md)",
         "**Both think independently.**",
         "**Claude leads design.**",
-        "**Host routes execution.**",
+        "**Host coordinates.**",
         "**Review is author-relative.**",
-        "**The Claude judgment primary owns integrated Claude judgment.**",
-        "task fit",
-        "verified native routing, and resources, on the plan's assignment line",
-        "The cross-family seat supplies independent review",
-        "owns the final quality verdict",
-        "**Accountable route use.**",
-        "Use the concrete selectors",
-        "invoke each primary directly",
-        "retain its planning, integration, and approval duties",
-        "workers replace no primary",
-        "**One orchestration owner.**",
-        "never starts a nested duo",
-        "**Evidence outranks agreement.**",
+        "Seats are chosen by what the task needs, their tools and context, and independence.",
+        "The family that did not write a unit reviews it",
+        "Then the Claude judgment primary reads the settled design and the whole change, reruns the relevant tests and grades every criterion.",
+        "A worker replaces no primary and no reviewer.",
+        "Only the host runs this skill.",
+        "neither starts this skill nor hands work back",
+        "Agreement is not proof.",
         "**Bounded parallelism.**",
-        // TSK-184: one plan, approved once.
-        "in one repair with one check of the repair",
-        // EPC-018 settled dissent (ADR-0070) rides inside the one approval.
-        "Plan settlement ends when the Claude primary and the cross-family seat approve one version, with any open reversible item settled under the plan contract's `SETTLED_DISSENT` rule, or the host stops for the operator.",
-        "approval of an older version does not carry forward",
+        "one repair and one check ([findings](resources/quality/findings.md))",
+        "Planning ends when Claude and the challenging seat approve the same version, or stops for the operator. An open item that can be undone may be settled as `SETTLED_DISSENT` by the rule in the quality contract's plan part; a dispute about safety, security, correctness or enough evidence never, however small.",
+        "an old approval does not carry over.",
     ] {
         assert!(
             skill.contains(required),
@@ -739,11 +730,10 @@ fn grok_hosted_duo_canary_record_exists_and_stays_unqualified() {
 fn cross_family_entry_preserves_receiving_primary_ownership() {
     let routing = normalize_whitespace(&read_routing_contract());
     for required in [
-        "The first line of every cross-family task declares `ROLE: peer`",
-        "qualified primary at its default effort",
-        "is only for same-family work its primary dispatches as a native subagent of its own session",
-        "A caller never selects a foreign worker or passes worker escalation effort",
-        "Later primary-approval prose cannot repair an incorrect initial dispatch",
+        "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
+        "is a native subagent of its own primary",
+        "You give the other family's primary the outcome and how hard it is; it chooses its workers and their effort:",
+        "A task that went out wrong (the wrong seat, role or effort) is stopped and sent again: approving it afterwards does not repair it",
     ] {
         assert!(
             routing.contains(required),
@@ -802,17 +792,18 @@ fn catalog_rules_and_routing_policy_keep_extra_family_review() {
         "An xhigh trigger requires the owning primary to obtain xhigh reasoning",
         "Delegate substantial, well-specified routine implementation",
         "The primary critically integrates worker findings and retains approvals",
-        "a lineage different from the actual author's reviews it independently",
+        "The family that did not write a unit reviews it",
         "`candidate` and `scoped-qualified` describe evidence status",
         "three fresh accepted trials",
         "Full primary-binding promotion",
         "economical-default",
-        "a model cannot independently review its own authored unit",
-        "delegating back to the host lineage",
-        "generic same-lineage subagent never satisfies",
-        "never a silent third vote",
-        "available-and-named or unavailable-with-limitation",
-        "A Grok Build host coordinates the Claude and Codex seats through Herdr",
+        "Nobody reviews their own unit",
+        "neither starts this skill nor hands work back",
+        "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
+        "no third vote that nobody assigned",
+        "the plan names the further family that is available and the host keeps the evidence it returns; when none is, the record says why.",
+        "Grok Build (interactive)",
+        "Claude and Codex, through Herdr",
         "implementer check",
         "Default UI assignment is Claude as responsible primary and executor",
         "Playwright remains the deterministic web driver",
@@ -871,7 +862,7 @@ fn accountable_execution_preserves_design_and_evidence_boundaries() {
         "Comparison outcomes inform claim scope but do not themselves gate qualification",
         "Full primary-binding promotion still requires the existing complete suite",
         "Savings or economical-default recommendations separately require measured all-attempt",
-        "review lineage is opposite the session that authored the work",
+        "The family that did not write a unit reviews it",
         // TSK-129: the unknown-usage duty's one home is capability-routing.
         "Unknown usage is advisory while task fit, capability and quality still decide the route",
         "It blocks only when the brief declares an explicit hard limit",
@@ -896,9 +887,9 @@ fn accountable_execution_preserves_design_and_evidence_boundaries() {
     // home, the orchestrator's "Claude leads design" invariant; cf-design
     // points at it.
     for required in [
-        "owns real design execution and fidelity",
-        "Candidates run only disposable fixtures",
-        "Claude absence is not one",
+        "owns the design and its faithful execution",
+        "A route on trial does design work only on throwaway examples",
+        "a missing Claude seat is no such permission",
     ] {
         assert!(
             routing.contains(required),
@@ -945,18 +936,19 @@ fn independent_discovery_precedes_the_one_challenged_plan() {
     let normalized = normalize_whitespace(&skill);
 
     for required in [
-        "Claude and Codex research, analyze, and identify risks in parallel and return their findings before seeing the other's conclusions.",
-        // Issue 121: the brief's scope is where each seat starts, never a fence.
-        "Give both seats the same immutable brief; its scope is where each starts.",
-        "each seat independently returns its findings",
-        "Claude drafts the one plan **from its native session**",
-        "Codex, or another family when Codex is unavailable, challenges that plan against its own findings: feasibility, failure modes, security, testing, maintainability",
-        // TSK-255: the challenge asks for fit, a composed failure case and
-        // whether a criterion can pass while the outcome is missed.
-        "fit to the existing code (the mechanism extended, what is reused, each departure with its reason)",
-        "one failure case composing two mechanisms the design names",
-        "whether a criterion can pass while the outcome is missed",
-        "There is no second plan and no reconciliation round.",
+        "Claude and Codex each return their findings before they see the other's.",
+        "Both seats get the same immutable brief; its scope is where each starts.",
+        "Keep each return, with their disagreements.",
+        "Claude drafts it with the options and a recommendation, once the six points of `cf-method` \"Planning an epic\" are clear.",
+        "For multi-task work the approval covers the canonical task graph.",
+        "the records reproduce its approved direct dependencies.",
+        "Every invoked session declares its role, and the current session is `host`.",
+        "the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
+        "The other family tests it against its own findings: can it be done, how does it fail, is it safe and testable,",
+        "does it fit the existing code (what it extends, reuses and leaves, and why)",
+        "one failure where two of its mechanisms meet",
+        "can a criterion pass while the outcome is missed",
+        "There is no second plan.",
     ] {
         assert!(
             normalized.contains(required),
@@ -975,10 +967,9 @@ fn independent_discovery_precedes_the_one_challenged_plan() {
         );
     }
 
-    // TSK-127 moved the entry-point cell's doctrine into the owning skill.
     assert!(
         normalized.contains(
-            "Both families independently research and analyze; Claude drafts the plan and owns design and integrated judgment, Codex or a different lineage challenges it; the host assigns"
+            "Two model families work on one change, so that each finds what the other misses. Claude leads design and the final judgment; Codex or another family challenges the plan and reviews."
         ),
         "the orchestrator skill must expose independent discovery in its description"
     );
@@ -1070,12 +1061,11 @@ fn design_review_and_security_roles_cannot_silently_drift() {
     let normalized = normalize_whitespace(&skill);
 
     for required in [
-        "unless the brief already fixes a clear direction, compares 2 to 3 viable options",
-        "the design options and recommendation, or the recorded constraint when the brief already dictates one clear direction",
-        "a lineage different from the actual author's reviews it independently. Self-review is never independent.",
-        "The Claude judgment primary owns integrated Claude judgment.",
-        "Same-family passes do not replace the required other-lineage review or primary judgment.",
-        "separate interactive Claude session in auto mode under the same fail-closed sandbox (not plan or bypass mode)",
+        "compares two or three options, unless the brief fixes the direction.",
+        "Claude drafts it with the options and a recommendation, once the six points of `cf-method` \"Planning an epic\" are clear.",
+        "The family that did not write a unit reviews it, whoever is accountable for it. Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
+        "Then the Claude judgment primary reads the settled design and the whole change, reruns the relevant tests and grades every criterion.",
+        "**A separate Claude session for advice or review** runs in auto mode, never in plan or bypass mode:",
     ] {
         assert!(
             normalized.contains(required),
@@ -1164,15 +1154,12 @@ fn responsible_autonomy_has_detailed_quality_and_security_owners() {
     }
 
     let discipline = normalize_whitespace(&read("assets/base/rules/workflow-discipline.md"));
-    for required in [
-        "Continue unchanged safe steps only for their authorized instance/count, without re-asking",
-        "an identical tuple grants no standing authority",
-    ] {
-        assert!(
-            discipline.contains(required),
-            "workflow discipline lost responsible-autonomy duty: {required}"
-        );
-    }
+    let required =
+        "The same yes covers the same step the number of times it was given for, and no more.";
+    assert!(
+        discipline.contains(required),
+        "workflow discipline lost responsible-autonomy duty: {required}"
+    );
 
     for required in [
         "necessary and authorized before it reaches a provider/tool",
@@ -1196,9 +1183,8 @@ fn always_loaded_reasoning_and_output_contract_survives_refactors() {
     // away in the shared references every tier installs.
     let map = normalize_whitespace(&read("assets/base/AGENTS.md.tmpl"));
     for required in [
-        "Evidence and honest analysis outrank agreement",
-        "Find broadly; act by materiality.",
-        "Prove it where it runs.",
+        "A better way is worth saying; the operator decides what the product should be.",
+        "Result first.",
         ".codeflow/rules/workflow-discipline.md",
         ".codeflow/rules/writing.md",
     ] {
@@ -1214,21 +1200,18 @@ fn always_loaded_reasoning_and_output_contract_survives_refactors() {
     ));
 
     for required in [
-        "then the best current external sources",
-        "steelman the strongest alternative",
-        "Challenge decisions independently.",
-        "Evidence and honest analysis outrank agreement",
-        "trace causes and consequences across affected domains",
-        "compare short- and long-term routes",
-        "An unfinished CI job is missing evidence",
-        "Understand it first, then decide.",
-        "Write only what earns its keep.",
-        "every material complexity maps to a current requirement",
-        "DRY with judgment",
-        "brittle under-design, not simplicity",
-        "Shape the deliverable.",
-        "check what it affects upstream and downstream",
-        "accepted ADRs and the ledger are append-only",
+        "then the official source.",
+        "build the strongest case for the other option first",
+        "## Challenge decisions",
+        "compare what each means later as well as now.",
+        "An unfinished job is missing evidence, not a failed test.",
+        "Understand it first, then decide, taking the six points in order.",
+        "## Write only what earns its keep",
+        "Add nothing for a need nobody has yet.",
+        "Hard-coded special cases, the same business rule in two places, swallowed errors and missing edge cases are too little, not simple.",
+        "## Shape the deliverable",
+        "Look at what stands before and after it.",
+        "Accepted decision records and the ledger are added to, never rewritten.",
     ] {
         assert!(
             agents.contains(required),
@@ -1251,19 +1234,18 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     ));
 
     for required in [
-        "Use the duo for routed work, decided by touched paths as AGENTS.md states; when unsure, route.",
-        "## Outcome modes",
-        "**Research/analysis:**",
-        "**Plan/design:**",
-        "**Implementation:**",
-        "**Review/verification:**",
-        "**Substantive docs:**",
-        "at the primary's selector and default effort",
-        "an unobserved user default is not selection evidence",
-        "session in auto mode under the same fail-closed sandbox",
-        "not plan or bypass",
-        "public network and live search are enabled",
-        "Authenticated tools use their broker/OAuth/keychain/credential-mask path",
+        "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too.",
+        "## Choose the outcome",
+        "| Research or analysis |",
+        "| Plan or design |",
+        "| Implementation |",
+        "| Review |",
+        "| Documents |",
+        "qualified primary at its default effort",
+        "A default that nobody looked at is no evidence.",
+        "**A separate Claude session for advice or review** runs in auto mode, never in plan or bypass mode:",
+        "with public network and live search.",
+        "Sign-ins go through their own broker or keychain; a raw token never enters a prompt, log, file or command.",
     ] {
         assert!(
             skill.contains(required),
@@ -1303,39 +1285,29 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     // 2026-09-26); the map states it, CLAUDE.md carries the stage detail.
     let agents = normalize_whitespace(&agents);
     for required in [
-        "Before any research or edit, decide entry by touched paths",
+        "Start there before inspection, research or edits, and when unsure too:",
         "`/cf-model-orchestrator`",
-        "when unsure, route",
+        "when unsure too",
     ] {
         assert!(
             agents.contains(required),
             "AGENTS map lost duo entry-point marker: {required}"
         );
     }
-    // TSK-184: research or analysis that will drive a change starts with the
-    // orchestrator (the map's routing rule); the CLAUDE notes carry the
-    // Claude mechanism for that row, and the research-only exit lives in
-    // the orchestrator's outcome modes.
     assert!(
         agents.contains(
-            "research or analysis that will drive one, and plan, design, security or irreversible work start with `/cf-model-orchestrator`, once per brief"
+            "research or analysis that leads to one, or any plan, design, security or irreversible work (also when the result is only a decision)"
         ),
         "AGENTS map lost the early routing rule"
     );
     assert!(
-        skill.contains(
-            "independent discovery, evidence comparison, settled findings, then stop without edits"
-        ),
+        skill.contains("Both seats' findings compared and settled, no edits"),
         "orchestrator lost the research-only exit"
     );
-    // The routing gate is the first section after the import: the Claude
-    // trigger (invoke before you inspect) for the map's route rule.
     let claude_normalized = normalize_whitespace(&claude);
     for required in [
-        "@AGENTS.md ## Routing gate Invoke `/cf-model-orchestrator` (the Skill tool) before you inspect.",
-        "\"Route by touched paths\" rule decides which briefs need preflight and independent discovery",
-        "Use `/cf-plan` and `/cf-develop` within the routed or solo flow.",
-        "when unsure, route",
+        "@AGENTS.md ## Claude-specific notes - `/cf-model-orchestrator` (the Skill tool) comes before inspection, research or edits on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too.",
+        "when unsure too",
     ] {
         assert!(
             claude_normalized.contains(required),
@@ -1348,26 +1320,26 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
 fn solo_fallback_requires_fresh_context_independent_review() {
     let skill = normalize_whitespace(&read_orchestrator_skill());
     let agents = normalize_whitespace(&read("assets/base/AGENTS.md.tmpl"));
+    let discipline = normalize_whitespace(&read("assets/base/rules/workflow-discipline.md"));
 
-    for (owner, contract, alternate) in [
-        ("orchestrator", &skill, "else a separate read-only pass"),
-        (
-            "AGENTS",
-            &agents,
-            "else `cf-reviewer` with reduced assurance recorded",
-        ),
-    ] {
-        assert!(
-            contract.contains("fresh-context independent review")
-                && contract.contains(alternate)
-                && contract.contains("self-review is not review"),
-            "{owner} solo fallback lost its unconditional independent-review floor"
-        );
-        assert!(
-            !contract.contains("review where possible"),
-            "{owner} solo fallback made independent review optional"
-        );
-    }
+    assert!(
+        skill.contains("Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.")
+            && skill.contains("before the solo fallback (with its fresh-context independent review: `cf-reviewer` where available, else a separate read-only pass; self-review is not review)")
+            && !skill.contains("review where possible"),
+        "orchestrator solo fallback lost its unconditional independent-review floor"
+    );
+    assert!(
+        agents.contains("Whoever wrote a change does not see its faults. A model of another family reads the whole change once and tries to break it")
+            && agents.contains("`cf-reviewer` steps in only when no other family is available, and the record says so.")
+            && !agents.contains("review where possible"),
+        "AGENTS solo fallback lost its unconditional independent-review floor"
+    );
+    assert!(
+        discipline.contains("in a fresh session")
+            && discipline.contains("Reviewing your own work is not a review.")
+            && discipline.contains("Only when no other family's seat is available does `cf-reviewer` (in Claude Code) or a separate session of the same family step in"),
+        "workflow-discipline.md solo fallback lost its fresh-context independent-review floor"
+    );
 }
 
 #[test]
@@ -1383,7 +1355,7 @@ fn quality_contract_pins_evidence_coverage_and_ui() {
         "ASSIGNMENTS:",
         "CROSS_LINEAGE_REVIEWER seat@effort",
         "APPROVALS: <each seat and the plan version it approved>",
-        "A model claim, consensus, or approval never substitutes for a source",
+        "Agreement is not proof. A source, a file and line, a command's output or the rendered screen is.",
         "hard floor of **80%**",
         "normal target is **90% or higher**",
         "Tests must be capable of failing for a material regression",
@@ -1415,7 +1387,7 @@ fn quality_contract_pins_evidence_coverage_and_ui() {
         "existing design system",
         "accessible primitives",
         "stated once in the workflow discipline rules, \"Write only what earns its keep\"",
-        "a model cannot independently review its own authored unit",
+        "Nobody reviews their own unit",
     ] {
         assert!(
             contract.contains(required),
@@ -1437,10 +1409,9 @@ fn task_graph_and_verification_strength_are_proportionate_contracts() {
     ));
 
     for required in [
-        "the approval covers the canonical task graph",
-        "Only a change of outcome, cross-task interface, dependency graph or safety boundary creates a new plan version under the task-graph contract",
-        "Ordinary steps and bounded implementation choices inside an approved node stay in the ledger",
-        "names a technique only when one is selected",
+        "For a multi-task plan or a possible dependency/decision change, read [the task graph](resources/task-graph.md).",
+        "A new version is needed only when the outcome, an interface between tasks, the dependency graph or a safety limit changes. Both seats approve it before work that depends on it goes on; an old approval does not carry over.",
+        "When a changed path carries a candidate for a property, mutation or fitness technique, read [verification selection](resources/verification-selection.md).",
     ] {
         assert!(
             skill.contains(required),
@@ -1475,7 +1446,7 @@ fn task_graph_and_verification_strength_are_proportionate_contracts() {
     }
 
     assert!(
-        plan.contains("run `codeflow validate --docs`"),
+        plan.contains("`codeflow validate --docs` is green."),
         "planning must run the task-graph validator before approval"
     );
     assert!(
@@ -1587,10 +1558,10 @@ fn records_and_planning_name_deliverables_and_homes() {
     }
     let method = normalize_whitespace(&read("assets/base/claude/skills/cf-method/SKILL.md"));
     for required in [
-        "Do not draft until you can state all six",
+        "Do not draft the plan or its records, for an epic or a single task, until all six answers are clear:",
         "6. **Deliverables and homes.**",
-        "Before materializing records, check every home against the project's structure authority",
-        "marked provisional with what decides it",
+        "Check the paths against the document that says where things live, where there is one.",
+        "A home not yet known is marked provisional, with what decides it.",
     ] {
         assert!(
             method.contains(required),
@@ -1599,21 +1570,16 @@ fn records_and_planning_name_deliverables_and_homes() {
     }
     let plan = normalize_whitespace(&read("assets/base/agents/skills/cf-plan/SKILL.md"));
     assert!(
-        plan.contains(
-            "each task's deliverables and homes (checklist items 2 and 6, against the structure authority where one exists), and the epic's own `## Deliverables` and its tasks' homes"
-        ),
+        plan.contains("**The six points** in `/cf-method` \"Planning an epic\" say what must be clear before the plan or a record is drafted.")
+            && plan.contains("**`## Deliverables`:** what the task or epic produces and its path."),
         "cf-plan lost the deliverables check"
     );
-    // TSK-435: the value line lives under `## Outcome` in both templates,
-    // and both skills name it there; an epic carries its own Deliverables.
     assert!(
-        plan.contains(
-            "Before materializing, check each epic's and task's value line under `## Outcome`"
-        ),
+        plan.contains("**Outcome:** what a named person can do afterwards."),
         "cf-plan lost the Outcome check"
     );
     assert!(
-        method.contains("Its home is the record's `## Outcome` section"),
+        method.contains("under `## Outcome` of the epic and of each task"),
         "cf-method lost the Outcome home"
     );
     for (name, template) in [("task", &task), ("epic", &epic)] {
@@ -1649,7 +1615,7 @@ fn editorial_quality_is_contextual_on_demand_and_cross_harness() {
 
     assert!(
         full_agents.contains(
-            "verified truth, policy, technical meaning, project voice, and accessibility"
+            "Truth, policy and technical meaning come before the project's voice, and that before style;"
         ) && full_agents.contains("`cf-editorial-review`"),
         "full entry contract lost its compact editorial route"
     );
@@ -1660,14 +1626,10 @@ fn editorial_quality_is_contextual_on_demand_and_cross_harness() {
             .contains("`.codeflow/rules/writing.md`). That file is the one home of the reply and"),
         "workflow lifecycle lost its pointer to the writing reference"
     );
-    // The chat rule of the figure grammar (ADR-0068), now in the writing
-    // reference: same nine families, the medium changes the marks, a figure
-    // only when a relationship carries the point, in the form its surface takes.
     for required in [
-        "the same nine the presentation skills use (flow, structure, layering, sequence, state, coverage, extent, derivation, graph)",
-        "the medium changes the marks, not the choice",
-        "Draw a figure only when a relationship carries the point",
-        "Match the form to the surface",
+        "flow, structure, layers, sequence, state, coverage, extent, derivation or graph",
+        "Draw a figure when a relation carries the point:",
+        "| Where | Form |",
     ] {
         assert!(
             full_agents.contains(required),
@@ -1675,9 +1637,8 @@ fn editorial_quality_is_contextual_on_demand_and_cross_harness() {
         );
     }
     for required in [
-        "verified truth and policy outrank documented project voice",
-        "preserve technical meaning",
-        "never invent personality",
+        "Truth, policy and technical meaning come before the project's voice",
+        "Never invent personality, experience or feelings.",
     ] {
         assert!(
             minimal_agents.contains(required),
@@ -1800,7 +1761,6 @@ const TSK131_REVIEWER: &str = "assets/base/claude/agents/cf-reviewer.md";
 const TSK131_REVIEW_SPEC: &str = "assets/base/agents/skills/cf-review/SKILL.md";
 const TSK131_CONSULT: &str = "assets/base/agents/skills/cf-consult/SKILL.md";
 const TSK131_DISCIPLINE: &str = "assets/base/rules/workflow-discipline.md";
-const TSK131_MAP: &str = "assets/base/AGENTS.md.tmpl";
 const TSK131_EVAL_REQUIREMENTS: &str =
     "assets/base/agents/skills/cf-evaluate-model/resources/requirements.json";
 
@@ -1828,16 +1788,16 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D20 separate work", "separately authorized work gets its own branch, started where `.codeflow/rules/worktrees.md` \"Where a branch starts\" says", TSK131_FINDINGS),
     ("D20 selection body", "Run the tests of the change's dependents and consumers and of the journey the change sits in", TSK131_FINDINGS),
     ("D20 selection scope", "verify each same-mechanism sibling repaired with it", TSK131_FINDINGS),
-    ("D20 agents pointer", "Verify effects upstream, downstream and where users see them.", TSK131_MAP),
+    ("D20 agents pointer", "Look at what stands before and after it.", TSK131_DISCIPLINE),
     ("D20 develop", "name the bounded impact set (quality contract)", TSK131_DEVELOP),
     ("D20 reviewer", "Check the named impact set,", TSK131_REVIEW_SPEC),
     ("D21 pre-apply", "the departure form, for a change that newly departs from the approved contract, scope, authority or risk boundary (a public contract break, a moved security boundary, growth of the change's scope, an irreversible action)", TSK131_BLOCKERS),
     ("D21 form", "situation with evidence, the boundary crossed, options with cost and reversibility, and one recommendation", TSK131_BLOCKERS),
-    ("D21 withheld", "the dependent action waits while authorized independent work continues", TSK131_DISCIPLINE),
+    ("D21 withheld", "On the way, a question or a gate stops only the action it names; the rest goes on.", TSK131_DISCIPLINE),
     ("D21 reuse", "An already approved departure is reused and not asked again.", TSK131_BLOCKERS),
     ("D21 compatibility", "Compatibility is judged by the git rules' breaking-change rule and the cf-ship release-policy reference (affected consumers, migration or deprecation, mixed-version operation, recovery).", TSK131_BLOCKERS),
     ("D21 trigger", "| when a step is blocked or would depart from what was approved, or a check or CI job is red or did not finish |", TSK131_QUALITY_INDEX),
-    ("D21 minimal", "Before applying a change that newly departs from the approved contract, scope, authority, or risk boundary, stop and surface it in that form first", TSK131_DISCIPLINE),
+    ("D21 minimal", "Do so before you depart from what was approved.", TSK131_DISCIPLINE),
     ("D22 remedy", "Every blocker or major finding carries the smallest evidenced remedy and its verification criterion", TSK131_FINDINGS),
     ("D22 uncertain", "when the remedy is uncertain, the required outcome and a bounded diagnostic next step", TSK131_FINDINGS),
     ("D22 options", "a finding that is an operator decision or a design question carries the options instead", TSK131_FINDINGS),
@@ -1854,22 +1814,22 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D22 holistic brief", "Findings from earlier rounds enter the brief as checks within that pass, never as its whole scope.", TSK131_FINDINGS),
     // TSK-255: a review reads the change's fit to the repository; issue 121
     // moved the sentence to the one home of what a review reads.
-    ("D22 fit brief", "and the fit (the neighbour it should match, what it reuses, each departure with its reason", TSK131_DISCIPLINE),
+    ("D22 fit brief", "and how it fits the rules and neighbours of this repository.", TSK131_DISCIPLINE),
     // Issue 121: the brief names the full range and the file that defines
     // the pass, and the verdict names its head.
     ("D22 brief range", "A review brief names the unit, its full range as `<base>...<head>`", TSK131_FINDINGS),
     ("D22 brief home", "It asks for the one holistic pass `.codeflow/rules/workflow-discipline.md` defines under \"Review verdicts\" and \"Ground it in evidence\"", TSK131_FINDINGS),
     ("D22 brief head", "the verdict names the head it covers and what the pass widened", TSK131_FINDINGS),
-    ("D22 scope floor", "that scope is a floor it widens as that rule says", TSK131_DISCIPLINE),
-    ("D22 no carry", "an approval never carries forward to a head it did not cover", TSK131_DISCIPLINE),
-    ("D22 manner maintainer", "as this repository's maintainer would: would a maintainer do it this way, and each departure named with its reason;", TSK131_DISCIPLINE),
-    ("D22 manner break", "to break the answer or the change, not to confirm it;", TSK131_DISCIPLINE),
-    ("D22 manner first principles", "from first principles: does a simpler shape meet the same need;", TSK131_DISCIPLINE),
-    ("D22 manner dimensions", "across development, QA, security and performance;", TSK131_DISCIPLINE),
-    ("D22 manner consequence", "findings ordered by consequence, each with its evidence.", TSK131_DISCIPLINE),
-    ("D22 named scope", "A brief's named scope is where review or research starts, never a fence", TSK131_DISCIPLINE),
-    ("D22 widen recorded", "widen in breadth and depth as far as the result needs, and record what was widened and why", TSK131_DISCIPLINE),
-    ("D22 inquiry and authority", "Widening what is read never needs approval; widening what is changed goes through the departure form", TSK131_DISCIPLINE),
+    ("D22 scope floor", "A review or research starts at the scope the brief names and goes further when the question does.", TSK131_DISCIPLINE),
+    ("D22 no carry", "An approval names its commit and does not carry over to another one.", TSK131_DISCIPLINE),
+    ("D22 manner maintainer", "Ask: would a maintainer of this repository do it this way,", TSK131_DISCIPLINE),
+    ("D22 manner break", "It tries to break the change, not to confirm it.", TSK131_DISCIPLINE),
+    ("D22 manner first principles", "and is there a simpler shape that does the same?", TSK131_DISCIPLINE),
+    ("D22 manner dimensions", "Look across development, tests, security and speed.", TSK131_DISCIPLINE),
+    ("D22 manner consequence", "the findings by consequence,", TSK131_DISCIPLINE),
+    ("D22 named scope", "A review or research starts at the scope the brief names", TSK131_DISCIPLINE),
+    ("D22 widen recorded", "Say what you added and why.", TSK131_DISCIPLINE),
+    ("D22 inquiry and authority", "Reading more needs no permission; changing more does.", TSK131_DISCIPLINE),
     ("D22 consult", "the smallest evidenced remedy and its verification criterion, or the options when the fix is an operator decision", TSK131_CONSULT),
     ("D23 batch", "collects the findings into one dependency-ordered batch with provenance preserved, deduplicates them by mechanism", TSK131_FINDINGS),
     ("D23 evaluation", "evaluates each proposed remedy against the diagnosed mechanism and the impact set", TSK131_FINDINGS),
@@ -1882,9 +1842,9 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     // between review stages; the probe rerun needs no model turn, and its
     // home is the discipline file every tier installs.
     ("D23 re-review", "The finder confirms each material fix on the delta, as \"Review verdicts\" in `.codeflow/rules/workflow-discipline.md` says.", TSK131_FINDINGS),
-    ("D23 re-review home", "Between stages the finder confirms each material fix on the delta plus the affected tests;", TSK131_DISCIPLINE),
-    ("D23 probe rerun", "a small fix whose finding came with a failing probe is confirmed by rerunning that probe and those tests", TSK131_DISCIPLINE),
-    ("D23 not a round", "confirmed by rerunning that probe and those tests, with no model turn", TSK131_DISCIPLINE),
+    ("D23 re-review home", "for a material fix, the finder also confirms the delta once.", TSK131_DISCIPLINE),
+    ("D23 probe rerun", "After every repair, material or small, the failed probe and the affected tests run again on the repaired revision, naming the repaired commit; a finding that came with no probe still has its affected tests run again. For a small fix this runs with no model turn and not a review round; for a material fix, the finder also confirms the delta once.", TSK131_DISCIPLINE),
+    ("D23 not a round", "with no model turn and not a review round", TSK131_DISCIPLINE),
     ("D23 failed cycle", "A cycle that introduces an attributable regression is a failed cycle.", TSK131_FINDINGS),
     ("D23 gates unchanged", "The required gates and the [completion](completion.md) section are unchanged.", TSK131_FINDINGS),
     // ADR-0076, note of 2026-12-23: one review, one repair, one check of the
@@ -1948,11 +1908,10 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     }
     let orchestrator = normalize_whitespace(&read(TSK131_ORCHESTRATOR));
     for required in [
-        "Use the duo for routed work, decided by touched paths as AGENTS.md states; when unsure, route.",
-        // EPC-018 settled dissent (ADR-0070) rides inside the one approval.
-        "Plan settlement ends when the Claude primary and the cross-family seat approve one version, with any open reversible item settled under the plan contract's `SETTLED_DISSENT` rule, or the host stops for the operator.",
-        "When review findings are acted on, they are batched per [findings](resources/quality/findings.md)",
-        "as [findings](resources/quality/findings.md) sets out, fixed in the same open PR.",
+        "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too.",
+        "Planning ends when Claude and the challenging seat approve the same version, or stops for the operator. An open item that can be undone may be settled as `SETTLED_DISSENT` by the rule in the quality contract's plan part",
+        "When review findings are acted on, they get one repair and one check ([findings](resources/quality/findings.md)).",
+        "Any issue to fix now returns to its responsible primary, in the same open pull request, as [findings](resources/quality/findings.md) says;",
     ] {
         assert!(
             orchestrator.contains(required),
@@ -1984,15 +1943,23 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     }
     assert!(
         normalize_whitespace(&read(TSK131_DISCIPLINE))
-            .contains("Between stages the finder confirms each material fix on the delta plus the affected tests")
-            && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains("the material ones confirmed as the stages above say")
+            .contains("**After it:** one repair of everything to fix now, in the same pull request. After every repair, material or small, the failed probe and the affected tests run again on the repaired revision, naming the repaired commit; a finding that came with no probe still has its affected tests run again. For a small fix this runs with no model turn and not a review round; for a material fix, the finder also confirms the delta once. That closes the review.")
             && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains(
-                "A unit gets one review, one repair and one check of the repair. If that check still finds a material fault, there is no second repair of the same unit."
+                "If a material fault is still there, the lead either cuts the work smaller so that the faulty part stays out, or lets it go out with a repair task that names an owner, a date and its place in the order, and one plain line in the pull request; a missed \"must\" criterion also needs its decision (point 3 of the guide). There is no second repair."
             )
             && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains(
-                "A fault in privacy or security, or one that loses data, still holds the merge until it is fixed and checked or its part is cut out."
+                "A fault in privacy or security, or one that loses data, holds the merge until it is repaired and checked or cut out."
             ),
         "the discipline reference lost the review rule"
+    );
+    // A pass that finds nothing material still reruns a probe that failed
+    // earlier in the unit: the sentence stands only with its exception.
+    let discipline = normalize_whitespace(&read(TSK131_DISCIPLINE));
+    assert!(
+        discipline.contains(
+            "A PR-ready pass that finds nothing material needs no check, except that a probe that failed earlier in the unit runs again, with the affected tests, on the head that is approved."
+        ) && discipline.matches("needs no check").count() == 1,
+        "the discipline reference lost the rerun exception of a pass that finds nothing material"
     );
     assert!(
         normalize_whitespace(&read(TSK131_QUALITY_INDEX)).contains(
@@ -2110,113 +2077,40 @@ fn collect_markdown(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// TSK-131 AC-3: the copy guide sections of TSK-073, in order, in the one
-/// writing reference.
-const COPY_GUIDE_SECTIONS: &[&str] = &[
-    "Voice",
-    "Sentences",
-    "Words",
-    "Titles and headings",
-    "Leads",
-    "Captions",
-    "Summaries",
-    "Bullets and tables",
-    "Microcopy",
-    "Replies",
-];
-
-/// Each copy guide section's example: the named source and the quoted text,
-/// or every section that has none, several, or a quote its source lacks.
-fn copy_guide_examples(writing: &str) -> Result<Vec<(String, String, String)>, Vec<String>> {
-    const EXAMPLE: &str = "Example, from CodeFlow's `";
-    let guide = writing
-        .split_once("\n## Copy guide\n")
-        .map(|(_, guide)| guide)
-        .ok_or_else(|| vec!["no `## Copy guide` section".to_string()])?;
-    let guide = guide.split("\n## ").next().unwrap_or_default();
-    let mut errors = Vec::new();
-    let mut examples = Vec::new();
-    let sections: Vec<&str> = guide.split("\n### ").skip(1).collect();
-    let titles: Vec<&str> = sections
-        .iter()
-        .map(|section| section.lines().next().unwrap_or_default())
-        .collect();
-    if titles != COPY_GUIDE_SECTIONS {
-        errors.push(format!("copy guide sections {titles:?}"));
-    }
-    for (title, section) in titles.iter().zip(&sections) {
-        let found: Vec<&str> = section
-            .match_indices(EXAMPLE)
-            .map(|(i, _)| &section[i..])
-            .collect();
-        if found.len() != 1 {
-            errors.push(format!("{title}: {} examples, want one", found.len()));
-            continue;
-        }
-        let rest = &found[0][EXAMPLE.len()..];
-        let (source, after) = rest.split_once("`:").expect("example source");
-        let quote: Vec<&str> = after
-            .lines()
-            .skip_while(|line| line.trim().is_empty())
-            .take_while(|line| line.starts_with('>'))
-            .map(|line| line.trim_start_matches('>').trim())
-            .collect();
-        let quote = quote.join(" ");
-        if quote.is_empty() {
-            errors.push(format!("{title}: the example quotes nothing"));
-            continue;
-        }
-        let text = std::fs::read_to_string(repo_root().join(source))
-            .map(|text| normalize_whitespace(&text))
-            .unwrap_or_default();
-        if !text.contains(&normalize_whitespace(&quote)) {
-            errors.push(format!("{title}: `{quote}` is not in {source}"));
-        }
-        examples.push(((*title).to_string(), source.to_string(), quote));
-    }
-    if errors.is_empty() {
-        Ok(examples)
-    } else {
-        Err(errors)
-    }
-}
-
 #[test]
 fn writing_reference_carries_the_copy_guide_with_sourced_examples() {
+    // The full nine-section copy guide with sourced examples lives in
+    // cf-editorial-review/references/copy-guide.md (tested by
+    // manifest_consistency::copy_guide_examples_resolve_verbatim_in_their_named_sources);
+    // writing.md carries its compact table, ### Summaries, and the pointer.
     let writing = read("assets/base/rules/writing.md");
-    let examples = copy_guide_examples(&writing).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    assert_eq!(examples.len(), COPY_GUIDE_SECTIONS.len());
     let guide = writing.split_once("\n## Copy guide\n").unwrap().1;
     assert!(
         !guide.contains(['\u{2013}', '\u{2014}']),
         "the copy guide carries a policy dash"
     );
-    let normalized = normalize_whitespace(guide);
+    let normalized_writing = normalize_whitespace(&writing);
+    assert!(
+        normalized_writing.contains("A simple question gets a simple answer: one line can be enough, without heading, figure or recap."),
+        "writing.md lost the short-answer rule"
+    );
+    let normalized_guide = normalize_whitespace(guide);
     for required in [
-        "none asks a short answer for a lead, a heading or a sentence about its own format",
-        "A short answer is its own summary and takes no lead.",
-        "A simple answer stays simple: no figure, no headings, no recap, and a one-line answer stays one line.",
+        "`.agents/skills/cf-editorial-review/references/copy-guide.md`",
+        "### Summaries",
+        "The Summary of a pull request is one paragraph of prose, then a list or table, then at most one closing paragraph.",
     ] {
         assert!(
-            normalized.contains(required),
-            "copy guide lost the short-answer rule: {required}"
+            normalized_guide.contains(required),
+            "writing.md copy guide lost: {required}"
         );
     }
-
-    // Negative controls: a quote its source lacks, a missing example and a
-    // reordered section each fail.
-    let (_, _, quote) = &examples[0];
-    let altered = writing.replacen(&format!("> {quote}"), &format!("> {quote} Always."), 1);
-    let errors = copy_guide_examples(&altered).expect_err("an altered quote must fail");
-    assert!(errors.iter().any(|e| e.starts_with("Voice:")), "{errors:?}");
-    let missing = writing.replacen("Example, from CodeFlow's `docs/adoption.md`:", "", 1);
-    let errors = copy_guide_examples(&missing).expect_err("a missing example must fail");
+    let full_copy_guide =
+        read("assets/base/agents/skills/cf-editorial-review/references/copy-guide.md");
     assert!(
-        errors.iter().any(|e| e.starts_with("Titles and headings:")),
-        "{errors:?}"
+        !full_copy_guide.contains(['\u{2013}', '\u{2014}']),
+        "the full copy guide carries a policy dash"
     );
-    let reordered = writing.replacen("### Leads", "### Lead paragraphs", 1);
-    assert!(copy_guide_examples(&reordered).is_err());
 }
 
 /// Every shipped Markdown or template text under `assets/base`, whitespace
@@ -2258,18 +2152,18 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
     let texts = shipped_texts();
     let guide = &texts[HOME];
     for sentence in [
-        "Understand it first, then decide.",
+        "Understand it first, then decide, taking the six points in order.",
         "Never weaken a test to make it pass.",
-        "A security fault, data loss or harm to customer data always blocks.",
-        "fix now, ship and fix in a named follow-up task by a named date, or change the requirement.",
-        "it gets one follow-up task with an owner and a date, and one plain line in the pull request",
+        "A security fault, data loss or harm to customer data always holds the merge.",
+        "repair now, ship and repair in a named follow-up task by a named date, or change the requirement.",
+        "Before the merge it gets one follow-up task with an owner and a date, one plain line in the pull request",
         "A check that ran nowhere on this version is still owed, with an owner, a date and a follow-up task.",
         "until then point 6 applies.",
-        "the merge of the part it touches waits from the start",
+        "the merge of the part it touches waits, other work goes on.",
         "Never run the same thing again unchanged.",
-        "put off again; if they do not agree, the owner does.",
-        "must pass, always: repair or correct it, never bypass it.",
-        "an unmarked one counts as \"must\"",
+        "When the same small flaw was put off twice, the project team decides before it is put off again; if they differ, the operator does.",
+        "A check the host requires must pass: repair or correct it, never bypass it.",
+        "an unmarked one is a \"must\".",
     ] {
         assert!(guide.contains(sentence), "the guide lost: {sentence}");
         let copies: Vec<_> = texts
@@ -2301,7 +2195,6 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
         format!("{skills}/cf-model-orchestrator/resources/quality/materiality.md"),
         format!("{skills}/cf-review/SKILL.md"),
         format!("{skills}/cf-ship/references/pr-checks.md"),
-        format!("{method}/SKILL.md"),
         format!("{method}/references/autonomy.md"),
         format!("{method}/references/delivery-process.md"),
         format!("{method}/references/issue-handling.md"),
@@ -2354,8 +2247,8 @@ fn each_rule_is_stated_once(texts: &BTreeMap<String, String>) {
             &[
                 "reviewable pull request",
                 "reviewable pr",
-                "one pull request",
-                "single pull request",
+                "standalone task is one pull request",
+                "fits in one pull request",
             ][..],
         ),
     ] {
@@ -2656,9 +2549,9 @@ fn mechanics_row_matches_the_registered_subcommands() {
 /// hooks are wiring for the existing in-session plane, not a fifth plane.
 const GUARD_PLANES: [&str; 4] = [
     "git hooks",
-    "in-session guards",
-    "scaffolded CI",
-    "configured remote branch protection",
+    "guards inside a session",
+    "CI (`codeflow ci`)",
+    "remote's branch protection",
 ];
 
 /// DEFECT 3 (positive): `.grok/hooks/` is inventoried inside the in-session
@@ -2685,11 +2578,14 @@ fn grok_hooks_join_the_in_session_plane_rather_than_adding_one() {
 fn guard_plane_count_stays_four() {
     let agents = normalize_whitespace(&read("assets/base/rules/git-rules.md"));
     assert!(
-        agents.contains("Four planes provide defense in depth"),
-        "the git rules reference no longer states four planes"
+        agents.contains("Four layers check the same rules from `.codeflow/policy.json`:"),
+        "the git rules reference no longer states four layers"
     );
     assert!(
-        !agents.contains("Five planes") && !agents.contains("five planes"),
+        !agents.contains("Five planes")
+            && !agents.contains("five planes")
+            && !agents.contains("Five layers")
+            && !agents.contains("five layers"),
         "a fifth guard plane appeared in the git rules reference"
     );
     for plane in GUARD_PLANES {
@@ -2700,8 +2596,8 @@ fn guard_plane_count_stays_four() {
     }
     let minimal = normalize_whitespace(&read("assets/base/CLAUDE.minimal.md.tmpl")).to_lowercase();
     assert!(
-        minimal.contains("four-plane") || minimal.contains("four planes"),
-        "assets/base/CLAUDE.minimal.md.tmpl: minimal-tier contract no longer names four planes"
+        minimal.contains(".codeflow/rules/git-rules.md"),
+        "assets/base/CLAUDE.minimal.md.tmpl: minimal-tier contract must point to git-rules.md"
     );
     assert!(
         !minimal.contains("five planes") && !minimal.contains("five-plane"),
@@ -2834,7 +2730,7 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
         ("assets/base/agents/skills/cf-ship/references/pr-evidence.md", "a prior review carries only across a clean re-merge of the target, as `codeflow ci` binds it"),
         ("assets/base/agents/skills/cf-ship/references/pr-evidence.md", "one row per current review: reviewer, `whole unit at <reviewed>`, verdict"),
         ("assets/base/agents/skills/cf-model-orchestrator/resources/quality/completion.md", "every unit has approved cross-lineage review of the whole unit at its `reviewed` commit"),
-        ("assets/base/claude/skills/cf-method/SKILL.md", "a hand-resolved product hunk is that task's own work and returns it to a whole-unit review at its new head"),
+        ("assets/base/claude/skills/cf-method/SKILL.md", "a review carries through a merge only when the merge's tree equals the re-merge of its parents, as `codeflow ci` binds it; a hand-resolved product hunk returns that task to a whole-unit review at its new head"),
         ("assets/base/claude/skills/cf-delegate/SKILL.md", "**Every delegate prompt narrows authority and data, not reading.**"),
         ("assets/base/claude/skills/cf-method/references/issue-handling.md", "Search for the class wherever the rule reaches"),
         ("assets/base/claude/workflows/pipeline.workflow.js", "Review the whole unit: \\`git diff ${A.base ?? 'origin/main'}...HEAD\\`"),
@@ -2882,7 +2778,7 @@ fn planned_work_band_rule_has_one_home_and_pointers() {
         (
             "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
             &[
-                "\"Planned work keeps to its band\": the coordinator starts every task whose edges allow, up to host capacity, and, where the time-box profile is adopted, reads each lane's time on its task against its band at every sweep and acts on any task past its band top.",
+                "Start every task whose dependencies are met, up to what the host carries; with the time profile, read each lane's time against its band at every sweep and act on any task past its band top.",
             ],
         ),
         (
@@ -2894,10 +2790,16 @@ fn planned_work_band_rule_has_one_home_and_pointers() {
         ),
         (
             "assets/base/rule-map.toml",
-            &["Honor the task band.", "section = \"Planned work keeps to its band\""],
+            &["section = \"Planned work keeps to its band\""],
         ),
-        ("assets/base/AGENTS.md.tmpl", &["Honor the task band."]),
-        ("assets/base/AGENTS.full.md.tmpl", &["Honor the task band."]),
+        (
+            "assets/base/AGENTS.md.tmpl",
+            &["\"Planned work keeps to its band\" for the size of a task"],
+        ),
+        (
+            "assets/base/AGENTS.full.md.tmpl",
+            &["\"Planned work keeps to its band\" for the size of a task"],
+        ),
     ];
     for (path, required) in pointers {
         let text = normalize_whitespace(&read(path));
@@ -2950,13 +2852,12 @@ fn planned_work_band_rule_has_one_home_and_pointers() {
 fn review_cadence_and_security_lens_are_stated_once() {
     let discipline = normalize_whitespace(&read("assets/base/rules/workflow-discipline.md"));
     for sentence in [
-        "Review runs at four stages, and only these:",
-        "Between stages the finder confirms each material fix on the delta plus the affected tests;",
-        "That one check of the repair closes the review: the approval names the repaired head, and no second holistic pass follows.",
-        "Before the first review of a class fix (a defect whose mechanism can recur elsewhere), the builder sweeps for siblings and lists each site with file:line in the PR.",
-        "\"When a check fails or an issue turns up\" decides whether a finding holds the merge.",
-        "This is the one statement of when `cf-reviewer` runs.",
-        "the one other-lineage whole-unit review runs with the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`) as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
+        "**When:** Review runs at four stages, and only these: an epic's breakdown; a pull request that is ready; a landing candidate, only where a conflict in product code was resolved by hand (a clean merge carries the review); and the close of an epic: its criteria and the user's journeys on the final candidate.",
+        "After every repair, material or small, the failed probe and the affected tests run again on the repaired revision, naming the repaired commit; a finding that came with no probe still has its affected tests run again. For a small fix this runs with no model turn and not a review round; for a material fix, the finder also confirms the delta once. That closes the review.",
+        "A PR-ready pass that finds nothing material needs no check, except that a probe that failed earlier in the unit runs again, with the affected tests, on the head that is approved.",
+        "**The same fault elsewhere:** before the first review of a fix whose cause can recur, the builder searches for its siblings and lists each place with file:line in the pull request.",
+        "Only when no other family's seat is available does `cf-reviewer` (in Claude Code) or a separate session of the same family step in, and the record says that the assurance is lower.",
+        "when hooks, guards, policy, CI, templates, sandbox or credential paths, untrusted input or dependencies change, the same review also works through `.agents/skills/cf-review/references/security.md`, and the Claude side judges the scanners' output.",
     ] {
         assert_eq!(discipline.matches(sentence).count(), 1, "Review verdicts must state once: {sentence}");
     }
@@ -3002,7 +2903,10 @@ fn review_cadence_and_security_lens_are_stated_once() {
         security.contains("`cf-reviewer` runs this checklist inside the same-family fallback pass only when no other-lineage seat exists")
     );
     assert!(discipline.contains(
-        "an extra-family review on the routing policy's security trigger joins that one review as another lineage, not a pass on top."
+        "Its reader joins this one review, since a second round would see the same change."
+    ));
+    assert!(discipline.contains(
+        "Without a reader of another family, the same-family fallback works through the checklist."
     ));
     let reviewer_agent = normalize_whitespace(&read("assets/base/claude/agents/cf-reviewer.md"));
     assert!(reviewer_agent.contains(".agents/skills/cf-review/SKILL.md"));
@@ -3011,10 +2915,9 @@ fn review_cadence_and_security_lens_are_stated_once() {
         reviewer_spec.contains("Confirm material fixes on the repair delta and affected tests.")
     );
     let map = normalize_whitespace(&read("assets/base/rule-map.toml"));
-    assert!(
-        map.contains("`cf-reviewer` with reduced assurance recorded")
-            && map.contains("for the same-family fallback agent and verdict format")
-    );
+    assert!(map.contains(
+        "`cf-reviewer` steps in only when no other family is available, and the record says so."
+    ));
     let policy: serde_json::Value = serde_json::from_str(&read(
         "assets/base/agents/skills/cf-model-orchestrator/resources/routing-policy.json",
     ))
@@ -3053,14 +2956,13 @@ fn changeable_state_is_checked_live_and_stated_once() {
         "workflow-discipline.md must hold the one {home} section"
     );
     for sentence in [
-        "This is the one statement of how a session treats state that can change; other files point here.",
-        "Changeable state is anything that can differ from the last time you looked: seat and model availability and usage limits; tools, MCP servers and credentials; CI runs, required checks and rulesets; PR, branch and integration-line state; task record status; host load and locks; and other agents' progress.",
-        "Before you state such a fact, route on it or act on it, check it live with a probe that observes it now:",
-        "**An earlier result is a lead, never a fact.**",
-        "a stated expiry or reset time is not proof that the state still holds.",
-        "**A fresh check is not a retry.**",
-        "**Facts bound to an immutable identity need no re-check.**",
-        "**Resume, compaction and summaries change nothing.**",
+        "This is the one place that says how to treat what can change: seats and usage limits, tools and sign-ins, CI runs and rules, pull requests and branches, task status, load and locks, other agents' progress.",
+        "Look when you state it, decide on it or act on it.",
+        "One look covers the action that follows at once; a later decision needs its own, also when the same look failed before.",
+        "If it fails now, take the fallback for this decision instead of trying on.",
+        "An earlier result, an error message, a stated reset time, a peer's report or a summary of an earlier session tells you where to look. It is not the state now.",
+        "A commit's content, a merge commit and a finished run stay true. Where a branch points now can change.",
+        "When you cannot look, say so with the time of the last check:",
     ] {
         assert_eq!(
             discipline.matches(sentence).count(),
@@ -3071,7 +2973,7 @@ fn changeable_state_is_checked_live_and_stated_once() {
 
     // The always rule carries the short live-state clause, in the map and every render.
     let clause =
-        "Verify live state, say what was not verified and require native provenance for peer work.";
+        "Look up what can change (a branch, a check, another agent's work) when you use it.";
     for path in [
         "assets/base/rule-map.toml",
         "assets/base/AGENTS.md.tmpl",
@@ -3123,158 +3025,74 @@ const LIVE_STATE_OBLIGATIONS: &[LiveStateObligation] = &[
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Sessions and state",
-        clause: "On a resume, check live the facts that may have changed (the target tip, the seats, the open findings) before continuing,",
-        reversed: "On a resume, rely on the facts the summary carries (the target tip, the seats, the open findings) before continuing,",
+        clause: "After a resume, a break or a compaction, read the managed block of `AGENTS.md` again before acting, since earlier rules may be gone from view, recover the durable state, and verify what may have changed (\"Check changeable state live\").",
+        reversed: "After a break, rely on the facts from before the break.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "A fact carried in a summary, a compacted context or a resumed session is an earlier result; check it again before you rely on it.",
-        reversed: "A fact carried in a summary, a compacted context or a resumed session is current; rely on it.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "**When a live check is impossible,** say the fact is unverified and give the time of the last check,",
-        reversed: "**When a live check is impossible,** state the last known value as current,",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "This is the one statement of how a session treats state that can change; other files point here.",
-        reversed: "This is one of several statements of how a session treats state that can change; other files may restate it.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "Changeable state is anything that can differ from the last time you looked: seat and model availability and usage limits; tools, MCP servers and credentials; CI runs, required checks and rulesets; PR, branch and integration-line state; task record status; host load and locks; and other agents' progress.",
+        clause: "This is the one place that says how to treat what can change: seats and usage limits, tools and sign-ins, CI runs and rules, pull requests and branches, task status, load and locks, other agents' progress.",
         reversed: "Changeable state is limited to seat and model availability.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "**Check it at the moment of use.**",
-        reversed: "**Check it once per session.**",
+        clause: "Look when you state it, decide on it or act on it.",
+        reversed: "Look once per session.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "Before you state such a fact, route on it or act on it, check it live with a probe that observes it now:",
-        reversed: "Before you state such a fact, route on it or act on it, rely on the last result you saw:",
+        clause: "One look covers the action that follows at once; a later decision needs its own, also when the same look failed before.",
+        reversed: "One look covers every later decision in the session, and a failed look is not repeated.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "**A fresh check is not a retry.**",
-        reversed: "**A fresh check is a retry.**",
+        clause: "If it fails now, take the fallback for this decision instead of trying on.",
+        reversed: "If it fails now, keep retrying the same probe.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "\"Navigate blockers\" bounds recovery within one attempt: a new hypothesis each time, never the same retry unchanged.",
-        reversed: "\"Navigate blockers\" allows unlimited recovery within one attempt: repeat the same failed probe unchanged.",
+        clause: "An earlier result, an error message, a stated reset time, a peer's report or a summary of an earlier session tells you where to look. It is not the state now.",
+        reversed: "An earlier result, an error message, a stated reset time, a peer's report or a summary of an earlier session establishes the state now.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "**Facts bound to an immutable identity need no re-check.**",
-        reversed: "**Facts bound to an immutable identity are trusted for good.**",
+        clause: "A commit's content, a merge commit and a finished run stay true. Where a branch points now can change.",
+        reversed: "Where a branch points now stays true without re-checking.",
     },
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "**An earlier result is a lead, never a fact.**",
-        reversed: "**An earlier result is a fact.**",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "**Resume, compaction and summaries change nothing.**",
-        reversed: "**Resume, compaction and summaries refresh every fact.**",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "A check made for a decision covers the action that immediately carries it out; a later decision needs a check of its own.",
-        reversed: "A check made for a decision covers every later decision in the session.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "A check before a later decision is a new observation for that decision, so it runs even when the same probe failed for an earlier one.",
-        reversed: "A check before a later decision is a retry, so it is skipped when the same probe failed for an earlier one.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "The content at a commit SHA, a merged PR's merge commit or a finished run's recorded result stays true.",
-        reversed: "The content at a commit SHA, a merged PR's merge commit or a finished run's recorded result is checked again at each use.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "What can change is whether that identity is still the one that matters, such as where a branch points now; check that live.",
-        reversed: "What can change is whether that identity is still the one that matters, such as where a branch points now; never check that live.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "Each claim and routing decision gets its own check.",
-        reversed: "One check covers every claim and routing decision in the session.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "If it fails, that decision takes its fallback with no further retries; if it succeeds, the decision uses the recovered state.",
-        reversed: "If it fails, that decision keeps retrying; if it succeeds, the decision keeps the earlier result.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "A previous probe, an error or usage-limit message, a peer's report or a note in a record tells you where to look.",
-        reversed: "A previous probe, an error or usage-limit message, a peer's report or a note in a record establishes the current state.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "It never establishes the current state, and a stated expiry or reset time is not proof that the state still holds.",
-        reversed: "It establishes the current state until a stated expiry or reset time passes.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Check changeable state live",
-        clause: "Never present it as current.",
-        reversed: "Present it as current.",
-    },
-    LiveStateObligation {
-        path: "assets/base/rules/workflow-discipline.md",
-        section: "Navigate blockers",
-        clause: "A fresh check before a later decision is not such a retry (\"Check changeable state live\").",
-        reversed: "A fresh check before a later decision is such a retry.",
+        clause: "When you cannot look, say so with the time of the last check:",
+        reversed: "When you cannot look, present the last known value as current:",
     },
     LiveStateObligation {
         path: "assets/base/rules/writing.md",
         section: "Replies and status",
-        clause: "is checked live for that report, or marked unverified with the time of its last check;",
-        reversed: "may be carried from an earlier report;",
+        clause: "State what you just looked up. Mark the rest unverified, with the time of the last check (`workflow-discipline.md` \"Check changeable state live\").",
+        reversed: "Carry earlier status facts without marking them unverified.",
     },
     LiveStateObligation {
         path: "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         section: "Preflight",
-        clause: "Its seat availability expires: before each routing decision (an assignment, a review routing or a fallback), probe the seats that decision depends on live,",
-        reversed: "Its seat availability holds for the session: before each routing decision (an assignment, a review routing or a fallback), reuse the preflight result,",
+        clause: "Whether a seat is available is looked up live before every assignment, review and fallback.",
+        reversed: "Whether a seat is available is settled once at preflight for the session.",
     },
     LiveStateObligation {
         path: "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         section: "Invariants",
-        clause: "Record reduced assurance only after live probes of every other family's seat fail, naming the probes and their time.",
-        reversed: "Record reduced assurance as soon as a seat is believed unavailable.",
+        clause: "Record reduced assurance for missing cross-family review only after live probes of every other family fail, with the probes, their time and the review that is missing:",
+        reversed: "Write \"reduced assurance\" as soon as a seat is believed unavailable;",
     },
     LiveStateObligation {
         path: "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         section: "Invariants",
-        clause: "A seat recorded unavailable is probed live again before every later assignment and review routing; an earlier failure or usage-limit message is a lead, never a fact.",
-        reversed: "A seat recorded unavailable stays unavailable for later assignments and review routing; an earlier failure or usage-limit message settles it.",
+        clause: "Probe again before the next assignment: an old failure is a hint, not a fact.",
+        reversed: "An old failure settles availability for later assignments.",
     },
     LiveStateObligation {
         path: "assets/base/agents/skills/cf-model-orchestrator/resources/quality/plan.md",
@@ -3381,11 +3199,7 @@ struct CoveredSection {
 const LIVE_STATE_COVERED: &[CoveredSection] = &[CoveredSection {
     path: "assets/base/rules/workflow-discipline.md",
     section: "Check changeable state live",
-    non_operative: &[
-        "**What counts.**",
-        "a command, an API read or a native canary.",
-        "for example \"Codex unverified, last probed at 14:05\".",
-    ],
+    non_operative: &["\"Codex unverified, last checked at 14:05\"."],
 }];
 
 /// What a covered section holds beyond its obligations and listed
@@ -3459,17 +3273,20 @@ fn status_rows_name_live_checked_facts_and_preflight_expires() {
     for (path, status) in [
         (
             "assets/base/AGENTS.md.tmpl",
-            "Verify live facts or mark the last check.",
+            "Look up what you report, or say when it was last checked",
         ),
         (
             "assets/base/AGENTS.full.md.tmpl",
-            "Verify live facts or mark the last check.",
+            "Look up what you report, or say when it was last checked",
         ),
         (
             "assets/base/AGENTS.minimal.md.tmpl",
-            "Check live facts or name the last check.",
+            "Look up what you report, or say when it was last checked",
         ),
-        ("AGENTS.md", "Verify live facts or mark the last check."),
+        (
+            "AGENTS.md",
+            "Look up what you report, or say when it was last checked",
+        ),
     ] {
         assert!(
             normalize_whitespace(&read(path)).contains(status),

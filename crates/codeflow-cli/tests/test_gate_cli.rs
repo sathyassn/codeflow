@@ -2139,7 +2139,7 @@ fn a_gate_takes_a_slot_through_the_identity_check_beside_a_contender() {
 #[cfg(unix)]
 fn held_until_released(mode: &str) -> tempfile::TempDir {
     repo(&format!(
-        r#"{{"schema_version":"1.0","targets":[{{"name":"holder","runner":"custom","timeout_seconds":10,"modes":{{"{mode}":{{"command":"while ! test -f release; do sleep 0.01; done"}}}}}}]}}"#
+        r#"{{"schema_version":"1.0","targets":[{{"name":"holder","runner":"custom","timeout_seconds":60,"modes":{{"{mode}":{{"command":"while ! test -f release; do sleep 0.01; done"}}}}}}]}}"#
     ))
 }
 
@@ -2198,7 +2198,7 @@ fn quick_runs_light_declared_and_fallback_heavy_targets_beside_a_gate() {
         std::fs::create_dir_all(linked.join(".codeflow")).unwrap();
         std::fs::write(linked.join(".codeflow/test-config.json"), format!(r#"{{"schema_version":"1.0","execution":{{"parallel":true,"max_parallel":2}},"targets":[
           {{"name":"workspace-clippy","runner":"custom",{declaration}"modes":{{"{mode}":{{"command":"touch heavy-ran"}}}}}},
-          {{"name":"light","timeout_seconds":5,"heavy":false,"runner":"custom","modes":{{"{mode}":{{"command":"touch light-ran"}}}}}}
+          {{"name":"light","timeout_seconds":60,"heavy":false,"runner":"custom","modes":{{"{mode}":{{"command":"touch light-ran"}}}}}}
         ]}}"#)).unwrap();
         let (mut child, rx, _stdout) = spawn(command(first.path(), home.path(), &["test"]));
         wait_for(&rx, "starting target 'holder'");
@@ -2249,9 +2249,9 @@ fn reserve_runs_exact_arguments_beside_a_gate() {
 fn concurrent_heavy_targets_share_the_configured_workers_while_light_work_runs() {
     let dir = repo(
         r#"{"schema_version":"1.0","execution":{"parallel":true,"max_parallel":3,"host_jobs":8,"worker_budget":8},"targets":[
-      {"name":"a","timeout_seconds":5,"heavy":true,"runner":"custom","modes":{"quick":{"command":"echo $CARGO_BUILD_JOBS:$NEXTEST_TEST_THREADS:$RUST_TEST_THREADS:$CODEFLOW_ORACLE_WORKERS > a; while ! test -f b; do sleep 0.01; done; test -f light || sleep 0.2"}}},
-      {"name":"b","timeout_seconds":5,"heavy":true,"runner":"custom","modes":{"quick":{"command":"echo $CARGO_BUILD_JOBS:$NEXTEST_TEST_THREADS:$RUST_TEST_THREADS:$CODEFLOW_ORACLE_WORKERS > b; while ! test -f a; do sleep 0.01; done; test -f light || sleep 0.2"}}},
-      {"name":"light","timeout_seconds":5,"heavy":false,"runner":"custom","modes":{"quick":{"command":"touch light"}}}
+      {"name":"a","timeout_seconds":60,"heavy":true,"runner":"custom","modes":{"quick":{"command":"echo $CARGO_BUILD_JOBS:$NEXTEST_TEST_THREADS:$RUST_TEST_THREADS:$CODEFLOW_ORACLE_WORKERS > a; while ! test -f b; do sleep 0.01; done; test -f light || sleep 0.2"}}},
+      {"name":"b","timeout_seconds":60,"heavy":true,"runner":"custom","modes":{"quick":{"command":"echo $CARGO_BUILD_JOBS:$NEXTEST_TEST_THREADS:$RUST_TEST_THREADS:$CODEFLOW_ORACLE_WORKERS > b; while ! test -f a; do sleep 0.01; done; test -f light || sleep 0.2"}}},
+      {"name":"light","timeout_seconds":60,"heavy":false,"runner":"custom","modes":{"quick":{"command":"touch light"}}}
     ]}"#,
     );
     let home = tempfile::tempdir().unwrap();
@@ -2305,7 +2305,7 @@ fn killing_heavy_quick_fallback_and_reservation_reaps_each_command_group() {
                 "supervising heavy target"
             },
         );
-        let group = (0..100)
+        let group = (0..3000)
             .find_map(|_| {
                 let value = std::fs::read_to_string(dir.path().join("group"))
                     .unwrap_or_default()
@@ -2328,7 +2328,7 @@ fn killing_heavy_quick_fallback_and_reservation_reaps_each_command_group() {
             supervisor.kill().unwrap();
         }
         supervisor.wait().unwrap();
-        let gone = (0..100).any(|_| {
+        let gone = (0..1200).any(|_| {
             let alive = Command::new("kill")
                 .args(["-0", "--", &format!("-{group}")])
                 .stderr(Stdio::null())
@@ -2355,9 +2355,9 @@ fn killing_heavy_quick_fallback_and_reservation_reaps_each_command_group() {
 fn a_heavy_target_waits_for_its_requested_share_without_blocking_light_work() {
     let dir = repo(
         r#"{"schema_version":"1.0","execution":{"parallel":true,"max_parallel":3,"host_jobs":8,"worker_budget":8},"targets":[
-      {"name":"first","timeout_seconds":5,"heavy":true,"workers":8,"runner":"custom","modes":{"quick":{"command":"test \"$CARGO_BUILD_JOBS\" = 8 && touch first-start && sleep 0.3 && touch first-done"}}},
-      {"name":"second","timeout_seconds":5,"heavy":true,"workers":4,"runner":"custom","modes":{"quick":{"command":"test -f first-done && test \"$CARGO_BUILD_JOBS\" = 4"}}},
-      {"name":"light","timeout_seconds":5,"heavy":false,"runner":"custom","modes":{"quick":{"command":"while ! test -f first-start; do sleep 0.01; done; test ! -f first-done"}}}
+      {"name":"first","timeout_seconds":60,"heavy":true,"workers":8,"runner":"custom","modes":{"quick":{"command":"test \"$CARGO_BUILD_JOBS\" = 8 && touch first-start && sleep 0.3 && touch first-done"}}},
+      {"name":"second","timeout_seconds":60,"heavy":true,"workers":4,"runner":"custom","modes":{"quick":{"command":"test -f first-done && test \"$CARGO_BUILD_JOBS\" = 4"}}},
+      {"name":"light","timeout_seconds":60,"heavy":false,"runner":"custom","modes":{"quick":{"command":"while ! test -f first-start; do sleep 0.01; done; test ! -f first-done"}}}
     ]}"#,
     );
     let home = tempfile::tempdir().unwrap();

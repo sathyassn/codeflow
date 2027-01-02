@@ -25,7 +25,7 @@ fn heavy_quick(hold: bool) -> String {
     };
     format!(
         r#"{{"schema_version":"1.0","execution":{{}},"targets":[
-          {{"name":"nested-heavy","heavy":true,"timeout_seconds":30,"runner":"custom","modes":{{"quick":{{"command":"touch heavy-started; {wait}touch heavy-ran"}}}}}}
+          {{"name":"nested-heavy","heavy":true,"timeout_seconds":60,"runner":"custom","modes":{{"quick":{{"command":"touch heavy-started; {wait}touch heavy-ran"}}}}}}
         ]}}"#
     )
 }

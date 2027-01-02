@@ -71,7 +71,7 @@ a named subject, in about 25 words or fewer.
   or en dash.
 
 Example, a colon that introduces an explanation (source: `.codeflow/rules/writing.md`):
-> A simple answer stays simple: no figure, no headings, no recap, and a one-line answer stays one line.
+> A simple question gets a simple answer: one line can be enough, without heading, figure or recap.
 
 Example, a semicolon that joins two parallel clauses (source: `cf-docs-portal/resources/explanation-method.md`):
 > The medium changes the form of a figure; the family stays the one the relationship names.
@@ -328,10 +328,10 @@ Example, a test named for what it pins (source: `crates/codeflow-cli/tests/init_
 > init_and_update_bring_the_plain_writing_rule_at_every_tier
 
 Example, the refusal rule every message follows (source: `.codeflow/rules/git-rules.md`):
-> A guard's refusal names the policy rule it applied and the sanctioned path.
+> A refusal names the rule and the allowed way.
 
 Example, a boundary stated so the reader does not fear worse (source: `.codeflow/rules/writing.md`):
-> the check reports and does not block
+> it notes by default, and a project may set `block`
 
 ## Replies
 
@@ -357,7 +357,7 @@ summary, a figure or a table.
   one.
 
 Example, the exception itself (source: `.codeflow/rules/writing.md`):
-> A simple answer stays simple: no figure, no headings, no recap, and a one-line answer stays one line.
+> A simple question gets a simple answer: one line can be enough, without heading, figure or recap.
 
 Example, a plain-text figure's legend line (source: `cf-docs-portal/resources/figure-grammar-specimens.md`):
 > Legend: = travelled  - - not yet  o agent  <> agent merge  (H) human  | stop
@@ -366,7 +366,7 @@ Example, a plain-text figure's caption line (source: `cf-docs-portal/resources/f
 > Caption: Both landing paths end at a human merge behind green checks.
 
 Example, the link rule (source: `.codeflow/rules/writing.md`):
-> Never guess a URL, port, or pull request number; state an unknown link as unknown.
+> Never guess a URL, port or pull request number. State an unknown link as unknown.
 
 ## Skill prose
 

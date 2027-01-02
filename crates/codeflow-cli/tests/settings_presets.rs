@@ -1377,7 +1377,7 @@ fn minimal_claude_guidance_matches_the_classified_retry_setting() {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    assert!(git_rules.contains("auto-classified unsandboxed retry"));
+    assert!(git_rules.contains("one auto-classified retry outside it"));
     assert!(git_rules.contains("trusted installed tool"));
     assert!(git_rules.contains("Destructive, privileged and secret boundaries still apply."));
     assert!(!git_rules.contains("unsandboxed retry is disabled"));

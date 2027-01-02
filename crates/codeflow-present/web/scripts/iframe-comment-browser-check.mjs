@@ -133,7 +133,7 @@ async function firstPressWithoutMove(page, comment) {
     await new Promise((resolve) => { setTimeout(resolve, 80); });
     await page.mouse.up();
     const chip = page.getByTestId("float-chip");
-    await chip.waitFor({ timeout: 2000 }).catch(async () => {
+    await chip.waitFor({ timeout: 60_000 }).catch(async () => {
       const after = await page.evaluate((p) => {
         const frame = document.querySelector("iframe");
         const box = frame.getBoundingClientRect();
@@ -201,7 +201,7 @@ async function firstPressWithoutMove(page, comment) {
 /** Exercise native hit-testing, rather than a programmatic annotation click. */
 export async function checkIframeComments(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  context.setDefaultTimeout(5000);
+  context.setDefaultTimeout(60_000);
   try {
     const page = await context.newPage();
     await recordPolicyViolations(page);

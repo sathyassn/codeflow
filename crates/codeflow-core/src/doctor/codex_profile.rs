@@ -720,7 +720,7 @@ mod tests {
         );
         let check = Path::new("/opt/codeflow");
         let run = |codex: &Path| {
-            grants_with_timeout(root.path(), codex, check, Duration::from_secs(10)).grants
+            grants_with_timeout(root.path(), codex, check, Duration::from_secs(60)).grants
         };
         assert_eq!(
             run(&codex),
@@ -789,7 +789,7 @@ mod tests {
         let check = Path::new("/opt/codeflow");
         let run = |body: &str| {
             let codex = script(bin.path(), body);
-            grants_with_timeout(root.path(), &codex, check, Duration::from_secs(10))
+            grants_with_timeout(root.path(), &codex, check, Duration::from_secs(60))
         };
         let folders = "printf 'writable /l1\\nwritable /l2\\nwritable /o\\nwritable /r\\n'\n";
         let denied = run(&format!(

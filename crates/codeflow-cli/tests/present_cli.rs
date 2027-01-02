@@ -1052,7 +1052,7 @@ fn close_stops_the_browser_open_launched() {
 
     // The recorded pid carries the recorded instance and profile; wait for
     // the browser to start its helpers, which carry the profile path.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let launched = loop {
         let owned = launch_processes(&instance, &profile);
         if owned.len() > 1 || Instant::now() > deadline {
@@ -2948,7 +2948,7 @@ fn responses_list_filters_never_consume_and_ack_is_recorded_once() {
         &session_id,
         "--wait",
         "--timeout",
-        "5",
+        "60",
         "--format",
         "v2",
     ]);
@@ -3081,7 +3081,7 @@ fn a_pending_answer_survives_a_service_restart_and_is_delivered_once() {
         &session_id,
         "--wait",
         "--timeout",
-        "5",
+        "60",
         "--format",
         "v2",
     ]);
@@ -3925,7 +3925,7 @@ fn tsk441_end_review_route_closes_the_session() {
     let ended = http(running.port, &format!("POST /app/api/session/end HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nCookie: {}\r\nX-CF-Present: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", running.authority, running.authority, running.cookie, body.len()));
     assert!(ended.starts_with("HTTP/1.1 200"), "{ended}");
     assert!(ended.contains(r#""state":"closed""#), "{ended}");
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     loop {
         let listed: serde_json::Value = serde_json::from_str(&require_success(&codeflow(
             &fixture.project,

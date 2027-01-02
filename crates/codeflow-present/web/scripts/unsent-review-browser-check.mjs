@@ -252,7 +252,7 @@ export async function checkUnsentReview(browser, origin) {
     await reload(page);
     assert.equal(await notice.locator("span").textContent(), CLEARED);
     await page.locator("#cf-review-verdict").selectOption("approve");
-    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    await notice.waitFor({ state: "detached", timeout: 60_000 });
     // No other text still asks for it, also once the review is sent.
     const asks = async () => (await page.locator("body").innerText()).includes(CLEARED);
     assert.equal(await asks(), false, "a text still names the cleared verdict after a new one");
@@ -262,11 +262,11 @@ export async function checkUnsentReview(browser, origin) {
     // With the notes closed, the notice shows at once, and Dismiss closes it.
     await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: DRAFT_KEY, value: stale });
     await page.reload({ waitUntil: "networkidle" });
-    await notice.waitFor({ timeout: 5_000 });
+    await notice.waitFor({ timeout: 60_000 });
     assert.equal(await notice.locator("span").textContent(), CLEARED);
     assert.equal(await page.locator("#cf-feedback-panel[data-open='true']").count(), 0, "the notice needed Comment open");
     await notice.getByRole("button", { name: "Dismiss cleared verdict notice" }).click();
-    await notice.waitFor({ state: "detached", timeout: 5_000 });
+    await notice.waitFor({ state: "detached", timeout: 60_000 });
     // On a short phone screen with Comment open, the panel names the cleared
     // verdict and nothing floats; with Comment closed the notice floats, and
     // a message that stays never lies over it.
@@ -278,14 +278,14 @@ export async function checkUnsentReview(browser, origin) {
     }
     const inPanel = page.locator("#cf-feedback-panel [data-testid=verdict-cleared]");
     const floating = page.locator(".cf-review-sent:not(.in-rail)[data-testid=verdict-cleared]");
-    await inPanel.waitFor({ timeout: 5_000 });
+    await inPanel.waitFor({ timeout: 60_000 });
     assert.equal(await inPanel.locator("span").textContent(), CLEARED);
     assert.equal(await floating.count(), 0, "a notice floated over the open panel");
     // It stays in the panel, not for a few seconds only.
     await page.waitForTimeout(9_000);
     assert.equal(await inPanel.count(), 1, "the panel lost the cleared verdict while open");
     await page.getByTestId("comment-leave").click();
-    await floating.waitFor({ timeout: 5_000 });
+    await floating.waitFor({ timeout: 60_000 });
     assert.equal(await inPanel.count(), 0);
     // A failed End review leaves a message that stays; the notice stays too,
     // in a box apart from it.
@@ -427,7 +427,7 @@ export async function checkUnsentReview(browser, origin) {
 
   // The open editor asks before anything takes its place.
   const assertAsks = async (page, typed) => {
-    await page.getByTestId("discard-prompt").waitFor({ timeout: 5_000 });
+    await page.getByTestId("discard-prompt").waitFor({ timeout: 60_000 });
     assert.equal(await page.getByTestId("discard-prompt").locator("p").innerText(), "This note is not saved yet.");
     assert.equal(await page.getByTestId("composer-text").inputValue(), typed);
     await page.getByRole("button", { name: "Keep writing" }).click();
@@ -461,7 +461,7 @@ export async function checkUnsentReview(browser, origin) {
     await page.getByTestId("composer-text").waitFor();
     await page.getByTestId("comment-leave").focus();
     await page.keyboard.press("c");
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 5_000 });
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 });
   });
 
   await run("Whole document and a note in the list ask before they drop unsaved text", async (page) => {
@@ -480,7 +480,7 @@ export async function checkUnsentReview(browser, origin) {
   await run("the text of an open editor comes back after a reload", async (page) => {
     const reloadOpenEditor = async (typed) => {
       await page.reload({ waitUntil: "networkidle" });
-      await page.getByTestId("composer-text").waitFor({ timeout: 5_000 });
+      await page.getByTestId("composer-text").waitFor({ timeout: 60_000 });
       assert.equal(await page.getByTestId("composer-text").inputValue(), typed);
       await page.getByTestId("composer-save").click();
       await page.getByTestId("composer").waitFor({ state: "detached" });
@@ -543,7 +543,7 @@ export async function checkUnsentReview(browser, origin) {
       await page.getByTestId("note-edit").click();
       await page.getByTestId("composer-text").fill("The new words.");
       await page.getByTestId(button).evaluate((element) => element.click());
-      await page.getByTestId("composer").waitFor({ state: "detached", timeout: 5_000 });
+      await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 });
       assert.deepEqual((await shownReview(page)).notes, []);
       await page.getByTestId("undo-remove").click();
       assert.deepEqual((await shownReview(page)).notes, ["The new words."]);

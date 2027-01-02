@@ -77,8 +77,9 @@ Then verify and **offer** remediation; never install silently.
       hooks), then prove the composed boundary with a live canary.
     - `.codex/config.toml`: guarded workspace default, no legacy `sandbox_mode`,
       public network/live search. A builder's launch flags (the transport
-      posture table) mean no prompts/OS sandbox; guards, hooks, and CI remain
-      floors, not task authority. A reviewer's `cf-guard` profile
+      posture table) run without prompts inside the operating system's sandbox
+      under the `cf-builder` profile; guards, hooks, and CI remain floors, not
+      task authority. A reviewer's `cf-guard` profile
       still denies root-level keys/certificates and `~/.codex/auth.json`;
       `ignore_default_excludes = false` retains secret-environment filtering.
       Verify the effective boundary: settings alone neither authorize external
@@ -251,7 +252,8 @@ confirms the final content.
   `security_review` from `warn` → `block` once the project's scanners and
   allowlists are ready; protected-branch globs; branch prefixes. **Footer
   policy**: the commit body is `-` bullets + a `BREAKING CHANGE:` footer only by
-  default; every other trailer blocks until opted in. Decide per class: (a)
+  default; other footer lines warn by default (`git.commit_body` is `"warn"`),
+  and block when set to `"block"`, until opted in. Decide per class: (a)
   **track tickets in commits?** if yes, set `commit_ticket_keys` (e.g.
   `["Refs","Closes"]`) to *allow* them, then `commit_ticket_required`
   (`warn`/`block`) if every commit must *carry* one, and `commit_ticket_pattern`

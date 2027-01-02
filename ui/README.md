@@ -141,7 +141,7 @@ The page names its themes in `<meta name="cf-looks" content="clear=Clear,<key>=<
 
 ## Commands
 
-The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
+The commands run in `ui/` with Node 26.15.1 and npm 11.17.0.
 
 | Command | Result |
 |---|---|

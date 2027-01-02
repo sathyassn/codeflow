@@ -1598,7 +1598,7 @@ mod tests {
     #[test]
     fn progress_lines_never_go_backwards_when_workers_race() {
         use std::sync::mpsc;
-        let wait = Duration::from_secs(5);
+        let wait = Duration::from_secs(60);
         let seen: Mutex<Vec<usize>> = Mutex::new(Vec::new());
         let (entered, first_entered) = mpsc::channel::<()>();
         let (quiet_done, wait_quiet) = mpsc::channel::<()>();

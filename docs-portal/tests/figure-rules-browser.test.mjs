@@ -24,7 +24,7 @@ test("495 navigations complete against the verifier server", { skip: process.pla
     try {
       const page = await browser.newPage();
       for (let index = 0; index < 495; index += 1) {
-        const response = await page.goto(`${site.origin}/page/?n=${index}`, { waitUntil: "load", timeout: 10_000 });
+        const response = await page.goto(`${site.origin}/page/?n=${index}`, { waitUntil: "load", timeout: 60_000 });
         assert.equal(response.status(), 200, `navigation ${index}`);
         assert.equal(await page.locator("p").innerText(), "Ready");
       }

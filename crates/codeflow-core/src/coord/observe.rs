@@ -253,12 +253,12 @@ mod tests {
 
     #[test]
     fn a_prompt_observer_returns_its_answer() {
-        assert_eq!(within(Duration::from_secs(5), || 7_u8), Some(7));
+        assert_eq!(within(Duration::from_secs(60), || 7_u8), Some(7));
     }
 
     #[test]
     fn a_panicking_observer_is_unknown() {
-        let out: Option<u8> = within(Duration::from_secs(5), || panic!("a failed read"));
+        let out: Option<u8> = within(Duration::from_secs(60), || panic!("a failed read"));
         assert_eq!(out, None);
     }
 

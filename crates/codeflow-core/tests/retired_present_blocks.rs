@@ -161,6 +161,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "cf-evaluate-model/resources/cases.json",
         "\"text\": \"(?i)```\\\\s*mermaid\"",
     ),
+    // Short-instructions fourth look: writing.md states "Never Mermaid." and
+    // requirements.json quotes that rule in assets/base/ before codeflow update
+    // refreshes the repository's live copies.
+    (
+        "cf-evaluate-model/resources/requirements.json",
+        "\"Never Mermaid.\"",
+    ),
 ];
 
 /// A present block typed `diagram`, in a JSON file or quoted inside a string

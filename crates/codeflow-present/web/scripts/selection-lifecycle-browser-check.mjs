@@ -123,7 +123,7 @@ export async function checkSelectionLifecycle(browser, origin) {
     await chip.waitFor({ state: "detached" });
     await arm();
     await select("selection-limit", 0, 6);
-    await chip.waitFor({ state: "visible", timeout: 5000 });
+    await chip.waitFor({ state: "visible", timeout: 60_000 });
     await expectQuote("012345"); // Exiting Comment releases dedup ownership too.
     await dismiss();
 

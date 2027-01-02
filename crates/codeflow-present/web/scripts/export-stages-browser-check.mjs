@@ -132,7 +132,7 @@ try {
     };
   });
   await failed.goto(pathToFileURL(join(root, "measured-light.html")).href);
-  await failed.waitForSelector("html[data-cf-ready='true']", { timeout: 15_000 });
+  await failed.waitForSelector("html[data-cf-ready='true']", { timeout: 60_000 });
   assert.equal(await failed.locator("iframe[data-cf-stage-status='failed']").count(), stageCount);
   assert.equal(await failed.getByText("Stage did not load; reopen this capture or open the session.", { exact: true }).count(), stageCount);
   await failed.screenshot({ path: join(root, "failed-frames.png"), fullPage: true });

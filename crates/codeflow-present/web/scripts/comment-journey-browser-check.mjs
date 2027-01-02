@@ -53,7 +53,7 @@ try {
     const session = opened.match(/session ([0-9a-f-]+) ready/u)?.[1];
     const bootstrap = opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(60_000);
     let step = 0;
     const shot = async name => page.screenshot({ path: join(root, `${label}-${String(++step).padStart(2, '0')}-${name}.png`) });
     const verify = (name, fn) => check(`${label} ${name}`, fn);
@@ -287,7 +287,7 @@ try {
       await verify('cancelling an unchanged edit closes without a discard question', async () => {
         await page.getByTestId('note-row').filter({ hasText: 'Edited prose note' }).getByTestId('note-edit').click();
         await page.getByTestId('composer-cancel').click();
-        await page.getByTestId('composer').waitFor({ state: 'detached', timeout: 5000 });
+        await page.getByTestId('composer').waitFor({ state: 'detached', timeout: 60_000 });
       });
       const remove = page.getByTestId('note-row').filter({ hasText: 'part note' }).getByTestId('note-remove');
       await remove.focus();

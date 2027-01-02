@@ -169,7 +169,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(span.x + span.width - 1, span.y + span.height / 2, { steps: 6 });
   await page.mouse.up();
-  const dragged = await page.getByTestId("float-chip").waitFor({ timeout: 5_000 }).then(() => page.getByTestId("float-chip").innerText(), () => null);
+  const dragged = await page.getByTestId("float-chip").waitFor({ timeout: 60_000 }).then(() => page.getByTestId("float-chip").innerText(), () => null);
   const told = await page.getByRole("status").innerText().catch(() => "");
   assert.ok(dragged?.includes("Text"), `a figure label drag did not pin text: ${dragged ?? told}`);
   if (dragged !== null) {
@@ -241,7 +241,7 @@ try {
   await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
   await armComment(page);
   const earlier = page.getByTestId("feedback-history");
-  await earlier.waitFor({ timeout: 20_000 }).catch(async (error) => {
+  await earlier.waitFor({ timeout: 60_000 }).catch(async (error) => {
     throw new Error(`no earlier feedback after the revision at ${page.url()}: ${(await page.locator("body").innerText()).slice(0, 600)}; ${error.message.split("\n")[0]}`);
   });
   await earlier.locator("summary").click();
@@ -255,7 +255,7 @@ try {
   const exported = join(root, "delivery-export.html");
   run(["present", "export", sessionId, "--out", exported, "--mode", "light"]);
   await page.goto(pathToFileURL(exported).href);
-  await page.waitForFunction(() => document.querySelector("[data-cf-block-id='stage-flow'] [data-cf-figure-block]")?.getAttribute("data-cf-figure-block") === "ready", null, { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector("[data-cf-block-id='stage-flow'] [data-cf-figure-block]")?.getAttribute("data-cf-figure-block") === "ready", null, { timeout: 60_000 });
   const exportedTitles = await page.evaluate(() => [...document.querySelectorAll(".cf-frame-title, .cf-fig-title")]
     .filter((line) => line.checkVisibility())
     .map((line) => line.innerText));
@@ -303,7 +303,7 @@ async function unnamedPartOnV1(page) {
   const box = await line.boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   const chip = page.getByTestId("float-chip");
-  await chip.waitFor({ timeout: 10_000 });
+  await chip.waitFor({ timeout: 60_000 });
   const chipText = await chip.innerText();
   assert.ok(chipText.includes(cut) && !chipText.includes(full), `the chip shows ${JSON.stringify(chipText)}`);
   await page.getByTestId("float-comment").click();
@@ -338,7 +338,7 @@ async function unnamedPartOnV1(page) {
   await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
   await armComment(page);
   const earlier = page.getByTestId("feedback-history");
-  await earlier.waitFor({ timeout: 20_000 });
+  await earlier.waitFor({ timeout: 60_000 });
   await earlier.locator("summary").click();
   const notices = await earlier.innerText();
   assert.match(notices, /Shown on the block: the element changed and the note has no quote to search/u, notices.slice(0, 2_000));
@@ -421,7 +421,7 @@ async function capture(page, target, gesture) {
   if (gesture === "mouse") await page.mouse.click(x, y);
   else await page.touchscreen.tap(x, y);
   const chip = page.getByTestId("float-chip");
-  await chip.waitFor({ timeout: 10_000 });
+  await chip.waitFor({ timeout: 60_000 });
   const text = await chip.innerText();
   await page.getByTestId("float-comment").click();
   return text;

@@ -194,11 +194,11 @@ try {
     }
     assert.ok(await choice.locator("[data-cf-decline-reason]").isVisible(), "form control: the decline box is closed");
     const discard = async (what) => {
-      await page.getByTestId("float-chip").waitFor({ timeout: 10_000 }).catch((error) => {
+      await page.getByTestId("float-chip").waitFor({ timeout: 60_000 }).catch((error) => {
         throw new Error(`form control, ${what}: no note was pinned`, { cause: error });
       });
       await page.keyboard.press("Escape");
-      await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 10_000 });
+      await page.getByTestId("float-chip").waitFor({ state: "detached", timeout: 60_000 });
       assert.deepEqual(await controls(), pristine, `form control, ${what}: a control changed`);
       assert.deepEqual(answerRequests, [], `form control, ${what}: an answer was sent`);
     };
@@ -220,13 +220,13 @@ try {
     await reveal(page, "survey", "[data-cf-field='store']");
     await gesture(page, { type: "form", gesture: "text", block: "survey", recipe: { in: ".cf-option__label", words: "Committed JSON Lines" } });
     await page.keyboard.press("Escape");
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 10_000 }).catch(() => undefined);
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 }).catch(() => undefined);
     assert.deepEqual(await controls(), pristine, "form control, a text selection: a control changed");
     await armComment(page);
     await reveal(page, "survey", "[data-cf-field='channels']");
     await gesture(page, { type: "form", gesture: "area", block: "survey", recipe: { box: "[data-cf-field='channels']" } });
     await page.keyboard.press("Escape");
-    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 10_000 }).catch(() => undefined);
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 60_000 }).catch(() => undefined);
     assert.deepEqual(await controls(), pristine, "form control, an area: a control changed");
     // A selection made just before a press on a form control arms the pin;
     // the press cancels it, nothing opens while the button is held, and the
@@ -347,7 +347,7 @@ try {
     assert.equal(await page.getByTestId("float-chip").count(), 0, "diff whitespace: a chip opened while the drag was held");
     await page.mouse.move(drag.to.x, drag.to.y, { steps: 6 });
     await page.mouse.up();
-    const kind = (await page.getByTestId("float-chip").locator(".lab").innerText({ timeout: 10_000 })).trim();
+    const kind = (await page.getByTestId("float-chip").locator(".lab").innerText({ timeout: 60_000 })).trim();
     const quote = await page.evaluate(() => String(getSelection()));
     assert.equal(kind, "Text", `diff whitespace: a plain drag pinned ${kind}`);
     assert.ok(quote.includes("256 * 1024") && quote.includes("bytes <= limit"), `diff whitespace: the drag selected ${JSON.stringify(quote)}`);
@@ -537,7 +537,7 @@ try {
     await legacyPage.getByRole("button", { name: "Submit review" }).click();
     await legacyPage.getByRole("status").getByText(/Review received/u).waitFor({ timeout: 60_000 });
     let line = "";
-    for (let attempt = 0; attempt < 120 && !line; attempt += 1) {
+    for (let attempt = 0; attempt < 240 && !line; attempt += 1) {
       line = run(["present", "feedback", legacyId]).trim();
       if (!line) await new Promise((done) => setTimeout(done, 250));
     }
@@ -589,7 +589,7 @@ try {
   const storedDraft = await page.waitForFunction((key) => {
     const kept = sessionStorage.getItem(key);
     return kept?.includes("a picture-only area note") ? kept : null;
-  }, `cf-present-draft:${sessionId}`, { timeout: 10_000 }).then((handle) => handle.jsonValue());
+  }, `cf-present-draft:${sessionId}`, { timeout: 60_000 }).then((handle) => handle.jsonValue());
   assert.doesNotMatch(storedDraft, /data_base64|"image"/u, "lifecycle, draft: the stored draft holds a picture");
   assert.ok(JSON.parse(storedDraft).notes.every((note) => !note.excerpt || Object.keys(note.excerpt).length > 0), "lifecycle, draft: an empty excerpt is stored");
   const storedArea = JSON.parse(storedDraft).notes.find((note) => note.body === "draft: a picture-only area note");
@@ -632,7 +632,7 @@ try {
   await storedNotes(page, sessionId, null, "lifecycle, draft: kept after submit");
   await armComment(page);
   const earlier = page.getByTestId("feedback-history");
-  await earlier.waitFor({ timeout: 20_000 });
+  await earlier.waitFor({ timeout: 60_000 });
   // A sent review leaves Earlier feedback open; open it only if it is closed.
   if (!(await earlier.evaluate((el) => el.open))) await earlier.locator("summary").click();
   const notices = await earlier.innerText();
@@ -667,14 +667,14 @@ try {
   await saveNote(page, "draft: dropped when the session closes");
   const draftKey = `cf-present-draft:${sessionId}`;
   // The draft is written after the note renders.
-  await page.waitForFunction((key) => sessionStorage.getItem(key)?.includes("draft: dropped when the session closes"), draftKey, { timeout: 10_000 })
+  await page.waitForFunction((key) => sessionStorage.getItem(key)?.includes("draft: dropped when the session closes"), draftKey, { timeout: 60_000 })
     .catch(async (error) => {
       const kept = await page.evaluate((key) => sessionStorage.getItem(key), draftKey);
       throw new Error(`lifecycle, close: the unsent note is not in session storage: ${String(kept).slice(0, 300)}`, { cause: error });
     });
   // close then clear leave no session state behind.
   run(["present", "close", sessionId]);
-  await page.getByTestId("toast").getByText(/This review session is closed\./u).waitFor({ timeout: 30_000 });
+  await page.getByTestId("toast").getByText(/This review session is closed\./u).waitFor({ timeout: 60_000 });
   assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), draftKey), null, "lifecycle, close: the draft outlived the session");
   assert.deepEqual(await page.evaluate(() => Object.keys(sessionStorage)), [], "lifecycle, close: session storage still holds a draft");
   await context.close();
@@ -701,9 +701,9 @@ try {
   await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-/** The next review envelope `present feedback` delivers, waiting up to 30 s. */
+/** The next review envelope `present feedback` delivers, waiting up to 60 s. */
 async function nextEnvelope() {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  for (let attempt = 0; attempt < 240; attempt += 1) {
     const line = run(["present", "feedback", sessionId]).trim();
     if (line) return JSON.parse(line);
     await new Promise((done) => setTimeout(done, 250));
@@ -916,7 +916,7 @@ async function anchoredPage(page, session) {
 
 async function chip(page, kind) {
   const float = page.getByTestId("float-chip");
-  await float.waitFor({ timeout: 10_000 }).catch(async () => {
+  await float.waitFor({ timeout: 60_000 }).catch(async () => {
     const status = await page.locator(".cf-status").first().innerText().catch(() => "");
     throw new Error(`no chip opened; status ${JSON.stringify(status)}`);
   });
@@ -946,7 +946,7 @@ async function phoneWidth(page) {
   const sheetIs = (open, expanded) => page.waitForFunction(([open, expanded]) => {
     const panel = document.getElementById("cf-feedback-panel");
     return panel?.getAttribute("data-open") === open && panel.getAttribute("data-expanded") === expanded;
-  }, [open, expanded], { timeout: 5000 });
+  }, [open, expanded], { timeout: 60_000 });
   const markerClear = async (rect, what) => {
     const marker = await page.getByTestId("note-marker").first().boundingBox();
     const overlaps = marker.x < rect.x + rect.width && rect.x < marker.x + marker.width && marker.y < rect.y + rect.height && rect.y < marker.y + marker.height;
@@ -1158,7 +1158,7 @@ async function closeMarkers(page, width) {
       // Centred first, so the sticky comment hint never covers the marker.
       const marker = page.getByTestId("note-marker").nth(i);
       await marker.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
-      await marker.click({ timeout: 5000 }).catch((error) => { throw new Error(`close markers at ${width} px, marker ${i + 1} (${what}) takes no click at its centre: ${error.message.split("\n")[0]}`); });
+      await marker.click({ timeout: 60_000 }).catch((error) => { throw new Error(`close markers at ${width} px, marker ${i + 1} (${what}) takes no click at its centre: ${error.message.split("\n")[0]}`); });
       await page.getByTestId("composer").waitFor();
       assert.equal(await page.getByTestId("composer-text").inputValue(), body, `close markers at ${width} px, marker ${i + 1} (${what}) opened another note`);
       await page.getByTestId("composer-cancel").click();

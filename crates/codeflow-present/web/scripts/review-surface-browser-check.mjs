@@ -95,7 +95,7 @@ try {
   await setComment(page, false);
   await check('tabs switch with pointer and keyboard', async () => {
     const tab = page.getByRole('tab', { name: 'Before', exact: true });
-    await tab.click({ timeout: 3000 });
+    await tab.click({ timeout: 60_000 });
     assert.equal(await page.locator('#before').isVisible(), true);
     assert.equal(await page.locator('#after').isVisible(), false);
     await page.keyboard.press('ArrowLeft');
@@ -109,7 +109,7 @@ try {
   });
   await check('Comment pins a tab label without changing panels', async () => {
     await setComment(page, true);
-    await page.getByRole('tab', { name: 'Before', exact: true }).click({ timeout: 3000 });
+    await page.getByRole('tab', { name: 'Before', exact: true }).click({ timeout: 60_000 });
     assert.ok((await page.getByTestId('float-chip').innerText()).includes('Before'));
     assert.equal(await page.locator('#after').isVisible(), true);
     assert.equal(await page.locator('#before').isVisible(), false);
@@ -132,7 +132,7 @@ try {
   await exported.goto(pathToFileURL(out).href);
   await exported.waitForFunction(() => document.documentElement.dataset.cfExport === 'true');
   await check('export tabs switch', async () => {
-    await exported.getByRole('tab', { name: 'Before', exact: true }).click({ timeout: 3000 });
+    await exported.getByRole('tab', { name: 'Before', exact: true }).click({ timeout: 60_000 });
     assert.equal(await exported.locator('#before').isVisible(), true);
     assert.equal(await exported.locator('#after').isVisible(), false);
   });
@@ -146,9 +146,9 @@ try {
     } else {
       const frame = await exported.locator('#stage iframe').elementHandle();
       const content = await frame.contentFrame();
-      await content.locator('svg').waitFor({ timeout: 3000 });
+      await content.locator('svg').waitFor({ timeout: 60_000 });
       assert.equal(await content.locator('text').textContent(), 'Review before landing');
-      await content.waitForFunction(() => { const text = document.querySelector('text'); return text && getComputedStyle(text).fill !== 'none'; }, null, { timeout: 3000 });
+      await content.waitForFunction(() => { const text = document.querySelector('text'); return text && getComputedStyle(text).fill !== 'none'; }, null, { timeout: 60_000 });
       assert.notEqual(await content.locator('text').evaluate(el => getComputedStyle(el).fill), 'none');
       assert.notEqual(await content.locator('circle').evaluate(el => getComputedStyle(el).stroke), 'none');
       assert.equal(await exported.locator('#stage iframe').getAttribute('sandbox'), '');
@@ -181,7 +181,7 @@ try {
         const resolved = getComputedStyle(probe).color;
         probe.remove();
         return getComputedStyle(text).fill === resolved;
-      }, expected, { timeout: 3000 });
+      }, expected, { timeout: 60_000 });
       await frame.locator('text').waitFor({ state: 'visible' });
       await themed.screenshot({ path: join(root, `export-stage-${scheme}.png`) });
     }

@@ -241,7 +241,7 @@ COVERAGE_JOB = """\
     if: ${{ !cancelled() && (@CONDITION@) }}
     name: codeflow gates (coverage ${{ matrix.shard }} of @COUNT@)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
@@ -996,10 +996,12 @@ TIMEOUT_LINE = re.compile(r"^ {4}timeout-minutes: ([1-9][0-9]*)(?:[ \t]+#.*)?$")
 MAX_TIMEOUT_MINUTES = 45
 # The jobs of this repository's own workflows that may run longer, each by job
 # id with its own highest limit. A limit is at least twice the longest measured
-# time: the longest measured Windows partition took 23.8 minutes. Any other job
-# above the rule is refused until it is named here, and
+# time and three times the median, rounded up to five minutes: the longest
+# measured Windows partition took 28.0 minutes (limit 60) and the longest
+# coverage shard took 24.2 minutes with a 17.0-minute median (limit 55). Any
+# other job above the rule is refused until it is named here, and
 # scripts/test_gate_parity.py names every workflow that holds such a job.
-LONGER_TIMEOUT_MINUTES = {"windows-tests": 60}
+LONGER_TIMEOUT_MINUTES = {"windows-tests": 60, "gates-coverage": 55}
 OWN_WORKFLOWS = ".github/workflows/"
 CALLER_LINE = re.compile(r"^ {4}[\"']?uses[\"']?:", re.M)
 CALLER_TARGET = re.compile(r"^ {4}[\"']?uses[\"']?:[ \t]*(?:\"([^\"]*)\"|'([^']*)'|([^\s#]*))[ \t]*(?:#.*)?$", re.M)

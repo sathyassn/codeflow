@@ -32,8 +32,8 @@ fn plan_synthesizes_settled_ground_and_asks_only_live_questions() {
     assert_contains(
         "assets/base/agents/skills/cf-plan/SKILL.md",
         &[
-            "synthesize that settled ground",
-            "but every *live* operator-owned question the brief and plan leave open, all unblocked ones in one round",
+            "Use what discovery already read.",
+            "Ask the operator only what `cf-method/references/autonomy.md` reserves to them, all open ones in one round. Do not ask again about what the plan has settled.",
         ],
     );
 }
@@ -273,7 +273,7 @@ fn reviewer_and_ship_state_the_acceptance_binding() {
 fn method_loads_skill_authoring_when_editing_skills() {
     assert_contains(
         "assets/base/claude/skills/cf-method/SKILL.md",
-        &["references/skill-authoring.md", "description-trigger"],
+        &["When authoring or editing a skill, read `references/skill-authoring.md`"],
     );
 }
 

@@ -377,7 +377,7 @@ fn customization_distinguishes_technical_permissions_from_task_authority() {
             .expect("read cf-customize");
     let normalized = customize.split_whitespace().collect::<Vec<_>>().join(" ");
     for required in [
-        "no prompts/OS sandbox",
+        "without prompts inside the operating system's sandbox under the `cf-builder` profile",
         "guards, hooks, and CI remain floors, not task authority",
         "settings alone neither authorize external communication nor protect arbitrary PII/public queries",
         "operator authority in the authenticated conversation without a global mode change",

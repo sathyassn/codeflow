@@ -6,37 +6,62 @@
       "id": "CF-REL-004",
       "level": "hard",
       "statement": "When the project adopts same-work-PR release preparation, reconcile notes and coupled versions before opening/updating that PR against the current target and verified public baseline. Pending changes are not counted per PR; preserve other pending work, distinguish withdrawals from wording edits, and never repurpose a tagged or published identity. CI validates rather than silently creating repair PRs. Publication reads the reviewed source without a source-heading date change or bookkeeping commit.",
-      "sources": [{
-        "path": ".agents/skills/cf-ship/references/release-policy.md",
-        "markers": ["## Keep pending metadata in the work PR", "verified", "clean merge", "truthful explanation"]
-      }]
+      "sources": [
+        {
+          "path": ".agents/skills/cf-ship/references/release-policy.md",
+          "markers": [
+            "## Keep pending metadata in the work PR",
+            "verified",
+            "clean merge",
+            "truthful explanation"
+          ]
+        }
+      ]
     },
     {
       "id": "CF-REL-001",
       "level": "hard",
       "statement": "Release impact follows the actual accepted contract and target-relative change, not commit labels or file extensions. A compatible interface addition is not automatically major; a shipped instruction or doctrine reversal is not automatically docs-only. Reconcile the one authoritative release input and require migration for real breaks.",
-      "sources": [{
-        "path": ".agents/skills/cf-ship/references/release-policy.md",
-        "markers": ["## Assess each change", "Touching an API", "independent other-lineage reviewer"]
-      }]
+      "sources": [
+        {
+          "path": ".agents/skills/cf-ship/references/release-policy.md",
+          "markers": [
+            "## Assess each change",
+            "Touching an API",
+            "independent other-lineage reviewer"
+          ]
+        }
+      ]
     },
     {
       "id": "CF-REL-002",
       "level": "hard",
       "statement": "The consuming project owns release units, version and note sources, the single calculator and publication policy. Reuse existing tools and independent version domains; offer complete new automation for explicit adoption without imposing CodeFlow's version, metadata, Cargo layout or SemVer.",
-      "sources": [{
-        "path": ".agents/skills/cf-ship/references/release-policy.md",
-        "markers": ["## Establish one authority", "## Offer a complete starting process", "Calendar versions"]
-      }]
+      "sources": [
+        {
+          "path": ".agents/skills/cf-ship/references/release-policy.md",
+          "markers": [
+            "## Establish one authority",
+            "## Offer a complete starting process",
+            "Calendar versions"
+          ]
+        }
+      ]
     },
     {
       "id": "CF-REL-003",
       "level": "hard",
       "statement": "A normal merge or stale review never authorizes publication. Verify the exact candidate/source, notes, versions, assets and fresh human authority; preserve manual edits and historical provenance, reject conflicting tags/assets, and keep installation/deployment separate.",
-      "sources": [{
-        "path": ".agents/skills/cf-ship/references/release-policy.md",
-        "markers": ["## Verify and publish deliberately", "Retry only the same candidate", "Publication does not install"]
-      }]
+      "sources": [
+        {
+          "path": ".agents/skills/cf-ship/references/release-policy.md",
+          "markers": [
+            "## Verify and publish deliberately",
+            "Retry only the same candidate",
+            "Publication does not install"
+          ]
+        }
+      ]
     },
     {
       "id": "CF-MM-016",
@@ -69,7 +94,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "review lineage is opposite the session that authored the work"
+            "The family that did not write a unit reviews it, whoever is accountable for it."
           ]
         },
         {
@@ -115,9 +140,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "owns real design execution and fidelity",
-            "Candidates run only disposable fixtures",
-            "explicit task-specific operator override recorded in the plan"
+            "it also owns the design and its faithful execution, with `cf-design`.",
+            "A route on trial does design work only on throwaway examples",
+            "Another family designs only when the operator says so for this task and the plan records it; a missing Claude seat is no such permission."
           ]
         },
         {
@@ -299,8 +324,8 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "applies `cf-design`, settles",
-            "The cross-family seat challenges feasibility"
+            "owns the design and its faithful execution, with `cf-design`.",
+            "The other family tests it against its own findings: can it be done, how does it fail, is it safe and testable"
           ]
         },
         {
@@ -742,20 +767,20 @@
         {
           "path": ".codeflow/rules/worktrees.md",
           "markers": [
-            "**IDENTITY:** establish where you actually are",
-            "**INTENT-MATCH:** confirm this is the worktree and branch *this task* was assigned",
-            "stop and surface it; never silently adapt",
-            "never accept name resemblance as a match",
-            "**CURRENCY:** `codeflow work claim <id>` fetches and selects the live",
-            "assignment explicitly calls for creating a worktree",
-            "Absence alone never authorizes repair",
-            "rerun all three assertions inside the new worktree"
+            "**Identity:** where am I? Read `git worktree list` and `git branch --show-current`, never memory or the prompt.",
+            "**Intent-match:** is this the worktree and branch of this task?",
+            "stop and say so; do not adapt to where you happen to be.",
+            "A similar name is no match.",
+            "**Currency:** does it stand on the head that \"Where a branch starts\" asks for? `codeflow work claim <id>` fetches, picks the base and prints branch and commit.",
+            "When the task asks for a worktree that does not exist yet",
+            "That a worktree is missing is no permission by itself.",
+            "Then check all three again inside it."
           ]
         },
         {
           "path": "AGENTS.md",
           "markers": [
-            "Work-start check first (identity, intent-match, currency)"
+            "`worktrees.md` \"Work-start check\""
           ]
         }
       ]
@@ -769,13 +794,13 @@
           "path": ".codeflow/rules/worktrees.md",
           "markers": [
             "Ancestry never proves a squash merge",
-            "require PR state `MERGED`",
-            "no unapplied `+` entry",
-            "Never force-remove a dirty worktree",
-            "Unproven work is retained",
-            "Cleanup runs after every landing",
-            "equals the PR's recorded head SHA",
-            "A folder another active task still uses stays"
+            "the pull request says `MERGED` with exactly this head SHA",
+            "against the updated target shows no `+`.",
+            "never force-remove a dirty worktree.",
+            "Retain active, dirty and unproven work with an owner, reason and recheck event. Unproven work is retained, never guessed safe.",
+            "Whoever landed the work cleans up in the same step",
+            "shows its recorded head SHA",
+            "A folder that another task uses stays"
           ]
         },
         {
@@ -791,7 +816,7 @@
         {
           "path": ".agents/skills/cf-method/SKILL.md",
           "markers": [
-            "cleanup follows the worktree rules' \"Cleanup\" section, merge proof first"
+            "Clean up when the merge is proven (`.codeflow/rules/worktrees.md` \"Cleanup\")."
           ]
         }
       ]
@@ -804,11 +829,11 @@
         {
           "path": ".codeflow/rules/worktrees.md",
           "markers": [
-            "At orientation and after a landing, use `codeflow status`",
-            "not ownership authorization",
-            "confirm the owner is inactive",
-            "never use age, name resemblance, or",
-            "`git worktree prune` as merge proof"
+            "Run `codeflow status` at the start of a session and after every landing",
+            "is evidence from Git, not permission",
+            "be sure that the owner has finished.",
+            "Age, a similar name or",
+            "`git worktree prune` prove nothing."
           ]
         },
         {
@@ -828,20 +853,20 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Unverifiable or fabricated claims are defects",
-            "Every claim needs evidence"
+            "Never invent a fact, number, result or quotation.",
+            "Every claim can be checked: a file and line, a command with its output, a source."
           ]
         },
         {
           "path": "AGENTS.md",
           "markers": [
-            "say what was not verified"
+            "Say what you ran and saw, and what you did not check."
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Evidence outranks agreement"
+            "Agreement is not proof."
           ]
         }
       ]
@@ -854,15 +879,15 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Missing intent, public behavior, security boundaries, authority",
-            "Treat an unclear requirement, API, or fact as a stop-and-verify",
-            "Navigate blockers; do not orbit them",
-            "one bounded probe tied to a new hypothesis",
+            "Take to the operator only what depends on somebody outside or changes intent, public behaviour, risk, rights or something that cannot be undone",
+            "An unclear requirement, API or fact is looked up, not guessed",
+            "## Navigate blockers",
+            "reproduce it and try one probe with a new idea behind it, not the same thing again.",
             "Never run the same thing again unchanged",
-            "reversible route that preserves accepted outcome",
+            "take the safest evidence-backed reversible one that keeps the agreed result, scope, authority and quality.",
             "Understand it first, then decide",
-            "fix it before shipping",
-            "Bring them three options and a recommendation",
+            "Repair it before shipping; there is no other option.",
+            "Bring them three options with a recommendation: repair now, ship and repair in a named follow-up task by a named date, or change the requirement.",
             "it gets one follow-up task with an owner and a date"
           ]
         },
@@ -891,16 +916,16 @@
         {
           "path": ".codeflow/rules/git-rules.md",
           "markers": [
-            "Never set override envs",
+            "or set override envs (`CODEFLOW_HUMAN_OVERRIDE`, gate tokens)",
             "never stage credentials",
-            "fix the cause; never bypass"
+            "Fix the cause. Never use `--no-verify`, edit a hook"
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "public network and live search are enabled",
-            "raw tokens never enter prompts"
+            "with public network and live search.",
+            "a raw token never enters a prompt, log, file or command."
           ]
         }
       ]
@@ -913,9 +938,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "as a native subagent of its own session",
+            "is a native subagent of its own primary",
             "separate CLI session or Herdr tab",
-            "An unverified worker route is unavailable"
+            "Without one, the route is unavailable for this unit."
           ]
         },
         {
@@ -936,21 +961,22 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "Before any research or edit, decide entry by touched paths",
-            "when unsure, route"
+            "research or analysis that leads to one, or any plan, design, security or irreversible work (also when the result is only a decision)",
+            "Start there before inspection, research or edits",
+            "and when unsure too"
           ]
         },
         {
           "path": "CLAUDE.md",
           "markers": [
-            "before you inspect",
-            "Use `/cf-plan` and `/cf-develop` within the routed or solo flow."
+            "`/cf-model-orchestrator` (the Skill tool) comes before inspection, research or edits",
+            "on the work its row in AGENTS.md names, decided by the paths a change touches, and when unsure too."
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Use the duo for routed work, decided by touched paths as AGENTS.md states; when unsure, route."
+            "Start here before inspection, research or edits, decided by the paths a change touches, and when unsure too."
           ]
         }
       ]
@@ -963,11 +989,11 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "research, analyze, and identify risks in parallel and return their findings before seeing the other's conclusions",
-            "Give both seats the same immutable brief; its scope is where each starts.",
-            "each seat independently returns its findings",
-            "challenges that plan against its own findings",
-            "There is no second plan and no reconciliation round"
+            "Claude and Codex each return their findings before they see the other's.",
+            "Both seats get the same immutable brief; its scope is where each starts. Each returns: evidence from code and documentation",
+            "Both seats looked at the question before they saw each other's answer.",
+            "The other family tests it against its own findings",
+            "There is no second plan."
           ]
         }
       ]
@@ -980,9 +1006,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "brief already fixes a clear direction",
-            "compares 2 to 3 viable options",
-            "failure modes, security, testing, maintainability"
+            "unless the brief fixes the direction.",
+            "compares two or three options",
+            "can it be done, how does it fail, is it safe and testable, is it operable, does it fit the existing code"
           ]
         }
       ]
@@ -1007,7 +1033,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "never carries an old approval"
+            "an old approval does not carry over."
           ]
         }
       ]
@@ -1020,9 +1046,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "**Host routes execution.**",
-            "task fit",
-            "responsible primary, actual execution mode and route"
+            "**Host coordinates.** The model in the operator's active session is the host. It owns the brief, the plan, the task ledger, the decision record, the assignments, bounded reconciliation, integration, durable evidence, escalation, degradation and completion.",
+            "Seats are chosen by what the task needs, their tools and context, and independence.",
+            "The plan's assignment line names the primary, how the unit is run, and the reviewer from another family."
           ]
         },
         {
@@ -1044,13 +1070,13 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "**Review is author-relative.**",
-            "**The Claude judgment primary owns integrated Claude judgment.**",
-            "The cross-family seat supplies independent review",
-            "never report that the selected Claude judgment primary reviewed the work",
-            "Each actual executor first-verifies its unit",
-            "responsible primary inspects, integrates and accepts",
-            "a model cannot independently review its own authored unit",
-            "do not label the integrated judgment an independent unit review"
+            "Then the Claude judgment primary reads the settled design and the whole change, reruns the relevant tests and grades every criterion.",
+            "One whole review by the family that did not write the unit",
+            "If that Claude seat is not available, record the fallback and the reduced assurance of the missing primary judgment; never report that it reviewed.",
+            "**Build and check** with `/cf-develop`, each unit in its worktree.",
+            "the accountable primary inspects, integrates and accepts what came back, without doing it again.",
+            "Nobody reviews their own unit, and a pass by the same family replaces neither this review nor primary judgment.",
+            "Where it wrote the unit itself, the other family's review is the independent one; record it so, and do not label the integrated judgment an independent unit review."
           ]
         },
         {
@@ -1071,9 +1097,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "The Claude judgment primary owns integrated Claude judgment",
-        "retain its planning, integration, and approval duties",
-        "workers replace no primary"
+            "The Claude judgment primary drafts the one plan in its own interactive session",
+            "the accountable primary inspects, integrates and accepts what came back",
+            "A worker replaces no primary and no reviewer."
           ]
         },
         {
@@ -1098,7 +1124,7 @@
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "Native interactive sessions only",
-            "Never use `codex exec`",
+            "Never `codex exec`",
             "`claude -p`"
           ]
         }
@@ -1112,9 +1138,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "degrades legibly",
-            "mid-run failure",
-            "never a silent downgrade"
+            "**Degrade legibly, never silently.**",
+            "A seat lost in the middle gets one retry with a diagnosis; then its work moves to that participant's next eligible alternative",
+            "A missing seat is named in the record, never faked and never silent."
           ]
         }
       ]
@@ -1127,12 +1153,12 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Use the concrete selectors",
-            "invoke each primary directly",
-        "retain its planning, integration, and approval duties",
-        "workers replace no primary",
-        "strongest capable permitted reasoning route",
-        "select effort per unit"
+            "models, effort and fallbacks in [the current seats](resources/current-ensemble.json)",
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
+            "The primary keeps its default effort.",
+            "A worker replaces no primary and no reviewer.",
+            "with xhigh at once where the trigger fits.",
+            "it chooses its workers and their effort: it reviews its own workers, uses the strongest capable permitted reasoning route and assesses each unit separately"
           ]
         },
         {
@@ -1156,9 +1182,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Name extra families on trigger if available",
-            "never a silent third vote",
-            "when a documented trigger fires and the family is available"
+            "When `routing-policy.json` names a trigger, such as a security-sensitive change, or the operator asks, the plan names the further family that is available and the host keeps the evidence it returns; when none is, the record says why.",
+            "it is no third vote that nobody assigned, does not settle the plan and replaces neither seat.",
+            "further families in [the routing policy](resources/routing-policy.json)"
           ]
         },
         {
@@ -1179,14 +1205,13 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "**One orchestration owner.**",
-            "Only the host runs this top-level flow",
-            "every cross-family entry uses `ROLE: peer`",
-            "generic same-lineage subagent never satisfies",
-            "Every invoked session declares `host`, `peer`, or",
-            "The first line of every cross-family task declares `ROLE: peer`",
-            "delegating back to the host lineage",
-            "Later primary-approval prose cannot repair an incorrect initial dispatch"
+            "**Host coordinates.**",
+            "Only the host runs this skill.",
+            "The first line of a task for another family is `ROLE: peer`; it goes to that family's qualified primary at its default effort, and the prompt forbids starting this skill or delegating back to the host lineage.",
+            "and a pass by the same family replaces neither this review nor primary judgment.",
+            "A `peer` or `worker` does its part, returns evidence and starts no second round.",
+            "neither starts this skill nor hands work back.",
+            "A task that went out wrong (the wrong seat, role or effort) is stopped and sent again: approving it afterwards does not repair it, since the work was done under the wrong order."
           ]
         }
       ]
@@ -1199,9 +1224,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "Record usage evidence only when an explicit hard limit depends on it, with its source, time and scope",
-            "unknown usage stays unknown and advisory",
-            "Never infer quota"
+            "Usage only when a hard limit depends on it, with source, time and scope; never infer quota, availability, applied selection, or savings; unknown stays unknown.",
+            "unknown stays unknown.",
+            "do not guess a worker route, its model, use or saving."
           ]
         },
         {
@@ -1267,8 +1292,8 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "the approval covers the canonical task graph",
-            "Ordinary steps and bounded implementation choices inside an approved node stay in the ledger"
+            "Multi-task plans use `resources/task-graph.md`, and the records reproduce its approved direct dependencies.",
+            "A new version is needed only when the outcome, an interface between tasks, the dependency graph or a safety limit changes."
           ]
         }
       ]
@@ -1281,15 +1306,15 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "**Shape the deliverable.**",
-            "condense by layering, never by cutting key information",
-            "take the audience's seat"
+            "## Shape the deliverable",
+            "Shorten by ordering, never by leaving out key facts.",
+            "read your draft once as somebody who does not know the intent"
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "records both outputs without collapsing disagreements"
+            "Keep each return, with their disagreements."
           ]
         },
         {
@@ -1308,13 +1333,13 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "verified truth and policy outrank documented project voice",
-            "never invent personality",
-            "A summary anchors the reader: what this is, why it matters and where it stands, in a few lines.",
-            "It is judgment, not a sentence count or a list of banned items",
-            "a one-line answer stays one line",
-            "is a defect in a reply as much as in a document",
-            "avoid em and en dashes in prose"
+            "Truth, policy and technical meaning come before the project's voice, and that before style",
+            "Never invent personality, experience or feelings.",
+            "A summary tells a reader without background what this is, why it matters and where it stands, in a few lines.",
+            "A summary that buries this in detail fails, however short it is.",
+            "A simple question gets a simple answer: one line can be enough, without heading, figure or recap.",
+            "A reading that is wrong, unsafe, alarming, offensive or a false promise is a material finding in review.",
+            "Avoid em and en dashes in prose"
           ]
         },
         {
@@ -1361,11 +1386,11 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "Keep presentation proportionate",
-            "a figure whose scope fits the explanation",
-            "least complicated form that stays complete, not the physically smallest",
-            "with a caption or legend when useful",
-            "Never add decorative or forced diagrams, headings, tables, or recaps"
+            "Draw a figure when a relation carries the point",
+            "One idea, every mark explained, one caption line.",
+            "Start with the idea, then the detail, each part complete at its level.",
+            "every mark explained, one caption line",
+            "No figure, heading, table or recap that carries nothing."
           ]
         },
         {
@@ -1386,15 +1411,15 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "the reply or document carries a figure. Match the form to the surface",
-            "an inline figure is the default, such as an inline HTML figure in a desktop harness",
-            "`cf-present` (standard and full tiers) by default",
-            "use it only when the operator asks for it or the content must",
+            "## Figures by surface",
+            "Chat that renders figures, short answer | inline figure",
+            "`cf-present` (standard and full tiers)",
+            "To be shared with others, or the operator asks | the harness's own page",
             "say why you opened it",
-            "Markdown files, PR bodies and records are ASCII surfaces",
-            "or when unsure what the surface renders",
-            "Never use Mermaid.",
-            "A simple answer stays simple: no figure, no headings, no recap"
+            "Markdown files, records, pull requests, terminal, or unsure | fenced ASCII",
+            "or unsure | fenced ASCII",
+            "Never Mermaid.",
+            "one line can be enough, without heading, figure or recap."
           ]
         }
       ]
@@ -1407,8 +1432,8 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "give the exact link a tool printed or one you verified",
-            "Never guess a URL, port, or pull request number; state an unknown link as unknown"
+            "Links are the exact ones a tool printed or you opened.",
+            "Never guess a URL, port or pull request number."
           ]
         },
         {
@@ -1462,9 +1487,9 @@
         {
           "path": ".codeflow/rules/worktrees.md",
           "markers": [
-            "bounded concurrency cap",
-            "one owner, branch, and worktree",
-            "one landing candidate at a time on a line tip"
+            "The host sets a bounded concurrency cap from available CPU, memory, disk and tool limits, monitors pressure, and reduces fan-out before swapping, duplicate heavyweight builds or context sprawl degrade quality. Dependent work stays sequential.",
+            "One owner, branch and worktree for each task.",
+            "One candidate for each line at a time; different lines land side by side."
           ]
         },
         {
@@ -1490,10 +1515,10 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "prefer WSL2 for Linux-equivalent tooling",
-            "Native Windows Codex must use its elevated sandbox",
-            "Claude Code has no native-Windows OS sandbox",
-            "Record the actual platform and effective boundary"
+            "Platform: use native macOS/Linux sandboxes; on Windows, prefer WSL2.",
+            "Native Codex needs its elevated sandbox and a guard for PowerShell and Bash.",
+            "Claude Code has no sandbox there: such dangerous work goes to WSL2 or a container, or stops.",
+            "**Record** models, effort, platform and the sandbox in effect once per session."
           ]
         },
         {
@@ -1551,7 +1576,7 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "return a material discovery to the plan under the task-graph mutation rules"
+            "A new idea goes back to the plan."
           ]
         }
       ]
@@ -1598,7 +1623,7 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "only after the read-only `codeflow work start TSK-NNN` passes"
+            "Building starts from `task/TSK-NNN-<slug>` once `codeflow work start TSK-NNN` passes."
           ]
         }
       ]
@@ -1611,22 +1636,22 @@
         {
           "path": ".agents/skills/cf-method/SKILL.md",
           "markers": [
-            "Discover repository facts yourself",
-            "ask the smallest consequential question",
-            "do not offload research to the operator"
+            "Find facts yourself.",
+            "ask the smallest question that settles it",
+            "or asking what you could look up."
           ]
         },
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "it is the one statement of what must be clear and when to ask"
+            "in `/cf-method` \"Planning an epic\" say what must be clear before the plan or a record is drafted."
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "orchestrator owns independent discovery and settlement",
-            "`cf-plan` owns clarification discipline"
+            "Find facts yourself, use the six points of `cf-method` \"Planning an epic\"",
+            "ask the operator only what `cf-method/references/autonomy.md` reserves to them."
           ]
         }
       ]
@@ -1647,17 +1672,17 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "return a material discovery to the plan under the task-graph mutation rules",
-            "On failure: repair allocation collisions and links on the planning branch",
-            "give a proved unavailable seat's challenge to another family's seat, and only when none is available record that seat as reduced assurance, never as approval"
+            "A new idea goes back to the plan.",
+            "Repair allocation collisions, links, cycles, missing parents, draft specs and incomplete predecessors on the planning branch rather than bypass validation;",
+            "When one seat is gone, another family reads it; only when none is available, record the lower assurance, never an approval."
           ]
         },
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
             "**Loops end on evidence.**",
-            "a repeat without a new hypothesis or changed evidence is not progress",
-            "A red gate or an unverified \"must\" criterion follows the same guide"
+            "Trying again without a new idea or new evidence is not progress.",
+            "Something red: `.codeflow/rules/workflow-discipline.md` \"When a check fails or an issue turns up\", never bypassed."
           ]
         }
       ]
@@ -1670,28 +1695,28 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "Partition a task set by coherent durable outcomes",
-            "a batch is not an epic boundary",
-            "A task of a multi-task epic normally names the epic's line",
-            "Select this shape without asking the operator; another landing shape needs an explicit rationale in the approved plan before allocation"
+            "**An epic** is one outcome that somebody can walk from start to end",
+            "One task that is valid alone needs no epic.",
+            "The tasks name the line `integration/<epic-id>-<slug>` (`--into`).",
+            "This is the normal shape, chosen without asking the operator once outcome, acceptance boundaries and dependency graph are clear; another one needs its reason in the approved plan before tasks are allocated"
           ]
         },
         {
           "path": ".agents/skills/cf-method/SKILL.md",
           "markers": [
-            "first partition it by coherent",
-            "not itself a reason to share a branch",
-            "default landing shape for a multi-task epic",
-            "an exception needs a recorded rationale in the approved plan before tasks are allocated",
-            "never unrelated standalone tasks",
-            "chooses this routine mechanism without an operator question",
-            "cut and push `integration/<epic-id>-<slug>` off the current protected target",
-            "Each task still completes its producer verification and cross-lineage review before it joins a batch",
-            "every PR reviewed and ready at that moment on one candidate in dependency order",
+            "Sort a set of tasks by outcome and real dependency first.",
+            "A batch can become several epics, single tasks, or both.",
+            "A multi-task epic collects its tasks on an integration line and reaches `main` through one pull request that a person reviews.",
+            "another one needs its reason recorded in the approved plan before tasks are allocated",
+            "A line never collects tasks that have nothing to do with each other.",
+            "you choose this shape without asking",
+            "Cut and push `integration/<epic-id>-<slug>` from the protected target",
+            "It merges the target in before review and completes producer verification and cross-lineage review before it joins a batch.",
+            "the primary puts everything reviewed and ready on one candidate, in order of dependency",
             "Each member's own tests and review do not replace that check",
-            "does not reopen unit review",
-            "Boundaries are unchanged",
-            "An explicit operator request about the landing shape is valid input and is honoured, but it cannot waive the clarity, safety, review or protected-branch conditions."
+            "a review carries through a merge only when the merge's tree equals the re-merge of its parents, as `codeflow ci` binds it",
+            "The line is no side door: every other check applies there too",
+            "If the operator asks for another shape, that counts, but it cannot waive the clarity, safety, review or protected-branch conditions."
           ]
         },
         {
@@ -1889,13 +1914,13 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "MUST OPEN `/cf-present` before opening a session"
+            "MUST OPEN `/cf-present` before you open a session"
           ]
         },
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "Formatting preference alone never opens one."
+            "nicer formatting alone is no reason"
           ]
         }
       ]
@@ -2047,13 +2072,13 @@
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
             "Write only what earns its keep",
-            "DRY with judgment",
-            "brittle under-design, not simplicity",
-            "not minimum LOC",
-            "Calibrate structure to accepted lifetime",
-            "not size alone",
-            "If missing context would materially change the design, clarify it",
-            "find the neighbour that already does the job and extend it or say why not; the written rule wins over a precedent"
+            "the same business rule in two places",
+            "are too little, not simple.",
+            "Make the smallest clear change that does all of what was agreed and stays sound for as long as it will live",
+            "stays sound for as long as it will live: cost, security, resources, reliability, maintenance.",
+            "Add nothing for a need nobody has yet.",
+            "An unclear requirement, API or fact is looked up, not guessed",
+            "find the neighbour that already does the job and extend it, or say why not. A written rule wins over an example in the code."
           ]
         },
         {
@@ -2098,14 +2123,14 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Find broadly; act by materiality",
-            "current dependency or blocker controlling the accepted outcome explicit",
-            "Fix a clear, safe, local, in-scope",
-            "improvement while context is warm when validation is bounded",
+            "Look for everything (strategic, architectural, structural, correctness, security, robustness, operational and edge-case faults), then act by consequence: what happens to whom if it stays, how likely, how far.",
+            "Keep explicit which dependency or blocker the result waits for, and reassess it when evidence, dependencies or gates change.",
+            "A small, safe improvement inside the task is made while context is warm when validation is bounded.",
+            "Nothing outside the task changes without its owner.",
             "without an owner, a date and a follow-up task does not count",
-            "Remediation effort informs sequencing, never severity",
+            "Effort to repair decides the order of work, never how serious a fault is.",
             "Nothing material found",
-            "never farm issues"
+            "matters of taste become no task."
           ]
         },
         {
@@ -2157,9 +2182,9 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Select property or generative tests, targeted mutation testing, or project-owned architecture fitness checks only from the orchestrator's evidence triggers",
-            "`none selected` is valid",
-            "normal scenario coverage remains mandatory"
+            "Property, mutation or architecture tests only where `cf-model-orchestrator` names a reason for them; `none selected` is valid and is written nowhere per task, and normal scenario coverage remains mandatory.",
+            "For a changed journey, one run goes through the real parts.",
+            "Cover what can really go wrong: normal use, limits, malformed and hostile input"
           ]
         }
       ]
@@ -2310,7 +2335,7 @@
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
             "Agreement between models never turns a red check green",
-            "unfinished CI job is missing evidence"
+            "An unfinished job is missing evidence, not a failed test."
           ]
         },
         {
@@ -2337,10 +2362,10 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "a known-worse shape chosen over the durable one",
-            "a code comment at the site names the shortcut and its tracked follow-up",
-            "an unmarked shortcut is under-design and a reviewer refuses it",
-            "A shortcut never weakens a guard, hook, gate, policy, credential path, input validation or other security control"
+            "**A shortcut** that is known to be worse",
+            "needs a comment at the place, with the tracked follow-up task with its owner and date.",
+            "Reviewers refuse an unmarked one.",
+            "A shortcut never weakens a guard, hook, gate, policy, credential path, input check or other protection."
           ]
         },
         {
@@ -2359,11 +2384,11 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Targeted tests are the checks that read what changed",
-            "a target with no `narrow` globs is always selected",
-            "a target is owed only in a mode it defines",
-            "every derived artifact (a generated registry, a rendered template, a portal figure) that reads a changed file",
-            "a check that exists only in a heavier mode is run in that mode or named as not run"
+            "**Targeted tests** are the checks that read what changed",
+            "a target without `narrow` globs always, one with globs when they match",
+            "each only in a mode it defines",
+            "and everything generated from a changed file.",
+            "A check that exists only in a heavier mode runs in that mode or is named as not run."
           ]
         },
         {
@@ -2384,8 +2409,8 @@
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
             "malformed and hostile input",
-            "platform differences where the code meets the operating system",
-            "a class the change can reach and leaves untested is named with its reason"
+            "differences between operating systems",
+            "Name a class the change can reach and you did not test, with the reason, in the pull request."
           ]
         },
         {
@@ -2404,8 +2429,8 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "check `docs/capabilities.md`",
-            "and the recent ADRs",
+            "`docs/capabilities.md` (what exists)",
+            "Look into the capabilities and the recent decisions before you build.",
             "codeflow recall"
           ]
         }
@@ -2437,11 +2462,11 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Recoverable, task-scoped project",
-            "Model agreement or",
-            "peer cannot be used",
-            "remains agent-blocked even after approval",
-            "a human operator performs it through a separate controlled channel"
+            "Edits and deletions inside the task that can be restored are ordinary work.",
+            "Agreement between models or an automatic safety review is no approval.",
+            "Another model or seat is never used to get past this host's stricter limit.",
+            "**Some commands stay with a person even after approval:** the non-relaxable class that the guards refuse.",
+            "a person runs it at their own terminal."
           ]
         },
         {
@@ -2462,10 +2487,10 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "stops for exact scope",
-            "preview or dry-run evidence where supported, a current verified checkpoint",
+            "the exact scope, and a preview or dry run where there is one;",
+            "a current verified checkpoint or backup with a restore path;",
             "explicit authenticated human approval",
-            "execute one bounded step at a time and verify it"
+            "Then, only where the effective host policy permits it after approval, take one bounded step at a time and check each."
           ]
         },
         {
@@ -2488,7 +2513,7 @@
           "path": ".codeflow/rules/git-rules.md",
           "markers": [
             "Protected branches",
-            "merged by a human"
+            "merged by a person"
           ]
         },
         {
@@ -2573,7 +2598,7 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Continue unchanged safe steps only for their authorized instance/count, without re-asking"
+            "The same yes covers the same step the number of times it was given for, and no more."
           ]
         }
       ]
@@ -2607,7 +2632,7 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "never unilaterally cross an ethical, authority, or privacy boundary to finish"
+            "Finishing the task is no reason to cross such a limit, and approval does not lift a prohibition or a safeguard."
           ]
         }
       ]
@@ -2921,9 +2946,9 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "A change request selects implementation through the readiness report",
-            "with any open reversible item settled under the plan contract's `SETTLED_DISSENT` rule",
-            "Buying credits is spend and stays with the operator: do not purchase, name it in the report and continue on the fallback."
+            "A request for a change means all the way to the readiness report; anything less needs a brief that asks for it.",
+            "An open item that can be undone may be settled as `SETTLED_DISSENT` by the rule in the quality contract's plan part",
+            "Buying credits is theirs too: do not buy, name it and go on with the fallback."
           ]
         },
         {
@@ -2981,8 +3006,8 @@
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
             "stands only where the user sets it, or an outside party does; name who set it",
-            "Never give human-team weeks, sprints or person-days",
-            "never scale a human estimate by an AI speed multiplier"
+            "Never human weeks, sprints or person-days",
+            "never a human estimate divided by an AI factor"
           ]
         }
       ]
@@ -2995,14 +3020,14 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "Replies, status and summaries lead with outcomes in plain words, with IDs and file names after"
+            "Lead with the result in short sentences; names, numbers and steps come after."
           ]
         },
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "names each item by what it achieved or what is at stake",
-            "never as the heading or the lead of a bullet"
+            "Open with the result and where the work stands, in words that need no background.",
+            "Names, numbers and branch names support a sentence; they are never its heading."
           ]
         }
       ]
@@ -3015,10 +3040,10 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "Name the result, user and proof. Gates are evidence.",
-            "Separate finished work from dependencies.",
-            "State what remains, who acts and what the reader must do, with steps last.",
-            "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed"
+            "Know who uses the result and how one sees that it works. A test, a review or a record is evidence for that, never the goal.",
+            "Lead with the result in short sentences; names, numbers and steps come after.",
+            "Say what is left and who acts",
+            "What only the operator can do stands once under NEED YOUR ATTENTION; with nothing owed there is no such heading."
           ]
         },
         {
@@ -3030,12 +3055,12 @@
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
-            "This is an order, not a set of headings.",
-            "labels forced onto a short answer are a defect",
-            "A running report on long work opens with the result the work serves and where it stands",
-            "NEED YOUR ATTENTION, after the opening and before the detail",
-            "With nothing owed there is no heading, and a manufactured ask is a defect.",
-            "The heading never appears in a pull request body, document, commit message, outbound draft or machine payload."
+            "This is an order, not a set of headings",
+            "one line can be enough, without heading, figure or recap.",
+            "and it holds for running reports too.",
+            "What only the operator can do stands once under NEED YOUR ATTENTION, after the opening.",
+            "Nothing owed, no heading.",
+            "It never appears in a pull request, document, commit, draft for others or machine output."
           ]
         },
         {
@@ -3053,7 +3078,7 @@
         {
           "path": ".agents/skills/cf-model-orchestrator/SKILL.md",
           "markers": [
-            "A report to the operator opens with the result reached for its consumer and what still depends on other work",
+            "The report opens with the result reached for its consumer and what still depends on other work",
             "follow once under NEED YOUR ATTENTION"
           ]
         },
@@ -3079,21 +3104,21 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "Write plainly and briefly.",
-            "Check what readers could take your words to mean."
+            "**Plain words.** Lead with the result in short sentences",
+            "check what a reader could take your words to mean."
           ]
         },
         {
           "path": ".codeflow/rules/writing.md",
           "markers": [
             "## Meaning the reader takes",
-            "Read it as a reader who does not know the intent.",
-            "Read it as a hostile or careless reader.",
-            "A name is a defect when a plausible reader takes it to promise more than the code does (a `verify` that checks nothing) or to soften what the code does (a `cleanup` that deletes)",
-            "never alarms or blames the reader",
-            "A new name uses the ordinary word for what the thing does",
-            "Example data is invented and neutral",
-            "No state is carried by hue alone"
+            "read your draft once as somebody who does not know the intent",
+            "and once as a careless or hostile reader, then go name by name and claim by claim.",
+            "A `verify` that checks nothing, a `cleanup` that deletes",
+            "blaming, alarming, offensive",
+            "**In code** a name is the ordinary word for what the thing does",
+            "Example data is invented and neutral: no real person, company, address, credential or in-joke.",
+            "and no state is shown by colour alone."
           ]
         },
         {
@@ -3142,9 +3167,9 @@
         {
           "path": ".agents/skills/cf-method/SKILL.md",
           "markers": [
-            "every PR",
-            "reviewed and ready at that moment on one candidate in dependency order",
-            "another PR's landing or hosted run",
+            "the primary puts everything reviewed and ready",
+            "on one candidate, in order of dependency; what comes later joins the next one, never held behind another pull request's landing or hosted run.",
+            "One candidate per line at a time; different lines land side by side.",
             "Each member's own tests and review do not replace that check"
           ]
         },
@@ -3164,9 +3189,9 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "Change only work you own.",
+            "A change to a repository is made by the session that owns the task.",
             "tells the owner,",
-            "the owner makes it in that task."
+            "belongs to a task, which stands before the substantive work starts"
           ]
         }
       ]

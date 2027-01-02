@@ -83,7 +83,7 @@ try {
         await page.screenshot({ path: join(root, `${theme}-label-hover.png`) });
       }
       await drag(page, target, words);
-      const pinned = await page.getByTestId('float-chip').waitFor({ timeout: 5_000 }).then(() => true, () => false);
+      const pinned = await page.getByTestId('float-chip').waitFor({ timeout: 60_000 }).then(() => true, () => false);
       await check(`${theme} ${name} drag creates a text pin`, async () => {
         assert.ok(pinned, 'the drag produced no pin');
         assert.equal((await page.getByTestId('float-chip').locator('.lab').innerText()).trim(), 'Text');

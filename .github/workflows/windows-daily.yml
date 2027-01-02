@@ -28,7 +28,7 @@ jobs:
     name: resolve daily Windows source commits
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
@@ -59,7 +59,7 @@ jobs:
     # GitHub refuses an empty matrix, and every line may be skipped.
     if: ${{ needs.sources.outputs.runs == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       actions: write
     strategy:

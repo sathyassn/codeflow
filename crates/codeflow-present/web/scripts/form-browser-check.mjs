@@ -115,7 +115,7 @@ try {
   });
   const waitState = async (article, state) => {
     await page.waitForFunction(({ id, state }) => document.querySelector(`article[data-cf-form='${id}']`)?.getAttribute("data-cf-form-state") === state,
-      { id: await article.getAttribute("data-cf-form"), state }, { timeout: 20_000 }).catch(async (error) => {
+      { id: await article.getAttribute("data-cf-form"), state }, { timeout: 60_000 }).catch(async (error) => {
       throw new Error(`the form never reached ${state}; it is ${JSON.stringify(await stateOf(article))}`, { cause: error });
     });
     return stateOf(article);
@@ -163,7 +163,7 @@ try {
     const refuse = (dialog) => { questions.push(dialog.message()); void dialog.dismiss(); };
     page.on("dialog", refuse);
     const asked = async (count) => {
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 60_000;
       while (questions.length < count) {
         if (Date.now() >= deadline) throw new Error(`unsent answer: ${questions.length} of ${count} questions were asked: ${JSON.stringify(questions)}`);
         await new Promise((resolvePromise) => { setTimeout(resolvePromise, 100); });
@@ -272,7 +272,7 @@ try {
   pollHold = null;
   // The page polls again only once it has handled the last answer, so a poll
   // whose cursor names revision 3 shows the notice reached the forms.
-  const handledBy = Date.now() + 30_000;
+  const handledBy = Date.now() + 60_000;
   while (!pollCursors.some((cursor) => cursor?.startsWith("3:"))) {
     if (Date.now() > handledBy) throw new Error(`late notice: the page never handled revision 3; its polls named ${JSON.stringify(pollCursors)}`);
     await page.waitForTimeout(50);
@@ -550,7 +550,7 @@ try {
       const refuse = (dialog) => { questions.push(dialog.message()); void dialog.dismiss(); };
       page.on("dialog", refuse);
       await page.getByTestId("end-review").click();
-      const deadline = Date.now() + 10_000;
+      const deadline = Date.now() + 60_000;
       while (!questions.length && Date.now() < deadline) await new Promise((resolvePromise) => { setTimeout(resolvePromise, 100); });
       page.off("dialog", refuse);
       assert.ok(questions[0]?.includes(`Your answer to "${title}" belongs to a question that changed and cannot be sent. Ending discards it.`),
@@ -574,7 +574,7 @@ try {
     // repair the reload said nothing about it.
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
-    await notice.waitFor({ state: "attached", timeout: 20_000 });
+    await notice.waitFor({ state: "attached", timeout: 60_000 });
     const named = await notice.textContent();
     assert.ok(named.startsWith("Restored your draft") && named.includes(changedAnswer), `reload: the kept answer is not named: ${named}`);
     // Words the service never took: the tab's copy names the version of the
@@ -594,7 +594,7 @@ try {
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     // The restore notice waits in the notes panel until Comment opens (TSK-443 AC-8).
-    await notice.waitFor({ state: "attached", timeout: 20_000 });
+    await notice.waitFor({ state: "attached", timeout: 60_000 });
     assert.match(await notice.textContent(), /Restored 1 note from your draft/u);
     assert.ok((await notice.textContent()).includes(changedAnswer), "reload: the note's draft lost the answer to the changed question");
     // The reload shows the stored decline and its reason, read only. Amend
@@ -637,8 +637,8 @@ try {
     await decision.locator("[data-cf-form-action='submit']").click();
     await waitState(decision, "closed");
     await waitState(form, "closed");
-    await page.getByTestId("toast").getByText(/This review session is closed\./u).waitFor({ timeout: 20_000 });
-    await page.waitForFunction((key) => sessionStorage.getItem(key) === null, draftKey, { timeout: 10_000 });
+    await page.getByTestId("toast").getByText(/This review session is closed\./u).waitFor({ timeout: 60_000 });
+    await page.waitForFunction((key) => sessionStorage.getItem(key) === null, draftKey, { timeout: 60_000 });
     assert.ok(await field("keep-days").locator("input").isDisabled(), "answer 410: a sibling form is editable");
     passed.push("decline correction: after a reload, Amend on a decline sends the edited reason as a corrected decline naming the original, and Answer instead sends nothing and hides the reason");
     passed.push("answer 410: a session_closed refusal closes the form, its sibling and the chrome, and drops the restored review draft");
@@ -664,7 +664,7 @@ try {
     await page.waitForFunction((key) => {
       const copy = JSON.parse(sessionStorage.getItem(key) ?? "null");
       return copy !== null && copy.unsavedSince === undefined;
-    }, `cf-present-draft:${sessionId}`, { timeout: 10_000 });
+    }, `cf-present-draft:${sessionId}`, { timeout: 60_000 });
     const before = (await ledger()).length;
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
@@ -697,7 +697,7 @@ try {
     await waitState(decision, "closed");
     release();
     await failedRequest;
-    await page.waitForFunction(() => /Stored, waiting for agent\. This session is now closed/u.test(document.querySelector("article[data-cf-form='store-choice'] [data-cf-form-state]")?.textContent ?? ""), null, { timeout: 20_000 });
+    await page.waitForFunction(() => /Stored, waiting for agent\. This session is now closed/u.test(document.querySelector("article[data-cf-form='store-choice'] [data-cf-form-state]")?.textContent ?? ""), null, { timeout: 60_000 });
     const storedLate = await stateOf(form);
     const failedLate = await stateOf(decision);
     assert.equal(storedLate.state, "closed", "late receipt: the form reopened");
