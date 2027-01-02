@@ -5,7 +5,7 @@
 //! produce select processes by name or pattern, so one such command can end
 //! the builds, test runs, harness sessions and seats of every other session
 //! of that account. This classifier finds such a command so exec-guard can
-//! refuse it at the level of `security.process_kill` (default `block`).
+//! refuse it at the level of `security.process_kill` (default `warn`).
 //!
 //! These forms stay allowed, because each names one process the session can
 //! know it started, or ends nothing:

@@ -31,6 +31,7 @@ pub mod light_paths;
 pub mod line_adoption;
 pub mod line_drift;
 pub mod outcome;
+pub(crate) mod own_work;
 pub mod readiness;
 pub mod record_match;
 #[cfg(test)]

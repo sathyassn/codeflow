@@ -157,10 +157,11 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     // (1) The second window only looks: the first one still writes.
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     if (!(await second.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("From the first window."))) throw new Error("the looking window does not show the saved draft");
+    if (await first.getByTestId("other-window").count()) throw new Error("showing a second window made the first read-only");
     await saveNote(first, "Still the first window.");
     await waitSaved(first);
     if (await first.getByTestId("other-window").count()) throw new Error("opening a second window took the writing from the first");
@@ -175,11 +176,26 @@ try {
     if (session(id).status !== "active") throw new Error("the review was ended from a window that does not write");
     if (!await second.getByTestId("submit-all").isDisabled()) throw new Error("the looking window can send");
 
-    // Edit here in the second window; the first turns read-only at its next save.
+    // Edit here in the second window; the first turns read-only at its next
+    // save. That save waits until the note is written, and its question every
+    // 20 seconds gets no answer, or it could turn read-only before.
+    await first.route("**/app/api/draft/writer", (route) => route.abort());
+    const holdFirstSave = boundedHold("the first window's save");
+    await first.route("**/app/api/draft/save", async (route) => {
+      await holdFirstSave.wait();
+      await route.continue();
+    });
     await second.getByTestId("edit-here").click();
     await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
-    await saveNote(first, "Only in the first window.");
+    try {
+      await saveNote(first, "Only in the first window.");
+    } finally {
+      holdFirstSave.release();
+    }
+    holdFirstSave.assertNotExpired();
     await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.unroute("**/app/api/draft/writer");
+    await first.unroute("**/app/api/draft/save");
     if (!(await first.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Only in the first window."))) throw new Error("the read-only window lost its words");
     if (await first.locator("#cf-review-instruction").getAttribute("readonly") === null) throw new Error("the summary can still be changed in the read-only window");
     await delay(1_000);
@@ -268,6 +284,79 @@ try {
     await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
     await first.getByTestId("edit-here").click();
     await first.getByTestId("not-saved-here").filter({ hasText: "Removed note: Failed, then removed." }).waitFor({ timeout: 10_000 });
+  });
+
+  // Before the repair Edit here kept only the text of an unsaved note, and
+  // not even that when a saved note had the same text.
+  await runCase("Edit here keeps an unsaved note whole beside a saved one with the same text", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Same words.");
+    await waitSaved(first);
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Same words.");
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.close();
+    await first.unroute("**/app/api/draft/save");
+    await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("not-saved-here").filter({ hasText: "Note: Same words." }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("undo-remove").click();
+    await until(async () => await first.getByTestId("note-row").count() === 2, 10_000, "the note to come back beside the other");
+    await waitSaved(first);
+    const notes = (await serviceDraft(id))?.notes ?? [];
+    if (notes.length !== 2 || notes[0].client_id === notes[1].client_id) throw new Error(`the draft does not hold both notes: ${notes.map((note) => note.client_id)}`);
+    if (!notes.every((note) => note.excerpt?.image && note.region_selector)) throw new Error("a note lost its picture or its place");
+  });
+
+  // Before the repair the answer "already sent" also cleared what was
+  // written after the draft it names.
+  await runCase("a review found to be stored leaves what was written since", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "Sent once.");
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await waitSaved(page);
+    let answerLost = false;
+    await page.route("**/app/api/reviews", async (route) => {
+      await route.fetch();
+      await route.abort();
+      answerLost = true;
+    });
+    await page.getByTestId("submit-all").click();
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await until(() => answerLost, 10_000, "the answer to be lost");
+    await page.unroute("**/app/api/reviews");
+    const holdSave = boundedHold("the save of the sent words");
+    let held = false;
+    await page.route("**/app/api/draft/save", async (route) => {
+      if (!held && JSON.parse(route.request().postData() ?? "{}").send_id) {
+        held = true;
+        await holdSave.wait();
+      }
+      await route.continue();
+    });
+    const summary = page.locator("#cf-review-instruction");
+    try {
+      // Changed and changed back: the draft holds exactly the sent words again.
+      await summary.fill("x");
+      await summary.fill("");
+      await until(() => held, 10_000, "the save of the sent words");
+      await summary.fill("Written after the send.");
+    } finally {
+      holdSave.release();
+    }
+    await until(async () => await page.getByTestId("note-row").filter({ hasText: "Sent once." }).count() === 0, 10_000, "the sent note to go");
+    holdSave.assertNotExpired();
+    await waitSaved(page);
+    if (await summary.inputValue() !== "Written after the send.") throw new Error("the new summary was cleared with the sent review");
+    const kept = await serviceDraft(id);
+    if (kept?.instruction !== "Written after the send." || kept.notes.length) throw new Error(`the draft is not what was written since: ${JSON.stringify(kept)}`);
   });
 
   // (E3) Before the repair Submit sent the review even when saving its
@@ -419,12 +508,15 @@ try {
     await saveNote(page, "Sent once.");
     await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
     await waitSaved(page);
+    let answerLost = false;
     await page.route("**/app/api/reviews", async (route) => {
       await route.fetch();
       await route.abort();
+      answerLost = true;
     });
     await page.getByTestId("submit-all").click();
     await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length === 1, 10_000, "the review to be stored");
+    await until(() => answerLost, 10_000, "the answer to be lost");
     await page.unroute("**/app/api/reviews");
     await delay(1_000);
     const kept = await serviceDraft(id);
@@ -463,8 +555,113 @@ try {
     }
   });
 
-  // (6) Before the repair a form answer whose save failed was gone after a
-  // reload: the tab's copy left form answers out.
+  // (6) A form answer whose save failed comes back through the service's
+  // draft, which the page saves as it goes. While the save fails, browser
+  // storage holds the note and none of the answers or reasons (SPC-014),
+  // also after Edit here listed an answer among the unsaved words.
+  await runCase("no form answer enters browser storage", async () => {
+    const id = open(await formsDocument());
+    const page = await reviewPage();
+    await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    const form = page.locator("article[data-cf-form='store-choice']");
+    await form.locator("[data-cf-field='contact'] input").fill("typed@example.org");
+    await form.locator("[data-cf-field='home'] [data-cf-rationale-input]").fill("Typed reason.");
+    const decision = page.locator("article[data-cf-form='d-scope']");
+    await decision.locator("[data-cf-form-action='decline']").click();
+    await decision.locator("[data-cf-decline-reason]").fill("Typed decline.");
+    await saveNote(page, "A note beside the answers.");
+    const check = async (where) => {
+      const kept = await page.evaluate(() => JSON.stringify(Object.entries(sessionStorage)));
+      if (!kept.includes("A note beside the answers.")) throw new Error(`${where}: the tab's copy lost the note`);
+      for (const text of ["typed@example.org", "Typed reason.", "Typed decline."]) {
+        if (kept.includes(text)) throw new Error(`${where}: browser storage holds "${text}"`);
+      }
+    };
+    await check("while the save fails");
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(page);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.close();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await page.getByTestId("edit-here").click();
+    await page.getByTestId("not-saved-here").filter({ hasText: "typed@example.org" }).waitFor({ timeout: 10_000 });
+    await check("after Edit here");
+  });
+
+  // Before the repair the receipt of one form dropped the answer another
+  // form was still sending, and its failure did not save it again.
+  await runCase("an answer whose send fails after another form's receipt comes back after a reload", async () => {
+    const id = open(await formsDocument());
+    const page = await reviewPage();
+    // The notes panel stays closed: while it is open, a press on a form pins a
+    // note there, and in this window size the panel covers the form.
+    const form = page.locator("article[data-cf-form='store-choice']");
+    const decision = page.locator("article[data-cf-form='d-scope']");
+    const kept = async () => Object.keys((await serviceDraft(id))?.forms ?? {}).map((key) => key.split(":")[0]).sort().join();
+    const holdAnswer = boundedHold("the first form's answer");
+    await page.route("**/app/api/answers", async (route) => {
+      if (JSON.parse(route.request().postData() ?? "{}").form_id !== "store-choice") return route.continue();
+      await holdAnswer.wait();
+      return route.abort("connectionreset");
+    });
+    try {
+      await form.locator("[data-cf-field='home'] input[value='local']").check();
+      await form.locator("[data-cf-field='keep-days'] input").fill("45");
+      await decision.locator("input[value='a']").check();
+      await until(async () => await kept() === "d-scope,store-choice", 10_000, "both answers in the draft");
+      await form.locator("[data-cf-form-action='submit']").click();
+      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='submitting']").waitFor({ timeout: 10_000 });
+      await decision.locator("[data-cf-form-action='submit']").click();
+      await page.locator("article[data-cf-form='d-scope'][data-cf-form-state='stored']").waitFor({ timeout: 10_000 });
+      await until(async () => !(await kept()).includes("d-scope"), 10_000, "the stored answer to leave the draft");
+      if (await kept() !== "store-choice") throw new Error("the draft lost the answer on its way");
+    } finally {
+      holdAnswer.release();
+    }
+    await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='failed']").waitFor({ timeout: 10_000 });
+    holdAnswer.assertNotExpired();
+    // Longer than the pause before a save.
+    await delay(1_000);
+    if (await kept() !== "store-choice") throw new Error("the draft lost the answer whose send failed");
+    await page.reload({ timeout: EVENT_TIMEOUT_MS });
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
+    await until(async () => await form.locator("[data-cf-field='keep-days'] input").inputValue() === "45", 10_000, "the failed answer to come back");
+  });
+
+  // Before the repair the draft that loaded late replaced what the reviewer
+  // had typed in a form meanwhile.
+  await runCase("a form answer typed while the draft loads stays", async () => {
+    const id = open(await formsDocument());
+    const page = await reviewPage();
+    await openNotes(page);
+    const field = (name) => page.locator(`article[data-cf-form='store-choice'] [data-cf-field='${name}'] input`);
+    await field("keep-days").fill("45");
+    await field("contact").fill("saved@example.org");
+    await waitSaved(page);
+    const holdLoad = boundedHold("the draft load");
+    await page.route("**/app/api/draft/load", async (route) => {
+      await holdLoad.wait();
+      await route.continue();
+    });
+    try {
+      await page.reload({ waitUntil: "domcontentloaded", timeout: EVENT_TIMEOUT_MS });
+      await page.locator("article[data-cf-form='store-choice'][data-cf-form-state='editing']").waitFor({ timeout: 10_000 });
+      await field("keep-days").fill("60");
+    } finally {
+      holdLoad.release();
+    }
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
+    await until(async () => await field("contact").inputValue() === "saved@example.org", 10_000, "the saved entry beside it");
+    if (await field("keep-days").inputValue() !== "60") throw new Error("the older saved answer replaced the typed one");
+    await openNotes(page);
+    await waitSaved(page);
+    const kept = Object.values((await serviceDraft(id))?.forms ?? {})[0]?.values;
+    if (kept?.["keep-days"] !== 60 || kept?.contact !== "saved@example.org") throw new Error(`the draft does not hold both entries: ${JSON.stringify(kept)}`);
+  });
+
   await runCase("a form answer whose save failed comes back after a reload", async () => {
     open(await formsDocument());
     const page = await reviewPage();
@@ -653,7 +850,7 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     const secondSaves = [];
     second.on("request", (req) => {
@@ -680,15 +877,16 @@ try {
     await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    let refused = 0;
+    let typed = false;
     await second.route("**/app/api/draft/load", async (route) => {
-      if (refused++ === 0) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
+      if (!typed) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
       else await route.continue();
     });
     await second.reload({ timeout: EVENT_TIMEOUT_MS });
     await second.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: EVENT_TIMEOUT_MS });
     await openNotes(second);
     await saveNote(second, "Typed in second window.");
+    typed = true;
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 15_000 });
     await first.close();
     // Wait for one read-only retry probe after the first window closed.
@@ -1162,7 +1360,7 @@ try {
     await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await openNotes(second);
+    await openLookingNotes(second);
     await second.getByTestId("edit-here").click();
     await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
     await saveNote(second, "Saved by the second window.");
@@ -1388,10 +1586,20 @@ async function openNotes(page) {
   const dock = page.getByTestId("notes-dock");
   if ((await dock.getAttribute("data-open")) !== "true") {
     await page.locator("#cf-comment-toggle").click();
+    await page.locator("#cf-feedback-panel[data-open='true']").waitFor({ timeout: 10_000 });
   }
   if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") {
     await page.getByTestId("notes-expand").click();
   }
+}
+
+// Opens the notes of a window that only looks, once its draft is loaded: the
+// page then holds the notice, in the closed panel. Before that the panel opens
+// folded and unfolds with the load, and a press on "Show notes" at that moment
+// folds it again. Callers still require the notice to be visible.
+async function openLookingNotes(page) {
+  await page.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ state: "attached", timeout: 20_000 });
+  await openNotes(page);
 }
 
 async function saveNote(page, body) {

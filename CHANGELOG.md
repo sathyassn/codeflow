@@ -319,6 +319,42 @@ defaults to blocking in new projects while existing projects keep theirs.
   folder when it has files to move aside.
 
 <!-- codeflow:release-impact patch -->
+- **Known in 4.4.0, planned for 4.4.1.** `codeflow goal show --json` and
+  `codeflow goal check --json` print invalid JSON when a text they show holds
+  an invisible character, such as the joiner in some emoji. The board
+  counts a complete, clean full run that recorded no result per target. When
+  the task's own record holds an approving review of the newest commit, the
+  board can still show the task as ready to merge although a reviewer on
+  GitHub asks for changes; the request on GitHub is what counts. The
+  board parts of cf-ui show Done or Merged for a merge whose commit or time is
+  not valid, and do not check the source it names. A question of cf-ui on a
+  live page shows Saved before the service has confirmed the answer. When a
+  page made with cf-ui opens at an address with a broken fragment, such as
+  `#50%`, its filters and buttons do not work. A review sent while any unsent
+  draft of its page is saved can pass the storage limit of the project, also
+  when that draft holds other words. In a review page, a text you deleted can
+  come back when the save failed and you reload. Leaving a form field after
+  typing starts a second save that is not needed; if the review closes at that
+  moment, the page may say that the draft is not saved although the service
+  has every word. A second window that opens while another one writes
+  says so only when the notes are open, and a press on the document starts no
+  note there and gives no reason.
+  `bundle.py` and `theme_css.py --out` of cf-ui write over an existing output
+  file, and `new.py` can overwrite a file that another program makes in the
+  same moment. When two
+  commands change the same record in the same moment, one change can be lost.
+  A file saved in the last moment before `codeflow work release` or
+  `codeflow integrate` resets a worktree can be overwritten, and
+  `codeflow integrate` can overwrite an ignored file whose name begins with a
+  line break. These last three are the same in 4.3.1.
+  One squash commit that holds two tasks' files counts for the task it names
+  last, so the board and closure check can show that task as landed from the
+  other task's files; look at the task's own commits before closing.
+  An earlier commit that names no task counts for the task whose branch it
+  stands on, so the board, closure check and `work settle` can show that task
+  as landed from those files; look at the task's own commits before closing.
+
+<!-- codeflow:release-impact patch -->
 - **Before changing a name, guide or skill, find the tests that refer to it.**
   Run them before merging the change into another branch. If a build is
   unavailable, list the tests in the handover and wait for them to pass.
@@ -390,6 +426,26 @@ defaults to blocking in new projects while existing projects keep theirs.
   home line or re-binding across an older shared base.
 
 ### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow work start`'s question and `codeflow status` no longer write the Git
+  index.** libgit2 2.0 updates the index on a status read by default; both reads now
+  turn that off, so a read-only question leaves `.git` unchanged and a git command
+  running beside it does not meet a held `index.lock`.
+
+<!-- codeflow:release-impact patch -->
+- **A file name that is not UTF-8 is shown as its bytes (`\xff`) in the refusal log
+  and the readiness list.** The messages showed a replacement character before.
+
+<!-- codeflow:release-impact patch -->
+- **The cf-ui scripts run on Windows when their output is piped.** They printed a check
+  mark that the Windows encoding for a pipe cannot hold, and stopped. Projects that use
+  cf-ui get the four changed scripts at their next `codeflow update`.
+
+<!-- codeflow:release-impact patch -->
+- **A presentation lock held by another process on Windows counts as in use.**
+  Such a lock no longer ends retention, clearing, the service lease or the clean-up
+  of staged files in an error; retention keeps the draft.
 
 <!-- codeflow:release-impact patch -->
 - **A task whose request was squashed can be closed.** The acceptance
@@ -512,6 +568,32 @@ defaults to blocking in new projects while existing projects keep theirs.
   cannot remove, and dropping a file whose `.new` proposal is still open keeps
   your file and the proposal, named in the output, instead of stopping the
   update.
+
+<!-- codeflow:release-impact patch -->
+- **Last repairs before 4.4.0.** From the records and local test runs, the
+  board counts only an approving review and a full test of a clean folder; a
+  rejected review or a test with uncommitted changes no longer leads to
+  `ready_to_merge: yes`. An approval on GitHub does not count while another
+  reviewer still asks for changes, or when GitHub's list of reviews was not
+  read in full. A task stays open when GitHub gives no answer about
+  its pull request. `codeflow ci` without a range keeps a declared line as its
+  base while that line has commits that the default branch does not hold. In
+  a review page, form answers are kept only in the private draft of the review
+  and not in the storage of the browser; an answer that is being sent stays in
+  the draft until its own receipt arrives; what you type in a form while the
+  saved draft is loading is kept, but a field that you typed in and then
+  emptied again can be filled with the older saved value. When a review turns out to be stored
+  already, only the words that were sent and the notes that stood in Undo with
+  them are cleared; a summary or note written since then stays. `Edit here`
+  keeps every unsaved note with its place, and with its picture while the
+  window still holds it, also when another note has the same text; Undo brings
+  it back. A summary you wrote in this window stays in the copy the tab keeps
+  after `Edit here`, also when the saved draft holds a form answer. After a reload the page says that your draft was restored also when
+  it holds only form answers, and names an answer whose question has changed.
+  The page check of cf-ui also looks at style attributes, and
+  `bundle.py` refuses a file from outside the folder of the page and the look
+  folder. The look folder is the one the script finds itself or the one you
+  give with `--look`, never one that only the page names.
 
 ### Security
 

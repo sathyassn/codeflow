@@ -6,6 +6,10 @@ A theme file holds only what it changes. Everything else comes from .codeflow/ui
 """
 import json, os, re, sys
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True

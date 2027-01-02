@@ -6,6 +6,10 @@ A theme file holds only what it changes. Everything else comes from assets/theme
 """
 import json, os, re, sys
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, '..', 'assets', 'themes', 'clear.json')
 # These roles are the raw values of a theme. depth.css derives the final --cf- roles from them.

@@ -296,6 +296,16 @@ fn keep_earliest(slot: &mut Option<(u64, String)>, secs: u64, timestamp: &str) {
     }
 }
 
+/// The message for a refusal file whose name is not UTF-8. Each invalid byte
+/// is shown escaped (`\xff`), so the reader can find the file.
+fn name_not_utf8(name: &std::ffi::OsStr) -> String {
+    format!(
+        "{}/{} has a name that is not UTF-8, so its refusals cannot be read",
+        files::REFUSALS,
+        crate::git::GitName::from_os_str(name).display()
+    )
+}
+
 /// Read the refusals ledger under `ledger_dir`.
 ///
 /// Reads both the base file (`refusals/refusals.jsonl`) and any session
@@ -331,11 +341,7 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
                 .as_encoded_bytes()
                 .starts_with(files::REFUSALS.as_bytes())
             {
-                return Err(LedgerError::Corrupt(format!(
-                    "{}/{} has a name that is not UTF-8, so its refusals cannot be read",
-                    files::REFUSALS,
-                    crate::git::name::display_path(Path::new(&name))
-                )));
+                return Err(LedgerError::Corrupt(name_not_utf8(&name)));
             }
             continue;
         };
@@ -618,6 +624,17 @@ mod tests {
             panic!("a refusal file that cannot be read by name must stop the read");
         };
         assert!(message.contains("refusals-ses-\\xff.jsonl"), "{message}");
+    }
+
+    /// The message alone, so it is tested where no such file can be created.
+    #[cfg(unix)]
+    #[test]
+    fn the_message_shows_the_bytes_of_a_name_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(
+            name_not_utf8(std::ffi::OsStr::from_bytes(b"refusals-ses-\xff.jsonl")),
+            "refusals/refusals-ses-\\xff.jsonl has a name that is not UTF-8, so its refusals cannot be read"
+        );
     }
 
     #[test]

@@ -177,7 +177,7 @@ struct PrNode {
     merged: bool,
     created_at: Option<String>,
     merge_commit: Option<OidNode>,
-    latest_reviews: Nodes<ReviewNode>,
+    latest_reviews: Reviews,
     commits: Nodes<CommitNode>,
 }
 #[derive(Deserialize)]
@@ -188,12 +188,58 @@ struct OidNode {
 struct Nodes<T> {
     nodes: Vec<T>,
 }
+/// Each reviewer's current review of a request, and how many there are.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Reviews {
+    #[serde(default)]
+    total_count: Option<usize>,
+    nodes: Vec<ReviewNode>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReviewNode {
     state: String,
     commit: Option<OidNode>,
+    #[serde(default)]
     submitted_at: Option<String>,
+    #[serde(default)]
+    author: Option<Creator>,
+}
+
+impl Reviews {
+    /// Whether every review was read; a missing count is not complete.
+    fn complete(&self) -> bool {
+        self.total_count == Some(self.nodes.len())
+    }
+
+    /// Whether a reviewer still wants changes, or one not read may.
+    /// `latestReviews` returns each reviewer's current state on the request; an
+    /// unresolved `CHANGES_REQUESTED` on an earlier commit still blocks on the
+    /// host until that reviewer approves or the review is dismissed.
+    fn changes_requested(&self) -> bool {
+        !self.complete()
+            || self
+                .nodes
+                .iter()
+                .any(|review| review.state == "CHANGES_REQUESTED")
+    }
+
+    /// The commit and time of the newest approving review that names a
+    /// commit; `None` while changes are requested.
+    fn approval(&self) -> Option<(String, Option<String>)> {
+        if self.changes_requested() {
+            return None;
+        }
+        self.nodes
+            .iter()
+            .filter(|review| review.state == "APPROVED")
+            .filter_map(|review| {
+                let commit = review.commit.as_ref()?;
+                Some((commit.oid.clone(), review.submitted_at.clone()))
+            })
+            .next_back()
+    }
 }
 #[derive(Deserialize)]
 struct CommitNode {
@@ -403,7 +449,7 @@ struct MainRepo {
     object: Option<RollupHolder>,
 }
 
-const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
+const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { totalCount nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
 
 /// The newest 100 commits of one pull request, with their parent counts.
 const FIX_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit { oid parents { totalCount } } } } } } }";
@@ -516,7 +562,7 @@ struct ClosurePr {
     merge_commit: Option<OidNode>,
     head_ref_oid: String,
     body: String,
-    latest_reviews: ClosureReviews,
+    latest_reviews: Reviews,
     commits: Nodes<ClosureCommitNode>,
 }
 
@@ -530,20 +576,6 @@ struct ClosureCommitNode {
 struct ClosureCommit {
     oid: String,
     status_check_rollup: Option<Rollup>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClosureReviews {
-    total_count: usize,
-    nodes: Vec<ClosureReview>,
-}
-
-#[derive(Deserialize)]
-struct ClosureReview {
-    state: String,
-    commit: Option<OidNode>,
-    author: Option<Creator>,
 }
 
 const CLOSURE_PR_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged mergeCommit { oid } headRefOid body latestReviews(first: 100) { totalCount nodes { state commit { oid } author { login } } } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } } }";
@@ -584,32 +616,19 @@ pub fn closure_checks(
         let reviews_heading =
             crate::hooks::adoption::mapped_sections(&policy.git, &["Reviews".to_string()])
                 .remove(0);
-        answer
-            .data
-            .and_then(|data| data.repository)
-            .and_then(|repo| repo.pull_request)
-            .filter(|pr| {
-                pr.merged
-                    && pr
-                        .merge_commit
-                        .as_ref()
-                        .is_some_and(|oid| oid.oid == landing)
-            })
-            .map(|pr| {
-                let green = verdict(
-                    pr.commits
-                        .nodes
-                        .first()
-                        .filter(|node| node.commit.oid == pr.head_ref_oid)
-                        .and_then(|node| node.commit.status_check_rollup.as_ref()),
-                )
-                .and_then(|answer| {
-                    answer.ok_or_else(|| {
-                        format!("the host shows no {check} test at the request head")
-                    })
-                });
-                closure_request_from_pr(pr, reviews_heading, green)
-            })
+        carrying_request(answer, number, landing)?.map(|pr| {
+            let green = verdict(
+                pr.commits
+                    .nodes
+                    .first()
+                    .filter(|node| node.commit.oid == pr.head_ref_oid)
+                    .and_then(|node| node.commit.status_check_rollup.as_ref()),
+            )
+            .and_then(|answer| {
+                answer.ok_or_else(|| format!("the host shows no {check} test at the request head"))
+            });
+            closure_request_from_pr(pr, reviews_heading, green)
+        })
     } else {
         None
     };
@@ -620,22 +639,39 @@ pub fn closure_checks(
     })
 }
 
+/// The request `number` when it carried `landing`; `None` when the host
+/// answers that it did not.
+///
+/// # Errors
+/// The answer does not hold the request, or the commit it was merged as.
+fn carrying_request(
+    answer: Page<ClosureData>,
+    number: u64,
+    landing: &str,
+) -> Result<Option<ClosurePr>, String> {
+    let pr = answer
+        .data
+        .and_then(|data| data.repository)
+        .and_then(|repo| repo.pull_request)
+        .ok_or_else(|| {
+            format!("the host gave no answer about pull request #{number}, so its reviews are not known")
+        })?;
+    if !pr.merged {
+        return Ok(None);
+    }
+    let merged_as = pr.merge_commit.as_ref().ok_or_else(|| {
+        format!("the host does not say as which commit pull request #{number} was merged")
+    })?;
+    Ok((merged_as.oid == landing).then_some(pr))
+}
+
 fn closure_request_from_pr(
     pr: ClosurePr,
     reviews_heading: String,
     green: Result<(), String>,
 ) -> ClosureRequest {
-    let reviews_complete = pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
-    // `latestReviews` returns each reviewer's current state on the request; an
-    // unresolved `CHANGES_REQUESTED` on an earlier commit still blocks on the
-    // host until that reviewer approves or the review is dismissed.
-    let changes_requested = !reviews_complete
-        || pr
-            .latest_reviews
-            .nodes
-            .iter()
-            .any(|review| review.state == "CHANGES_REQUESTED");
-    let approvals = if reviews_complete {
+    let changes_requested = pr.latest_reviews.changes_requested();
+    let approvals = if pr.latest_reviews.complete() {
         pr.latest_reviews
             .nodes
             .into_iter()
@@ -756,18 +792,7 @@ impl BoardHost for GhBoardHost {
                 .ok_or("the host answer has no repository")?;
             answer.repository = repo.name_with_owner;
             for node in repo.pull_requests.nodes {
-                // The newest approving review that names a commit.
-                let approval = node
-                    .latest_reviews
-                    .nodes
-                    .iter()
-                    .filter(|r| r.state == "APPROVED")
-                    .filter_map(|r| {
-                        r.commit
-                            .as_ref()
-                            .map(|c| (c.oid.clone(), r.submitted_at.clone()))
-                    })
-                    .next_back();
+                let approval = node.latest_reviews.approval();
                 let checks = named(
                     node.commits
                         .nodes
@@ -1003,13 +1028,14 @@ pub fn apply_to_tasks(
         let Some(input) = tasks.get_mut(&id) else {
             continue;
         };
-        apply_merge(input, &prs, index);
+        apply_merge(&id, input, &prs, index);
         apply_approval(input, &prs);
         apply_full_test(input, &prs, answer.full_test_check.as_deref());
     }
 }
 
 fn apply_merge(
+    task: &str,
     input: &mut TaskInput,
     prs: &[&HostPr],
     index: Option<(&git2::Repository, &MergeIndex)>,
@@ -1017,6 +1043,13 @@ fn apply_merge(
     if matches!(input.lookup, Lookup::Found(_)) {
         return;
     }
+    let lookup_records_only = matches!(
+        input.lookup,
+        Lookup::NotProven {
+            key: ReasonKey::RecordsMerge,
+            ..
+        }
+    );
     let mut behind = None;
     for pr in prs.iter().filter(|pr| pr.merged) {
         let Some(commit) = pr.merge_commit.as_deref() else {
@@ -1033,15 +1066,43 @@ fn apply_merge(
         });
         match landing {
             Some((repo, oid, mut found)) => {
-                // The same check of the work as offline: a merge that
-                // changes only records proves nothing.
-                match super::merge::changes_only_records(repo, oid) {
-                    Ok(false) => {
+                // The same check of the work as offline: judge the task's own
+                // branch tip (the merge's second parent) with the shared rule,
+                // and never turn a `RecordsMerge` lookup back into `Found`.
+                let own_work = repo.find_commit(oid).and_then(|commit| {
+                    let parents = crate::workgraph::history::parents(repo, &commit)?;
+                    match parents.as_slice() {
+                        [] => crate::workgraph::own_work::task_head_changes_outside_records(
+                            repo,
+                            task,
+                            oid,
+                            &[],
+                        ),
+                        [first] => crate::workgraph::own_work::task_head_changes_outside_records(
+                            repo,
+                            task,
+                            oid,
+                            &[*first],
+                        ),
+                        [first, second] => {
+                            crate::workgraph::own_work::task_head_changes_outside_records(
+                                repo,
+                                task,
+                                *second,
+                                &[*first],
+                            )
+                        }
+                        _ => Ok(false),
+                    }
+                });
+                match own_work {
+                    Ok(true) if !lookup_records_only => {
                         found.pr = Some(pr.number);
                         input.lookup = Lookup::Found(found);
                         return;
                     }
-                    Ok(true) => {
+                    Ok(true) => {}
+                    Ok(false) => {
                         input.lookup = Lookup::NotProven {
                             key: ReasonKey::RecordsMerge,
                             detail: format!(
@@ -1454,7 +1515,7 @@ mod tests {
             merge_commit: Some(A.to_string()),
             ..open(7, "task/TSK-1-x", B, None, None)
         };
-        apply_merge(&mut task, &[&merged], None);
+        apply_merge("TSK-1", &mut task, &[&merged], None);
         assert!(matches!(task.lookup, Lookup::Unknown(_)));
     }
 
@@ -1470,6 +1531,70 @@ mod tests {
             applied.pull_requests.missing.unwrap().key,
             ReasonKey::HostFailed
         );
+    }
+
+    /// The approval the board takes from the reviews `nodes` of a request.
+    fn approval_of(total: &str, nodes: &str) -> Option<(String, Option<String>)> {
+        let reviews: Reviews =
+            serde_json::from_str(&format!(r#"{{{total} "nodes": [{nodes}]}}"#)).unwrap();
+        reviews.approval()
+    }
+
+    const APPROVES: &str = r#"{"state": "APPROVED", "commit": {"oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "submittedAt": "2026-12-26T10:00:00Z"}"#;
+
+    #[test]
+    fn a_plain_host_approval_counts() {
+        assert_eq!(
+            approval_of(r#""totalCount": 1,"#, APPROVES),
+            Some((A.to_string(), Some("2026-12-26T10:00:00Z".to_string())))
+        );
+    }
+
+    #[test]
+    fn a_host_approval_beside_requested_changes_does_not_count() {
+        let wants = r#"{"state": "CHANGES_REQUESTED", "commit": null, "submittedAt": null}"#;
+        for nodes in [
+            format!("{wants}, {APPROVES}"),
+            format!("{APPROVES}, {wants}"),
+        ] {
+            assert_eq!(approval_of(r#""totalCount": 2,"#, &nodes), None);
+        }
+    }
+
+    #[test]
+    fn a_host_approval_in_an_incomplete_list_of_reviews_does_not_count() {
+        assert_eq!(approval_of(r#""totalCount": 21,"#, APPROVES), None);
+        // A missing count is not complete, so the query has to ask for it.
+        assert_eq!(approval_of("", APPROVES), None);
+        assert!(PR_QUERY.contains("latestReviews(first: 20) { totalCount nodes"));
+    }
+
+    #[test]
+    fn a_missing_answer_about_a_known_request_is_an_error() {
+        let read = |text: &str| carrying_request(parse_answer(text).unwrap(), 7, A);
+        let request = |merged: bool, commit: &str| {
+            format!(
+                r#"{{"data": {{"repository": {{"pullRequest": {{
+                    "merged": {merged}, "mergeCommit": {commit}, "headRefOid": "{B}", "body": "",
+                    "latestReviews": {{"totalCount": 0, "nodes": []}}, "commits": {{"nodes": []}}
+                }}}}}}}}"#
+            )
+        };
+        for missing in [
+            r#"{"data": null, "errors": [{"message": "x"}]}"#.to_string(),
+            r#"{"data": {"repository": null}}"#.to_string(),
+            r#"{"data": {"repository": {"pullRequest": null}}}"#.to_string(),
+            request(true, "null"),
+        ] {
+            let error = read(&missing).err().expect(&missing);
+            assert!(error.contains("#7"), "{error}");
+        }
+        // The host answers, and the request did not carry this landing.
+        assert!(read(&request(false, "null")).unwrap().is_none());
+        let other = format!(r#"{{"oid": "{B}"}}"#);
+        assert!(read(&request(true, &other)).unwrap().is_none());
+        let landed = format!(r#"{{"oid": "{A}"}}"#);
+        assert!(read(&request(true, &landed)).unwrap().is_some());
     }
 
     #[test]

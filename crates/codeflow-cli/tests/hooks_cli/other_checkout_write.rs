@@ -519,6 +519,12 @@ fn an_unreadable_registration_refuses_with_its_reason() {
     assert!(err.contains("worktree registration"), "{err}");
 }
 
+/// `path` as the refusal shows it, with only the platform's separator. The
+/// fixture joins names with `/`, which a plain display keeps on Windows.
+fn shown(path: &Path) -> String {
+    path.components().collect::<PathBuf>().display().to_string()
+}
+
 /// The refusal names the own folder, the target and the way through, and the
 /// guards pass both the command it prints and the edit it recommends.
 #[test]
@@ -528,9 +534,9 @@ fn the_refusal_names_a_way_that_passes() {
     let out = f.write(&f.w, &target);
     let err = String::from_utf8_lossy(&out.stderr);
     for part in [
-        format!("`{}`", f.w.display()),
-        format!("`{}`", f.x.display()),
-        format!("`{}`", target.display()),
+        format!("`{}`", shown(&f.w)),
+        format!("`{}`", shown(&f.x)),
+        format!("`{}`", shown(&target)),
         "session started in that folder".to_string(),
         "`git worktree list`".to_string(),
     ] {
@@ -573,10 +579,10 @@ fn the_refusal_names_the_same_file_in_the_own_folder() {
         let parts = [
             format!(
                 "the file edit of `{}` lands in `{}`",
-                target.display(),
-                other.display()
+                shown(&target),
+                shown(other)
             ),
-            format!("the same file there is `{}`", same.display()),
+            format!("the same file there is `{}`", shown(&same)),
         ];
         if out.status.code() != Some(2) {
             missing.push(format!("{}: not refused: {err}", target.display()));
@@ -682,5 +688,122 @@ fn an_input_that_cannot_be_read_refuses() {
             verdicts.0.push(format!("should refuse: {case}: {out:?}"));
         }
     }
+    verdicts.check();
+}
+
+#[test]
+fn nested_invalid_head_refuses_at_block() {
+    let f = Fixture::new();
+    let bad_head = f.root.join("nested-bad-head");
+    std::fs::create_dir(&bad_head).unwrap();
+    git(&bad_head, &["init", "-b", "main"]);
+    std::fs::write(bad_head.join(".git/HEAD"), "not a valid head\n").unwrap();
+    let out = f.write(&f.root, &bad_head.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "malformed HEAD in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("HEAD"),
+        "{err}"
+    );
+    std::fs::remove_file(bad_head.join(".git/HEAD")).unwrap();
+    let missing = f.write(&f.root, &bad_head.join("README.md"));
+    let missing_err = String::from_utf8_lossy(&missing.stderr);
+    assert_eq!(
+        missing.status.code(),
+        Some(2),
+        "missing HEAD in nested marker must refuse at block: {missing:?}"
+    );
+    assert!(
+        missing_err.contains("cannot inspect edit target"),
+        "{missing_err}"
+    );
+}
+
+#[test]
+fn nested_unreadable_config_refuses_at_block() {
+    let f = Fixture::new();
+    let bad_config = f.root.join("nested-bad-config");
+    std::fs::create_dir(&bad_config).unwrap();
+    git(&bad_config, &["init", "-b", "main"]);
+    std::fs::remove_file(bad_config.join(".git/config")).unwrap();
+    std::fs::create_dir(bad_config.join(".git/config")).unwrap();
+    let out = f.write(&f.root, &bad_config.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "unreadable config in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("repository configuration"),
+        "{err}"
+    );
+}
+
+#[test]
+fn nested_mismatched_registration_refuses_at_block() {
+    let f = Fixture::new();
+    let mismatch = f.root.join("nested-mismatch");
+    git(
+        &f.foreign,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "task/mismatch",
+            &shell_path(&mismatch),
+        ],
+    );
+    std::fs::write(
+        f.foreign.join(".git/worktrees/nested-mismatch/gitdir"),
+        format!("{}\n", shell_path(&f.scratch.join(".git"))),
+    )
+    .unwrap();
+    let out = f.write(&f.root, &mismatch.join("README.md"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "mismatched registration in nested marker must refuse at block: {out:?}"
+    );
+    assert!(
+        err.contains("cannot inspect edit target") && err.contains("registration"),
+        "{err}"
+    );
+}
+
+#[test]
+fn normal_linked_worktree_and_submodule_still_work_with_nested_check() {
+    let f = Fixture::new();
+    let source = shell_path(&f.foreign);
+    git(
+        &f.w,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            &source,
+            "sub",
+        ],
+    );
+    let mut verdicts = Verdicts::default();
+    verdicts.passes(
+        "normal worktree own",
+        &f.write(&f.w, &f.w.join("README.md")),
+    );
+    verdicts.refused(
+        "normal worktree other",
+        &f.write(&f.root, &f.w.join("README.md")),
+    );
+    verdicts.passes("submodule own", &f.write(&f.w, &f.w.join("sub/README.md")));
+    verdicts.refused(
+        "submodule other",
+        &f.write(&f.root, &f.w.join("sub/README.md")),
+    );
     verdicts.check();
 }

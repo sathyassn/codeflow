@@ -7,6 +7,10 @@ Without --assets the page uses the assets of this skill. In a repository name yo
 """
 import os, re, sys
 
+if __name__ == '__main__':  # piped output on Windows is cp1252, which has no ✓
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(encoding='utf-8', errors='replace')
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
@@ -44,7 +48,12 @@ def main(a):
     open(a[1], 'w', encoding='utf8').write(s)
     print(f'✓ {a[1]}, {len(re.findall(r"{{", s))} slots to fill')
     if not name.endswith('.txt'):
-        print(f'Next  python3 -I {os.path.relpath(os.path.join(HERE, "check.py"))} {a[1]}')
+        tool = os.path.join(HERE, 'check.py')
+        try:
+            tool = os.path.relpath(tool)
+        except ValueError:  # on Windows there is no relative path to another drive
+            pass
+        print(f'Next  python3 -I {tool} {a[1]}')
     return 0
 
 

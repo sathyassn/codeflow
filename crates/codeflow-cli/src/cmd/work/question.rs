@@ -765,7 +765,10 @@ fn judge_folder_changes(j: &mut Judged, repo: &Repository) {
         .include_untracked(true)
         .recurse_untracked_dirs(false)
         .include_ignored(false)
-        .exclude_submodules(true);
+        .exclude_submodules(true)
+        // Unset, libgit2 2.0 rewrites the index when a file's recorded time
+        // is out of date; the question must write nothing.
+        .update_index(false);
     let files = match repo.statuses(Some(&mut options)) {
         Ok(statuses) => Some(
             statuses

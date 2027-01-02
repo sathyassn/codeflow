@@ -389,9 +389,33 @@ impl MergeIndex {
         witness: Option<Oid>,
     ) -> Result<(), git2::Error> {
         // The work is the matched commit when the landing brought it in,
-        // else the landing itself.
+        // else the landing itself. Judge the task's own branch tip (second
+        // parent for a 2-parent merge) with the shared rule.
         let work = witness.unwrap_or(self.landings[position].commit);
-        if changes_only_records(repo, work)? {
+        let work_obj = repo.find_commit(work)?;
+        let work_parents = history::parents(repo, &work_obj)?;
+        let has_own_work = match work_parents.as_slice() {
+            [] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                work,
+                &[],
+            )?,
+            [first] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                work,
+                &[*first],
+            )?,
+            [first, second] => crate::workgraph::own_work::task_head_changes_outside_records(
+                repo,
+                task,
+                *second,
+                &[*first],
+            )?,
+            _ => false,
+        };
+        if !has_own_work {
             if self.by_task.contains_key(task) {
                 return Ok(());
             }
@@ -506,6 +530,40 @@ impl MergeIndex {
         Some(self.merge_at(*self.brought_by.get(&oid)?, found_by, None))
     }
 
+    /// Whether the matched commit `oid` (brought in at `position` by `landing`)
+    /// proves no work outside `project-management/`.
+    ///
+    /// Walks `oid`'s own first-parent chain while staying inside the commits
+    /// brought by `landing` (stopping at `main`'s first-parent history, an
+    /// earlier landing, or a strict ancestor squashed for another task). Merge
+    /// commits on that chain are skipped, because a branch tip that merged an
+    /// integration line or `main` carries the other parent's product files in
+    /// its first-parent diff. Returns `Ok(true)` (`records_merge`) unless a
+    /// non-merge commit on that chain changes a file outside
+    /// `project-management/`, or `landing` itself changes only records.
+    fn work_only_records(
+        &self,
+        repo: &Repository,
+        task: &str,
+        oid: Oid,
+        position: usize,
+        landing: Oid,
+    ) -> Result<bool, git2::Error> {
+        if changes_only_records(repo, landing)? {
+            return Ok(true);
+        }
+        let has_work = crate::workgraph::own_work::task_branch_changes_outside_records(
+            repo,
+            task,
+            oid,
+            |current, _| {
+                Ok(self.first_parent.contains(&current)
+                    || self.brought_by.get(&current) != Some(&position))
+            },
+        )?;
+        Ok(!has_work)
+    }
+
     /// The merge of a task, trying the subject rules, then the branch head,
     /// then the reviewed commit. `reviewed` must come from the task record
     /// on the commit of `main` read, never from a branch. A landing that a
@@ -549,7 +607,7 @@ impl MergeIndex {
                 ));
                 continue;
             }
-            match changes_only_records(repo, landing) {
+            match self.work_only_records(repo, task, oid, position, landing) {
                 Ok(true) => {
                     why_not = Some((
                         ReasonKey::RecordsMerge,

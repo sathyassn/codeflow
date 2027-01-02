@@ -24,10 +24,23 @@ use codeflow_core::scaffold::{
 const PUBLIC_THEMES: [&str; 5] = ["almanac", "clear", "console", "ember", "mulberry"];
 
 fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repo root resolves")
+    plain_path(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .expect("repo root resolves"),
+    )
+}
+
+/// `canonicalize` on Windows gives a `\\?\D:\...` path, in which `/` does not
+/// separate folders. The scripts join with `/`, so they get `D:\...`.
+fn plain_path(path: PathBuf) -> PathBuf {
+    let plain = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| !rest.starts_with(r"UNC\"))
+        .map(PathBuf::from);
+    plain.unwrap_or(path)
 }
 
 fn full_skill_dir() -> PathBuf {
@@ -838,6 +851,74 @@ fn cf_ui_scaffold_install_and_finish_test() {
         ("agents", ".agents/skills/cf-ui/SKILL.md"),
     ] {
         run_agent_finish_journey(&repo, agent_label, pointer_rel);
+    }
+}
+
+/// Windows gives piped Python output the code page cp1252, which has no check
+/// mark. `PYTHONIOENCODING` stands in for it here, so the scripts run without
+/// `-I`, which would ignore the variable.
+#[test]
+fn cf_ui_scripts_print_into_a_pipe_that_is_not_utf8() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let skill = tmp.path().join(".codeflow/ui/cf-ui");
+    let look = tmp.path().join(".codeflow/ui/look");
+    copy_tree(&small_skill_dir(), &skill);
+    copy_tree(&ui_look_dir(), &look);
+    let scripts = skill.join("scripts");
+    let page = tmp.path().join("page.html");
+    let one_file = tmp.path().join("one-file.html");
+    let css = tmp.path().join("theme.css");
+    let theme = look.join("themes/clear.json");
+
+    // `check.py` refuses the new page, because its slots are still open.
+    let runs: [(PathBuf, Vec<&std::ffi::OsStr>, i32, &str); 5] = [
+        (
+            scripts.join("new.py"),
+            vec!["status".as_ref(), page.as_ref()],
+            0,
+            "✓",
+        ),
+        (scripts.join("check.py"), vec![page.as_ref()], 1, "✕"),
+        (
+            scripts.join("bundle.py"),
+            vec![page.as_ref(), one_file.as_ref()],
+            0,
+            "✓",
+        ),
+        (
+            scripts.join("theme_css.py"),
+            vec![theme.as_ref(), "--out".as_ref(), css.as_ref()],
+            0,
+            "✓",
+        ),
+        (
+            full_skill_dir().join("scripts/test_check.py"),
+            Vec::new(),
+            0,
+            "✓",
+        ),
+    ];
+    for (script, args, code, sign) in runs {
+        let out = Command::new("python3")
+            .arg("-B")
+            .arg(&script)
+            .args(args)
+            .env("PYTHONIOENCODING", "cp1252")
+            .output()
+            .expect("python3 runs a cf-ui script");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{} under cp1252:\n{stdout}\n{}",
+            script.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout.contains(sign),
+            "{} must print {sign} as UTF-8:\n{stdout}",
+            script.display()
+        );
     }
 }
 

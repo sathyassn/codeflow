@@ -567,17 +567,36 @@ try {
   // chrome, which drops the restored review draft.
   {
     const draftKey = `cf-present-draft:${sessionId}`;
-    await page.evaluate((key) => sessionStorage.setItem(key, JSON.stringify({
+    const title = (await form.locator(".cf-form__title").innerText()).trim();
+    const notice = page.getByTestId("restore-notice");
+    const changedAnswer = `Your answer to "${title}" belongs to a question that changed: `;
+    // The draft holds only the answer to the changed question. Before the
+    // repair the reload said nothing about it.
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await notice.waitFor({ state: "attached", timeout: 20_000 });
+    const named = await notice.textContent();
+    assert.ok(named.startsWith("Restored your draft") && named.includes(changedAnswer), `reload: the kept answer is not named: ${named}`);
+    // Words the service never took: the tab's copy names the version of the
+    // service's draft it is newer than. A copy without it counts as saved.
+    const version = await page.evaluate(async () => {
+      const reply = await fetch("/app/api/draft/load", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: "{}" });
+      return (await reply.json()).version;
+    });
+    assert.ok(version > 0, `reload: the service holds no draft: ${version}`);
+    await page.evaluate(({ key, unsavedSince }) => sessionStorage.setItem(key, JSON.stringify({
+      unsavedSince,
       revision: 4,
       notes: [{ client_id: "restored-note", block_id: "store-choice", block_label: "Where should answers live?", kind: "comment", body: "A review note kept across the reload.", target_summary: "Where should answers live?" }],
       verdict: "approve_with_notes",
       instruction: "",
-    })), draftKey);
+    })), { key: draftKey, unsavedSince: version });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     // The restore notice waits in the notes panel until Comment opens (TSK-443 AC-8).
-    await page.getByTestId("restore-notice").waitFor({ state: "attached", timeout: 20_000 });
-    assert.match(await page.getByTestId("restore-notice").textContent(), /Restored 1 note from your draft/u);
+    await notice.waitFor({ state: "attached", timeout: 20_000 });
+    assert.match(await notice.textContent(), /Restored 1 note from your draft/u);
+    assert.ok((await notice.textContent()).includes(changedAnswer), "reload: the note's draft lost the answer to the changed question");
     // The reload shows the stored decline and its reason, read only. Amend
     // corrects the decline: the reason is editable and the main action sends
     // it as a decline naming the original. Answering instead is its own
@@ -634,9 +653,18 @@ try {
     await field("keep-days").locator("input").fill("5");
     await field("channels").locator("input[value='rail']").check();
     await field("contact").locator("input").fill("reviewer@example.org");
-    await decision.locator("[data-cf-form-action='amend']").click();
-    await decision.locator("[data-cf-form-action='submit']").click();
-    await decision.locator("input[value='a']").check();
+    // The correction refused above was never stored, so the draft kept it.
+    await waitState(decision, "editing");
+    assert.ok(await decision.locator("input[value='a']").isChecked(), "after the 410: the refused correction did not come back");
+    // Leaving the last field is a change too and saves the draft again. It is
+    // left here, not with Submit, so the session does not close during that
+    // save: the page keeps its copy until the service confirms every word.
+    // The copy loses its mark then.
+    await field("contact").locator("input").blur();
+    await page.waitForFunction((key) => {
+      const copy = JSON.parse(sessionStorage.getItem(key) ?? "null");
+      return copy !== null && copy.unsavedSince === undefined;
+    }, `cf-present-draft:${sessionId}`, { timeout: 10_000 });
     const before = (await ledger()).length;
     let release;
     const gate = new Promise((resolve) => { release = resolve; });

@@ -60,6 +60,16 @@
   ]
  },
  {
+  "rule": "outside",
+  "why": "a picture from another address in a style attribute",
+  "change": [
+   [
+    "<main class=\"cfc-main\">",
+    "<main class=\"cfc-main\" style=\"background-image:url('https://example.com/a.png')\">"
+   ]
+  ]
+ },
+ {
   "rule": "colour",
   "why": "a literal colour in a style",
   "change": [

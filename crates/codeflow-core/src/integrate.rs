@@ -1474,7 +1474,9 @@ mod tests {
         git(dir.path(), &["rm", "-q", "report.txt"]);
         git(dir.path(), &["commit", "-m", "feat: drop the report"]);
         git(dir.path(), &["checkout", "main"]);
-        write_test_config(dir.path(), "echo generated > report.txt; exit 1");
+        // `&&` works in both sh and cmd.exe. After a `;`, cmd.exe would echo
+        // the rest as text and the gate would pass.
+        write_test_config(dir.path(), "echo generated> report.txt && exit 1");
         let before = branch_oid(dir.path(), "main");
 
         let err = integrate(dir.path(), "feat/x", "main").unwrap_err();
@@ -1486,9 +1488,12 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains("report.txt"), "{text}");
         assert!(text.contains("next step: move"), "{text}");
+        // cmd.exe ends the line with CRLF.
         assert_eq!(
-            fs::read_to_string(dir.path().join("report.txt")).unwrap(),
-            "generated\n"
+            fs::read_to_string(dir.path().join("report.txt"))
+                .unwrap()
+                .trim_end(),
+            "generated"
         );
         assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
     }

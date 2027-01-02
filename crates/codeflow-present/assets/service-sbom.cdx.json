@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-D7NGUXZH.js.br",
-      "name": "service/app-D7NGUXZH.js.br",
+      "bom-ref": "service/app-EDVQ3DQ3.js.br",
+      "name": "service/app-EDVQ3DQ3.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "6aabc240b337ae0102098a5cc31960e1314d3595d737a42ec698253e81fba4c6"
+          "content": "275facb71cd5f0e44ac5f8b9a648010d174d5822a43927f651d2b01b30d1ba47"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-D7NGUXZH.js.gz",
-      "name": "service/app-D7NGUXZH.js.gz",
+      "bom-ref": "service/app-EDVQ3DQ3.js.gz",
+      "name": "service/app-EDVQ3DQ3.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "4245a217449fda37a8c0baa7952a1b7f90b776cc8bd204fbf00a260a7b0318a1"
+          "content": "e244b90482e6b1f5393d748a91e477d9c7048ec3f9f2f31c50865fbe9152403f"
         }
       ]
     },

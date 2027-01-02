@@ -150,11 +150,17 @@ impl Fixture {
 
     /// [`Self::full_run`], with its run.json written at `seconds`.
     fn full_run_at(&self, run: &str, revision: Oid, passed: bool, seconds: u64) {
+        self.full_run_with(run, revision, passed, true, seconds);
+    }
+
+    /// [`Self::full_run_at`], in a working tree that was `clean` or not.
+    fn full_run_with(&self, run: &str, revision: Oid, passed: bool, clean: bool, seconds: u64) {
         let dir: PathBuf = export::gate_runs_dir(self.root(), self.home.path()).join(run);
         std::fs::create_dir_all(&dir).unwrap();
         let value = serde_json::json!({
             "schema_version": 2, "run_id": run, "revision": revision.to_string(),
-            "mode": "full", "passed": passed, "complete": true, "outcomes": [],
+            "mode": "full", "passed": passed, "complete": true, "clean": clean,
+            "outcomes": [],
         });
         let path = dir.join("run.json");
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
@@ -414,6 +420,51 @@ fn a_review_and_a_full_test_under_a_records_only_closeout_make_it_ready() {
 }
 
 #[test]
+fn a_full_test_with_uncommitted_changes_does_not_count_for_the_commit() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_with("run-1", work, true, false, FIXTURE_TIME);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_ne!(serde_json::to_value(t.ready_to_merge.value).unwrap(), "yes");
+    assert_eq!(
+        t.facts.last_full_test.value.as_ref().unwrap().result,
+        TestResult::Incomplete
+    );
+}
+
+/// A review that rejects the head is no approval, alone or beside an
+/// approval of the same commit, also when the checkout's record approves.
+#[test]
+fn a_rejected_review_of_the_head_is_no_approval() {
+    for (beside_an_approval, checkout_approves) in [(false, false), (true, false), (false, true)] {
+        let fx = Fixture::new();
+        let (main_tip, work, _) = reviewed_branch(&fx, "TSK-8", false);
+        let approved = acceptance(&work.to_string());
+        let rejected = approved.replace("verdict: approved", "verdict: rejected");
+        let closeout = if beside_an_approval {
+            format!("{approved}\n{rejected}")
+        } else {
+            rejected
+        };
+        let path = "project-management/tasks/TSK-8.md";
+        fx.write("src.txt", "work\n");
+        fx.write(path, &task_record("TSK-8", "complete", None, &closeout));
+        let head = fx.commit(&[work], "docs(records): review TSK-8");
+        fx.branch("task/TSK-8-x", head);
+        fx.main_at(main_tip);
+        if checkout_approves {
+            fx.write(path, &task_record("TSK-8", "todo", None, &approved));
+        }
+        fx.full_run("run-1", work, true);
+        let board = fx.export();
+        let t = task(&board, "TSK-8");
+        assert!(t.facts.approved_commit.value.is_none());
+        assert_ne!(serde_json::to_value(t.ready_to_merge.value).unwrap(), "yes");
+    }
+}
+
+#[test]
 fn a_full_test_written_after_as_of_does_not_make_it_ready() {
     let fx = Fixture::new();
     let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
@@ -567,6 +618,100 @@ fn a_run_record_that_is_a_link_is_never_read() {
     assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
     let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
     assert!(text.contains("cannot be read"), "{text}");
+}
+
+#[test]
+fn a_newer_failed_run_in_an_earlier_named_folder_hides_no_older_green_run() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    // Random UUID folders do not sort in write-time order: the older green
+    // run's folder name sorts after the newer failed run's folder name.
+    fx.full_run_at("ffff-older-green", work, true, FIXTURE_TIME - 60);
+    fx.full_run_at("0000-newer-red", work, false, FIXTURE_TIME - 30);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_eq!(t.ready_to_merge.value, doc::YesNo::No);
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let test = t.facts.last_full_test.value.as_ref().unwrap();
+    assert_eq!(test.run, "0000-newer-red");
+    assert_eq!(test.result, TestResult::Failed);
+}
+
+#[test]
+fn a_newer_failed_main_run_in_an_earlier_named_folder_breaks_test_proof() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/goal.md",
+        "---\nstatement: \"Keep tests green.\"\nfinished_when:\n  - id: unit-green\n    text: \"Unit tests pass.\"\n    proven_by: [\"test:unit\"]\ndeliveries:\n  - id: unit\n    outcome: \"Green unit target.\"\n    priority: high\n    scope: []\n    proven_by: [\"test:unit\"]\n---\n",
+    );
+    let main_tip = fx.commit(&[start], "docs(goal): add test proof");
+    fx.main_at(main_tip);
+
+    let write_main_run = |folder: &str, passed: bool, seconds: u64| {
+        let state = if passed { "passed" } else { "failed" };
+        let value = serde_json::json!({
+            "schema_version": 2,
+            "run_id": folder,
+            "revision": main_tip.to_string(),
+            "mode": "full",
+            "passed": passed,
+            "complete": true,
+            "clean": true,
+            "outcomes": [{"name": "unit", "state": state}],
+        });
+        raw_run(&fx, folder, &serde_json::to_vec(&value).unwrap(), seconds);
+    };
+    write_main_run("ffff-older-green", true, FIXTURE_TIME - 60);
+    write_main_run("0000-newer-red", false, FIXTURE_TIME - 30);
+
+    let board = fx.export();
+    let goal = board.goal.value.as_ref().expect("goal present");
+    assert_eq!(
+        goal.deliveries[0].state.value,
+        State::InProgress,
+        "newer red run on main must beat older green run in a later-sorting folder: {:?}",
+        goal.deliveries[0].state
+    );
+}
+
+#[test]
+fn two_runs_with_the_same_write_time_leave_the_test_unknown() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("0000-run-red", work, false, FIXTURE_TIME - 30);
+    fx.full_run_at("ffff-run-green", work, true, FIXTURE_TIME - 30);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_eq!(t.ready_to_merge.value, doc::YesNo::Unknown);
+    assert_eq!(state(&board, "TSK-8"), State::Unknown);
+    let missing = t
+        .facts
+        .last_full_test
+        .missing
+        .as_ref()
+        .expect("tied runs leave last_full_test missing");
+    assert_eq!(missing.key, ReasonKey::NoFullTest);
+    assert!(
+        missing.detail.contains("same write time"),
+        "{}",
+        missing.detail
+    );
+}
+
+#[test]
+fn a_newer_green_run_in_an_earlier_named_folder_beats_an_older_red_run() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("ffff-older-red", work, false, FIXTURE_TIME - 60);
+    fx.full_run_at("0000-newer-green", work, true, FIXTURE_TIME - 30);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_eq!(t.ready_to_merge.value, doc::YesNo::Yes);
+    assert_eq!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let test = t.facts.last_full_test.value.as_ref().unwrap();
+    assert_eq!(test.run, "0000-newer-green");
+    assert_eq!(test.result, TestResult::Passed);
 }
 
 /// A reviewed branch whose closeout changes, beside the task's own record,

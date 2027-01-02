@@ -1857,6 +1857,7 @@ fn move_aside(
     if expected.is_empty() {
         return Ok(aside);
     }
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -3472,7 +3473,10 @@ fn extended_attribute_names(path: &Path) -> Result<Vec<String>, String> {
     }
 }
 
+/// Reads no attributes on this platform. The `Result` matches the function
+/// above, which can fail.
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[allow(clippy::unnecessary_wraps)]
 fn extended_attribute_names(_path: &Path) -> Result<Vec<String>, String> {
     Ok(Vec::new())
 }
@@ -3967,10 +3971,12 @@ mod tests {
 
         let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
 
-        assert!(
-            error.contains("project-management/tasks (a file or link where a folder belongs)"),
-            "{error}"
+        // The message shows the folder with the platform's separator.
+        let named = format!(
+            "project-management{}tasks (a file or link where a folder belongs)",
+            std::path::MAIN_SEPARATOR
         );
+        assert!(error.contains(&named), "{named} missing: {error}");
         assert!(!error.contains("TSK-001.md"), "{error}");
     }
 
