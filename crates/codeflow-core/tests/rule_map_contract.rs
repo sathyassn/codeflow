@@ -512,14 +512,12 @@ fn referenced_rules_keep_the_review_fallback_and_batch_recovery() {
         .contains("Effort to repair decides the order of work, never how serious a fault is."));
     assert!(discipline
         .contains("A fault in privacy or security, or one that loses data, holds the merge"));
-    assert!(discipline.contains("Before a merge to `main`, run the full test on the exact version merged;"));
+    assert!(discipline
+        .contains("Before a merge to `main`, run the full test on the exact version merged;"));
     let git_rules = normalized(&read(&repo_root().join("assets/base/rules/git-rules.md")));
-    assert!(git_rules.contains(
-        "The candidate, the combined version itself, is checked before the line moves:"
-    ));
-    assert!(git_rules.contains(
-        "Each member's own tests and review do not replace that check."
-    ));
+    assert!(git_rules
+        .contains("The candidate, the combined version itself, is checked before the line moves:"));
+    assert!(git_rules.contains("Each member's own tests and review do not replace that check."));
     assert!(git_rules.contains(
         "A red candidate: a task leaves it, with those that depend on it, only when evidence shows that it caused the failure."
     ));
@@ -535,9 +533,9 @@ fn the_route_rule_leads_the_map_and_claude_states_its_gate_first() {
             "{tier}: the routing row is not first in the moment table"
         );
         assert!(
-            moments[0]
-                .action
-                .starts_with("Start there before inspection, research or edits, and when unsure too:"),
+            moments[0].action.starts_with(
+                "Start there before inspection, research or edits, and when unsure too:"
+            ),
             "{tier}: the first moment row is not the routing imperative: {}",
             moments[0].action
         );
@@ -1315,12 +1313,7 @@ fn multi_session_map_routes_cleanup_reviews_and_handoffs() {
                 Some("Review verdicts"),
                 "Judge each criterion with evidence",
             ),
-            (
-                "review",
-                "cf-reviewer",
-                None,
-                "Include standing reviews",
-            ),
+            ("review", "cf-reviewer", None, "Include standing reviews"),
         ] {
             let moment = moments.iter().find(|moment| moment.key == key).unwrap();
             assert!(

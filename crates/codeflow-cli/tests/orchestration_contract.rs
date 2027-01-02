@@ -1154,14 +1154,12 @@ fn responsible_autonomy_has_detailed_quality_and_security_owners() {
     }
 
     let discipline = normalize_whitespace(&read("assets/base/rules/workflow-discipline.md"));
-    for required in
-        ["The same yes covers the same step the number of times it was given for, and no more."]
-    {
-        assert!(
-            discipline.contains(required),
-            "workflow discipline lost responsible-autonomy duty: {required}"
-        );
-    }
+    let required =
+        "The same yes covers the same step the number of times it was given for, and no more.";
+    assert!(
+        discipline.contains(required),
+        "workflow discipline lost responsible-autonomy duty: {required}"
+    );
 
     for required in [
         "necessary and authorized before it reaches a provider/tool",

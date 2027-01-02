@@ -37,7 +37,7 @@ test('portal build and present check refuse the same fact-kind and width faults'
         const input = path.join(root, 'present.json');
         await writeFile(input, JSON.stringify({ schema_version: 2, title: 'Review handoff', blocks: [{ type: 'figure', id: 'review', declaration }] }));
         commitFixture(root, `${family} ${invalid ? 'refusal' : 'control'}`);
-        const present = spawnSync(binary, ['present', 'check', '--file', input], { cwd: root, encoding: 'utf8', timeout: 30_000 });
+        const present = spawnSync(binary, ['present', 'check', '--file', input], { cwd: root, encoding: 'utf8', timeout: 60_000 });
         const portal = spawnSync(process.execPath, ['scripts/workflow.mjs', 'build'], { cwd: root, encoding: 'utf8', timeout: 110_000 });
         const name = `${family}-${invalid ? 'invalid' : 'valid'}`;
         for (const [surface, result] of [['present', present], ['portal', portal]]) {

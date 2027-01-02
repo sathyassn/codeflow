@@ -5086,6 +5086,9 @@ fn prompt_reminder_follows_the_fixture_corpus() {
                     "When you report or hand off:"
                 }
                 "status" => "When you report status or summarize work:",
+                "explanation" if stdout.contains("When you explain something complex:") => {
+                    "When you explain something complex:"
+                }
                 "explanation" if stdout.contains("When you show something complex:") => {
                     "When you show something complex:"
                 }

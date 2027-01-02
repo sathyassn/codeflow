@@ -15,17 +15,17 @@ worktrees, never in a sibling folder.
 The root checkout stays on its root branch and takes no task work. That is the
 default branch, unless `git.root_branch` in `.codeflow/policy.json` names
 another. Change it only for an umbrella repository (workspace mode), whose
-root is a working checkout: by convention `{{WORKSPACE_ROOT_BRANCH}}`, set up
+root is a working checkout: by convention `integration/workspace`, set up
 with `codeflow init --workspace`.
 
 In an umbrella:
 
-- **Its own files:** a small edit is a commit on `{{WORKSPACE_ROOT_BRANCH}}`
+- **Its own files:** a small edit is a commit on `integration/workspace`
   at the root checkout. Larger or parallel work uses a short-lived branch in
   the umbrella's own `.worktrees/<slug>`, cut from the root branch and merged
   back with `codeflow integrate`.
 - **Its `main`:** without a remote, the operator moves it forward at a
-  milestone with `codeflow integrate {{WORKSPACE_ROOT_BRANCH}} --into main`;
+  milestone with `codeflow integrate integration/workspace --into main`;
   agents never do. With a remote, the root branch is pushed and a change into
   `main` is a pull request that a person merges.
 - **A nested repository** has its own flow: a worktree under its own

@@ -464,6 +464,7 @@ fn agents_byte_efficiency_cannot_delete_semantic_duties() {
 
 /// TSK-127 moved the doctrine one hop away: the same references at every
 /// tier, and the orchestrator row's doctrine into its owning skill.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn referenced_doctrine_keeps_every_moved_duty() {
     let root = repo_root();
@@ -3208,20 +3209,23 @@ fn installed_contract_carries_the_outcome_first_kernel() {
     let clauses = [
         (
             "result before gates",
-            "Name the result, user and proof. Gates are evidence.",
+            "A test, a review or a record is evidence for that, never the goal.",
         ),
         (
             "done here versus dependent",
-            "Separate finished work from dependencies.",
+            "Know who uses the result and how one sees that it works.",
         ),
         (
             "report order",
-            "State what remains, who acts and what the reader must do, with steps last.",
+            "Lead with the result in short sentences; names, numbers and steps come after. Say what is left and who acts",
         ),
-        ("anchoring summary", "Anchor summaries."),
+        (
+            "anchoring summary",
+            "check what a reader could take your words to mean.",
+        ),
         (
             "one attention marker",
-            "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed",
+            "What only the operator can do stands once under NEED YOUR ATTENTION; with nothing owed there is no such heading.",
         ),
         ("dash guideline", "Avoid em and en dashes in prose."),
     ];
@@ -3620,7 +3624,7 @@ fn every_writing_surface_states_the_plain_writing_rule() {
 
     // Negative controls: a dropped line, a second copy and a kept retired
     // line are each named.
-    let (path, placed, retired) = PLAIN_WRITING_SURFACES[4];
+    let (path, placed, retired) = PLAIN_WRITING_SURFACES[3];
     let text = read_text(&root.join(path));
     let dropped = text.replacen(
         "Write each delegate prompt plainly:",
@@ -3649,6 +3653,7 @@ fn every_writing_surface_states_the_plain_writing_rule() {
 /// Pins duties restored after the sentence-by-sentence audit: each pin fails
 /// against the shortened text that dropped or weakened a condition, limit,
 /// exception or bound actor, and passes against the repaired sentence.
+#[allow(clippy::too_many_lines)]
 #[test]
 fn repaired_duties_preserve_full_conditions_and_limits() {
     let root = repo_root();

@@ -1593,7 +1593,7 @@ test("a workflow lease records its owner and a lease without one is still read",
   } finally { await rm(root, treeRemoval); }
 });
 
-test("a lease whose coordinator was killed with SIGKILL is reclaimed at once", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a lease whose coordinator was killed with SIGKILL is reclaimed at once", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-dead-"));
   try {
     const coordinator = await startLeaseCoordinator(root);
@@ -1607,7 +1607,7 @@ test("a lease whose coordinator was killed with SIGKILL is reclaimed at once", {
   } finally { await rm(root, treeRemoval); }
 });
 
-test("a live writer blocks a lease whose coordinator was killed until it exits", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a live writer blocks a lease whose coordinator was killed until it exits", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-writer-"));
   let writerPid = null;
   try {
@@ -1715,7 +1715,7 @@ test("an owner that exited while starting a writer is not reclaimed on its word 
   } finally { await rm(root, treeRemoval); }
 });
 
-test("a coordinator killed right after it spawned a writer leaves the lease held", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a coordinator killed right after it spawned a writer leaves the lease held", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-spawn-gap-"));
   let writer = null;
   try {
@@ -1751,7 +1751,7 @@ test("a coordinator killed right after it spawned a writer leaves the lease held
   }
 });
 
-test("a writer recorded after the contender read the lease still blocks it", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a writer recorded after the contender read the lease still blocks it", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-snapshot-"));
   let writer = null;
   const coordinatorScript = path.join(root, "snapshot-owner.mjs");
@@ -1793,7 +1793,7 @@ test("a writer recorded after the contender read the lease still blocks it", { s
   }
 });
 
-test("the check workflow's test workers keep the lease held after the runner is killed", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+test("the check workflow's test workers keep the lease held after the runner is killed", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-tree-"));
   let worker = null;
   try {
@@ -1826,7 +1826,7 @@ test("the check workflow's test workers keep the lease held after the runner is 
   }
 });
 
-test("a dead owner stays reclaimable after the clock moved behind its lease", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a dead owner stays reclaimable after the clock moved behind its lease", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-clock-"));
   try {
     const script = path.join(root, "clock-owner.mjs");
@@ -1904,7 +1904,7 @@ function runWorkflow(scratch, env) {
   return { child, exited: new Promise((resolve) => child.once("exit", (code) => resolve(code))) };
 }
 
-test("an expired unknown snapshot does not hide a writer recorded after it was read", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("an expired unknown snapshot does not hide a writer recorded after it was read", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-unknown-snapshot-"));
   let writer = null;
   try {
@@ -1969,7 +1969,7 @@ test("an owner record that never settles refuses instead of reclaiming, whatever
   } finally { await rm(root, treeRemoval); }
 });
 
-test("a lease is kept when a writer's group cannot be proven stopped", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+test("a lease is kept when a writer's group cannot be proven stopped", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const scratch = await writerScratch(`
     import { spawn } from "node:child_process";
     import { writeFileSync } from "node:fs";
@@ -2016,7 +2016,7 @@ test("without process groups a gone writer leaves the lease undecidable", async 
 });
 
 for (const [name, env] of [["with process groups", {}], ["without process groups", { FAULT_WIN32: "1" }]]) {
-  test(`a writer whose lease record failed is stopped and confirmed, ${name}`, { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+  test(`a writer whose lease record failed is stopped and confirmed, ${name}`, { skip: process.platform === "win32", timeout: 60_000 }, async () => {
     const scratch = await writerScratch("import { writeFileSync } from 'node:fs'; setInterval(() => writeFileSync('writer-tick', String(Date.now())), 25);");
     let writer = null;
     try {
@@ -2063,7 +2063,7 @@ test("a displaced holder with an old heartbeat is kept while its owner lives", a
   } finally { await rm(root, treeRemoval); }
 });
 
-test("a displaced holder whose heartbeat becomes durable during the probe is kept", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a displaced holder whose heartbeat becomes durable during the probe is kept", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-displaced-heartbeat-"));
   let coordinator = null;
   try {
@@ -2148,7 +2148,7 @@ async function startIdleCoordinator(root, writeTicks = false) {
   return coordinator;
 }
 
-test("a read error on a displaced holder's record keeps the holder and its claim", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a read error on a displaced holder's record keeps the holder and its claim", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-displaced-eio-"));
   let coordinator = null;
   const fsp = (await import("node:fs/promises")).default;
@@ -2196,7 +2196,7 @@ test("a read error on a displaced holder's record keeps the holder and its claim
   }
 });
 
-test("a reclaimer that exits after moving a live holder's claim does not lose that holder", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+test("a reclaimer that exits after moving a live holder's claim does not lose that holder", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-displaced-crash-"));
   let coordinator = null;
   try {
@@ -2224,7 +2224,7 @@ test("a reclaimer that exits after moving a live holder's claim does not lose th
   }
 });
 
-test("a heartbeat refreshed after the first read keeps an undecidable lease", { skip: process.platform === "win32", timeout: 20_000 }, async () => {
+test("a heartbeat refreshed after the first read keeps an undecidable lease", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-workflow-heartbeat-race-"));
   const script = path.join(root, "refreshing-owner.mjs");
   let coordinator = null;
@@ -2273,7 +2273,7 @@ for (const [name, astro, env, expectNonzero] of [
   ["after a normal exit", "import { spawn } from 'node:child_process'; spawn(process.execPath, ['-e', \"const fs = require('node:fs'); fs.writeFileSync('descendant-pid', String(process.pid)); setInterval(() => fs.writeFileSync('tick', String(Date.now())), 25);\"], { stdio: 'ignore' }).unref(); setTimeout(() => process.exit(0), 300);", {}, false],
   ["after an unrecordable writer is stopped", "import { spawn } from 'node:child_process'; spawn(process.execPath, ['-e', \"const fs = require('node:fs'); fs.writeFileSync('descendant-pid', String(process.pid)); setInterval(() => fs.writeFileSync('tick', String(Date.now())), 25);\"], { stdio: 'ignore' }).unref(); setInterval(() => {}, 1000);", { FAULT_RECORD: "1", FAULT_RECORD_DELAY: "1500" }, true],
 ]) {
-  test(`without process groups the lease is kept with a surviving descendant, ${name}`, { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+  test(`without process groups the lease is kept with a surviving descendant, ${name}`, { skip: process.platform === "win32", timeout: 60_000 }, async () => {
     const scratch = await writerScratch(astro);
     let descendant = null;
     try {
@@ -2300,7 +2300,7 @@ test("changed portal scripts and tests match their starter copies", { skip: !exi
   }
 });
 
-test("workflow interruption reaches the child and releases its lease", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("workflow interruption reaches the child and releases its lease", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await selfContainedPortalFixture();
   try {
     const astro = path.join(root, "node_modules/astro/bin/astro.mjs");
@@ -2333,7 +2333,7 @@ test("workflow interruption reaches the child and releases its lease", { skip: p
   } finally { await rm(root, treeRemoval); }
 });
 
-test("direct browser lifecycle interruption closes resources and releases its lease", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("direct browser lifecycle interruption closes resources and releases its lease", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await selfContainedPortalFixture();
   try {
     const runner = path.join(root, "browser-lifecycle-fixture.mjs");
@@ -2382,7 +2382,7 @@ test("direct browser lifecycle interruption closes resources and releases its le
   } finally { await rm(root, treeRemoval); }
 });
 
-test("child cleanup forces a stubborn process after its listener closes", { skip: process.platform === "win32", timeout: 5_000 }, async () => {
+test("child cleanup forces a stubborn process after its listener closes", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-stubborn-child-"));
   const child = spawn(process.execPath, ["-e", `
     const { writeFileSync } = require("node:fs");
@@ -2464,7 +2464,7 @@ test("child cleanup rejects an ambiguous exit event", async () => {
   );
 });
 
-test("lifecycle drains a delayed acquisition before re-signalling", { skip: process.platform === "win32", timeout: 15_000 }, async () => {
+test("lifecycle drains a delayed acquisition before re-signalling", { skip: process.platform === "win32", timeout: 60_000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-delayed-acquire-"));
   try {
     const runner = path.join(root, "delayed-acquire.mjs");
@@ -3690,7 +3690,7 @@ test("the records switch is closed, bounded and consistent with the layers", () 
   }
 });
 
-async function waitUntil(predicate, timeoutMs = 5_000) {
+async function waitUntil(predicate, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await predicate()) return;

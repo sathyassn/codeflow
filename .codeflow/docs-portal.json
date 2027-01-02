@@ -230,7 +230,7 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "77abac351f2604a264ba93dee1fcd289a8413936f1f45074155380ab587f487c"
+      "pristine_sha256": "eda629e48bcbbd1c82b44fd23b9067bad360e21fbcd8a8f2d55e900d67c39331"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",
@@ -258,7 +258,7 @@
     },
     "tests/figure-rules-browser.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "f129ce4cff503293e6af9461a636a15b76893afcc10db981c740a5585ebb830d"
+      "pristine_sha256": "d3875152d9ade303688ba3f9b437432169cfdb315700bd5adbfc742b37b367c2"
     },
     "tests/fixtures/altitude-words.json": {
       "ownership": "managed",
@@ -426,7 +426,7 @@
     },
     "tests/present-parity.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "19b677c926547414e7e7358f44674dcabf46e5c7c1ca7efaa3fbaf40db6c64ab"
+      "pristine_sha256": "de31ba66f64f427001f7bc64a731a1295cb502bd658102c3b2c412085ecba016"
     },
     "tests/search-check.test.mjs": {
       "ownership": "managed",

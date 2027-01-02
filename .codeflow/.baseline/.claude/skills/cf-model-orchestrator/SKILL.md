@@ -45,9 +45,9 @@ These hold the detail; read each when you reach it:
 | After independent discovery, before you compare or approve anything; once per session | [quality contract](resources/quality-contract.md): its parts for every task; the others when their trigger fits |
 
 Markdown resources govern duties and assignments; JSON records govern
-selectors, effort, internal workers and escalation. Before preflight, if
+selectors, effort, internal workers and escalation. If
 `.codeflow/model-selection.json` contains project overrides, read
-[project model overrides](references/model-overrides.md).
+[project model overrides](references/model-overrides.md) before preflight.
 For a multi-task plan or a possible dependency/decision change, read
 [the task graph](resources/task-graph.md).
 When a changed path carries a candidate for a property, mutation or fitness technique, read

@@ -17,21 +17,11 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 
 ## [4.4.1] - 2027-01-02
 
-The cf-ui web parts now require Node 26.15.1 instead of Node 26.4.0, twelve
-managed agent texts are shorter without losing duties alongside repairs to
-`cf-develop`, `cf-review` and `cf-ship`, and short workflow, gate, test and
-helper time limits are raised so loaded machines do not time out healthy work.
-Run `codeflow update` to pick up the updated managed texts and cf-ui package
-files. The known limitations listed under 4.4.0 ("Known limits until 4.4.1"
-and "Known in 4.4.0, planned for 4.4.1") still apply in 4.4.1 because those
-fixes are not in this release.
-
-### Security
-
-<!-- codeflow:release-impact patch -->
-- **The cf-ui web parts name Node 26.15.1 instead of 26.4.0, which has known
-  flaws.** Existing adopters who took the `web` part receive the updated
-  package files and manifest checksum on `codeflow update`.
+CodeFlow raises cf-ui web parts to Node 26.15.1, shortens twelve managed
+agent texts with repairs to `cf-develop`, `cf-review` and `cf-ship`, and
+raises short workflow, gate, test and helper time limits. Run `codeflow
+update` for the updated files; the 4.4.0 known limitations ("Known limits
+until 4.4.1" and "Known in 4.4.0, planned for 4.4.1") still apply here.
 
 ### Changed
 
@@ -51,6 +41,13 @@ fixes are not in this release.
   requirements and timeout-under-test checks intact, and `ui/skill/scripts/test_check.py`
   renames its temporary-file test variable so it does not trigger secret-file
   checks.
+
+### Security
+
+<!-- codeflow:release-impact patch -->
+- **The cf-ui web parts name Node 26.15.1 instead of 26.4.0, which has known
+  flaws.** Existing adopters who took the `web` part receive the updated
+  package files and manifest checksum on `codeflow update`.
 
 [4.4.1]: https://github.com/sathyassn/codeflow/compare/v4.4.0...v4.4.1
 

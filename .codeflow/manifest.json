@@ -101,7 +101,7 @@
     ".agents/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "986fc56ec46ad244cd0d151e0878b19c507d487fe5e91ad9e5a82d5e99a0729b",
+      "sha256": "3d4c65a80ab60a60766c2414f8f8cdb379787fab4e8c31e5c84009ffa772a53d",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/SKILL.md": {
@@ -515,7 +515,7 @@
     ".agents/skills/cf-editorial-review/references/copy-guide.md": {
       "src": "agents/skills/cf-editorial-review/references/copy-guide.md",
       "ownership": "managed",
-      "sha256": "b03d42f8a3f041e308b458ecc58ad1c8de17ff9c16f843cb7d249011d3464f2f",
+      "sha256": "96fa5b022cd3087070e8ae9d8f5ee426d71b303503672c17f8b56cdf1f82739f",
       "exec": false
     },
     ".agents/skills/cf-editorial-review/references/editorial-smells.md": {
@@ -737,7 +737,7 @@
     ".agents/skills/cf-model-orchestrator/SKILL.md": {
       "src": "agents/skills/cf-model-orchestrator/SKILL.md",
       "ownership": "managed",
-      "sha256": "05e5f006b58b1aaf22b3b4c858b0c52d7179e4701bc1dbfed1c27707c5e38496",
+      "sha256": "47097da49f48787b385695fc258a852679932118baf1c2ad7d81396fda48afe6",
       "exec": false
     },
     ".agents/skills/cf-model-orchestrator/references/codex-host.md": {
@@ -1547,7 +1547,7 @@
     ".claude/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "986fc56ec46ad244cd0d151e0878b19c507d487fe5e91ad9e5a82d5e99a0729b",
+      "sha256": "3d4c65a80ab60a60766c2414f8f8cdb379787fab4e8c31e5c84009ffa772a53d",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/SKILL.md": {
@@ -1961,7 +1961,7 @@
     ".claude/skills/cf-editorial-review/references/copy-guide.md": {
       "src": "agents/skills/cf-editorial-review/references/copy-guide.md",
       "ownership": "managed",
-      "sha256": "b03d42f8a3f041e308b458ecc58ad1c8de17ff9c16f843cb7d249011d3464f2f",
+      "sha256": "96fa5b022cd3087070e8ae9d8f5ee426d71b303503672c17f8b56cdf1f82739f",
       "exec": false
     },
     ".claude/skills/cf-editorial-review/references/editorial-smells.md": {
@@ -2183,7 +2183,7 @@
     ".claude/skills/cf-model-orchestrator/SKILL.md": {
       "src": "agents/skills/cf-model-orchestrator/SKILL.md",
       "ownership": "managed",
-      "sha256": "05e5f006b58b1aaf22b3b4c858b0c52d7179e4701bc1dbfed1c27707c5e38496",
+      "sha256": "47097da49f48787b385695fc258a852679932118baf1c2ad7d81396fda48afe6",
       "exec": false
     },
     ".claude/skills/cf-model-orchestrator/references/codex-host.md": {
@@ -2945,7 +2945,7 @@
     ".codeflow/rules/worktrees.md": {
       "src": "rules/worktrees.md",
       "ownership": "managed",
-      "sha256": "e28447a19e0f0db0c44363ba35f6db3fb41cc77f095d9d0f39b314301c6804aa",
+      "sha256": "9b7ff47b2a2d854db586b20c78873d14334d343ce1cf425dadca8b291223daee",
       "exec": false
     },
     ".codeflow/rules/writing.md": {

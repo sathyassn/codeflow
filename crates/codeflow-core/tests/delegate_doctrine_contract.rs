@@ -602,9 +602,9 @@ fn five_obligation_evidence_contract_is_shared_across_both_adapters() {
         &["the durable lifecycle over the interactive claude CLI"],
     );
     // Every tier installs the one tier-neutral provenance sentence.
-    let provenance = "Work of another model or harness counts when its own session shows it \
-                      (start, model, returned answer), never from a relay or because a \
-                      background job ended.";
+    let provenance = "Work of another model or harness counts only with native, recheckable \
+                      provenance (verified launch, native identity, verified return and legible \
+                      failure), never from a relay or an ungraded, unrechecked inferred completion.";
     assert_contains(WORKFLOW_DISCIPLINE, &[provenance]);
 }
 

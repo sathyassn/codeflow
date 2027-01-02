@@ -151,10 +151,12 @@ fn assert_scaffold_carries_map_and_hooks(case: &str, record: &Value, fixture: &P
     assert!(agents.contains("| give an estimate |"), "{case}");
     assert!(
         agents.contains("| report or hand off |")
-            && agents.contains("lead with outcomes in plain words, with IDs and file names after"),
+            && agents.contains(
+                "Lead with the result in short sentences; names, numbers and steps come after."
+            ),
         "{case}"
     );
-    assert!(agents.contains("| show something complex |"), "{case}");
+    assert!(agents.contains("| explain something complex |"), "{case}");
     assert!(!fixture.join("TASK.md").exists(), "{case}: no TASK.md");
 }
 

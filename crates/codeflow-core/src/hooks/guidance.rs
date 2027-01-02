@@ -714,7 +714,7 @@ mod tests {
         let block = session_guidance(dir.path(), "compact").unwrap();
         let text = block.as_str();
         assert!(text.contains("cannot read the [ui] parts"), "{text}");
-        assert!(text.contains("Work to the outcome"), "{text}");
+        assert!(text.contains("Result first"), "{text}");
         assert!(text.contains("workflow-discipline.md"), "{text}");
         assert!(text.contains("cf-review"), "{text}");
         assert!(!text.contains("cf-ui"), "{text}");

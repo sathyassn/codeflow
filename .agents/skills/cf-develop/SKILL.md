@@ -79,8 +79,8 @@ unavailable and the reduced assurance.
       `cf-model-orchestrator/resources/quality/findings.md` sets out: one
       batch, fixed in this PR, each material fix confirmed by its finder on
       the delta. After the repair, a finding's failed probe and the affected
-      tests run again on the repaired revision. That is one review, one
-      repair and one check of the repair. If the check still finds a
+      tests run again on the repaired revision. That is
+      one review, one repair and one check of the repair. If the check still finds a
       material fault, cut the work smaller or let it go out with an owner, a
       date and a follow-up task for the repair; privacy, security and loss of
       data still hold the merge. Surface an operator-owned
