@@ -73,15 +73,15 @@ def main():
         shutil.copytree(check.ASSETS, os.path.join(t, 'look'))
         for f in ('page', 'private'):
             os.mkdir(os.path.join(t, f))
-        secret, page = os.path.join(t, 'private', 'secret.png'), os.path.join(t, 'page', 'page.html')
-        for p in (secret, os.path.join(t, 'page', 'own.png'), os.path.join(t, 'look', 'own.png')):
+        outside, page = os.path.join(t, 'private', 'outside.png'), os.path.join(t, 'page', 'page.html')
+        for p in (outside, os.path.join(t, 'page', 'own.png'), os.path.join(t, 'look', 'own.png')):
             open(p, 'wb').write(p.encode())
         open(os.path.join(t, 'page', 'own.css'), 'w', encoding='utf8').write('.own { background: url(link.png) }')
-        wrong = {'a picture beside the folder of the page': '<img src="../private/secret.png" alt="A boat">'}
+        wrong = {'a picture beside the folder of the page': '<img src="../private/outside.png" alt="A boat">'}
         try:
-            os.symlink(secret, os.path.join(t, 'page', 'link.png'))
+            os.symlink(outside, os.path.join(t, 'page', 'link.png'))
             os.symlink(os.path.join(t, 'private'), os.path.join(t, 'page', 'folder'))
-            wrong |= {'a picture that is a link to a file outside': '<img src="link.png" alt="A boat">', 'a picture in a linked folder': '<img src="folder/secret.png" alt="A boat">', 'a linked picture in a stylesheet': '<link rel="stylesheet" href="own.css">'}
+            wrong |= {'a picture that is a link to a file outside': '<img src="link.png" alt="A boat">', 'a picture in a linked folder': '<img src="folder/outside.png" alt="A boat">', 'a linked picture in a stylesheet': '<link rel="stylesheet" href="own.css">'}
         except OSError:
             print('  links cannot be made here, so they are not tested')
 
